@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="1.0.0">
+<meta name="build-timestamp" content="2026-11-29 11:33 SAST">
+<title>Diesel Chef — Referential Integrity Validator</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--panel2:#fbfcfd;--ink:#15181d;--muted:#5c6673;--line:#e3e7ec;--line2:#eef1f4;
+  --accent:#2f5bd0;--accent-ink:#1b3a8f;--accent-bg:#eaf0fc;
+  --ok:#0f7b5a;--ok-bg:#e7f5ee;--bad:#b4341f;--bad-bg:#fcebe7;--mid:#8a4b00;--mid-bg:#fdefdd;
+  --chip:#eef1f6;--chip-ink:#3a4452;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(20,24,29,.06),0 2px 10px rgba(20,24,29,.05);--radius:14px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1216;--panel:#171b21;--panel2:#1b2027;--ink:#e9edf2;--muted:#9aa5b2;--line:#272d36;--line2:#20262e;
+  --accent:#6f97ff;--accent-ink:#9db8ff;--accent-bg:#17223c;--ok:#4cc79a;--ok-bg:#123026;--bad:#ef7a66;--bad-bg:#3a1b16;--mid:#e0a24c;--mid-bg:#33260f;
+  --chip:#232a33;--chip-ink:#c3ccd7;--shadow:0 1px 2px rgba(0,0,0,.4),0 2px 12px rgba(0,0,0,.35);
+}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 80px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent-ink)}
+h1{font-size:24px;margin:5px 0 2px}
+.badge{display:inline-block;margin-left:8px;font:700 12px var(--mono);background:var(--accent-bg);color:var(--accent-ink);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.lede{color:var(--muted);margin:3px 0 0;max-width:82ch;font-size:13.5px}
+.hdr{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;margin:14px 0}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--accent);color:#fff;border:none;border-radius:10px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer}
+.btn.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn:hover{filter:brightness(1.04)}
+.pill{display:inline-block;font:700 11px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--chip);color:var(--chip-ink)}
+.muted{color:var(--muted)}.small{font-size:13px}.mono{font-family:var(--mono)}
+input[type=text],textarea,select{width:100%;font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px}
+textarea{min-height:120px;resize:vertical;font-family:var(--mono);font-size:12.5px}
+.srcrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.verdict{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:14px 16px;border-radius:12px;border:1px solid var(--line);font-weight:700}
+.verdict.valid{background:var(--ok-bg);color:var(--ok)}
+.verdict.warn{background:var(--mid-bg);color:var(--mid)}
+.verdict.invalid{background:var(--bad-bg);color:var(--bad)}
+.verdict .big{font:800 20px var(--mono)}
+.counts{display:flex;gap:16px;font-size:13px;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line2);vertical-align:top}
+th{font:700 11px var(--mono);text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
+td.rid{font-family:var(--mono);font-weight:700;white-space:nowrap}
+.sev{font:700 10px var(--mono);padding:1px 7px;border-radius:999px;border:1px solid var(--line)}
+.sev.error{background:var(--bad-bg);color:var(--bad)}.sev.warning{background:var(--mid-bg);color:var(--mid)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 4px}
+details{margin-top:12px}details summary{cursor:pointer;font-weight:650}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;font-size:12px;max-height:360px}
+.foot{margin-top:20px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="eyebrow">Diesel Chef · Data Management Tools</div>
+      <h1>Referential Integrity Validator <span class="badge" id="verBadge"></span></h1>
+      <p class="lede">Validates a Cooking Recipe Application data package against the Referential Integrity Rules Specification v1.0 — IDs, references, ownership, hierarchy, lineage, dates and export closure — and reports violations (RI-xxx) in the spec's machine-readable result format. This is integrity-layer validation (layer 2), separate from JSON-Schema structural validation.</p>
+    </div>
+    <div style="text-align:right"><div class="pill" id="syncPill">sync…</div></div>
+  </div>
+
+  <div class="panel">
+    <div class="srcrow">
+      <span class="small muted">Source:</span>
+      <button class="btn ghost sm" id="btnRepo" type="button">Load from repo</button>
+      <label class="btn ghost sm" style="cursor:pointer">Upload .json<input type="file" id="file" accept=".json,application/json" style="display:none"></label>
+      <button class="btn ghost sm" id="btnPaste" type="button">Paste / edit JSON</button>
+      <span style="flex:1"></span>
+      <button class="btn ghost sm" id="btnToken" type="button">Set token</button>
+      <button class="btn" id="btnRun" type="button">Validate</button>
+    </div>
+    <div id="pasteWrap" style="display:none"><textarea id="paste" placeholder='Paste a package JSON here (the shape produced by Recipe Capture / the export), then click Validate.'></textarea></div>
+    <div class="small muted" id="loadMsg" style="margin-top:6px">Load the live <span class="mono">DieselChef/recipes.json</span>, upload a file, or paste JSON — then Validate.</div>
+  </div>
+
+  <div id="results"></div>
+
+  <div class="foot">
+    <span>Rules: Referential Integrity Specification v1.0 (RI-001 … RI-1802)</span>
+    <span id="tokState" class="pill">no token</span>
+    <span class="mono" id="buildStamp"></span>
+  </div>
+</div>
+
+<dialog id="tokDlg" style="border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--ink);max-width:460px;width:92%">
+  <div style="padding:18px 20px">
+    <h3 style="margin:0 0 8px">GitHub token</h3>
+    <p class="small muted">PAT with <b>Contents: read</b> on <span class="mono">modelware_app_storage</span>. Stored only in this browser (<span class="mono">localStorage['mdaReadiness.ghpat']</span>).</p>
+    <input type="text" id="tokInput" placeholder="github_pat_…" style="margin:6px 0 12px" autocomplete="off">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn ghost sm" id="tokClear" type="button">Clear</button>
+      <button class="btn ghost sm" id="tokCancel" type="button">Cancel</button>
+      <button class="btn sm" id="tokSave" type="button">Save</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+document.getElementById('verBadge').textContent='v'+document.querySelector('meta[name="version"]').content;
+document.getElementById('buildStamp').textContent='build '+(document.querySelector('meta[name="build-timestamp"]')||{content:''}).content;
+
+/* ===================== VALIDATOR (ports the spec pseudocode) ===================== */
+function createResult(){ return {validationId:'val_'+new Date().toISOString().replace(/[-:T.Z]/g,'').slice(0,14)+'_001',schemaVersion:'1.0',validatedAt:new Date().toISOString(),result:'pending',summary:{errors:0,warnings:0},violations:[]}; }
+function addV(res,ruleId,severity,entityType,entityId,property,referencedId,message){
+  res.violations.push({ruleId,severity,entityType,entityId,property,referencedId:referencedId==null?null:referencedId,message});
+  if(severity==='error')res.summary.errors++; else if(severity==='warning')res.summary.warnings++;
+}
+function addToIndex(index,id,entity,entityType,res){ if(id==null)return; if(index.has(id)){ addV(res,'RI-001','error',entityType,id,'identifier',id,'Duplicate identifier detected.'); return; } index.set(id,entity); }
+function buildIndexes(d,res){
+  const ix={people:new Map(),households:new Map(),recipes:new Map(),recipeVersions:new Map(),ingredientSections:new Map(),recipeIngredients:new Map(),instructionSections:new Map(),recipeSteps:new Map(),ingredients:new Map(),equipment:new Map(),taxonomies:new Map(),taxonomyTerms:new Map(),collections:new Map(),sources:new Map(),media:new Map(),notes:new Map(),ratings:new Map(),cookEvents:new Map(),mealPlans:new Map(),mealPlanItems:new Map(),shoppingLists:new Map(),shoppingItems:new Map(),pantries:new Map(),pantryItems:new Map()};
+  (d.people||[]).forEach(p=>addToIndex(ix.people,p.personId,p,'person',res));
+  (d.households||[]).forEach(h=>addToIndex(ix.households,h.householdId,h,'household',res));
+  (d.ingredients||[]).forEach(i=>addToIndex(ix.ingredients,i.ingredientId,i,'ingredient',res));
+  (d.equipment||[]).forEach(e=>addToIndex(ix.equipment,e.equipmentId,e,'equipment',res));
+  (d.taxonomies||[]).forEach(t=>{ addToIndex(ix.taxonomies,t.taxonomyId,t,'taxonomy',res); (t.terms||[]).forEach(tm=>addToIndex(ix.taxonomyTerms,tm.termId,{term:tm,taxonomyId:t.taxonomyId},'taxonomyTerm',res)); });
+  (d.collections||[]).forEach(c=>addToIndex(ix.collections,c.collectionId,c,'collection',res));
+  (d.sources||[]).forEach(s=>addToIndex(ix.sources,s.sourceId,s,'source',res));
+  (d.media||[]).forEach(m=>addToIndex(ix.media,m.mediaId,m,'media',res));
+  (d.notes||[]).forEach(n=>addToIndex(ix.notes,n.noteId,n,'note',res));
+  (d.ratings||[]).forEach(r=>addToIndex(ix.ratings,r.ratingId,r,'rating',res));
+  (d.cookEvents||[]).forEach(c=>addToIndex(ix.cookEvents,c.cookEventId,c,'cookEvent',res));
+  (d.mealPlans||[]).forEach(mp=>{ addToIndex(ix.mealPlans,mp.mealPlanId,mp,'mealPlan',res); (mp.items||[]).forEach(it=>addToIndex(ix.mealPlanItems,it.mealPlanItemId,it,'mealPlanItem',res)); });
+  (d.shoppingLists||[]).forEach(sl=>{ addToIndex(ix.shoppingLists,sl.shoppingListId,sl,'shoppingList',res); (sl.items||[]).forEach(it=>addToIndex(ix.shoppingItems,it.shoppingItemId,it,'shoppingItem',res)); });
+  (d.pantries||[]).forEach(p=>{ addToIndex(ix.pantries,p.pantryId,p,'pantry',res); (p.items||[]).forEach(it=>addToIndex(ix.pantryItems,it.pantryItemId,it,'pantryItem',res)); });
+  (d.recipes||[]).forEach(r=>{ addToIndex(ix.recipes,r.recipeId,r,'recipe',res);
+    (r.versions||[]).forEach(v=>{ addToIndex(ix.recipeVersions,v.recipeVersionId,{version:v,recipeId:r.recipeId},'recipeVersion',res);
+      (v.ingredientSections||[]).forEach(s=>{ addToIndex(ix.ingredientSections,s.ingredientSectionId,{section:s,recipeId:r.recipeId,recipeVersionId:v.recipeVersionId},'ingredientSection',res);
+        (s.ingredients||[]).forEach(ri=>addToIndex(ix.recipeIngredients,ri.recipeIngredientId,{recipeIngredient:ri,recipeId:r.recipeId,recipeVersionId:v.recipeVersionId,ingredientSectionId:s.ingredientSectionId},'recipeIngredient',res)); });
+      (v.instructionSections||[]).forEach(s=>{ addToIndex(ix.instructionSections,s.instructionSectionId,{section:s,recipeId:r.recipeId,recipeVersionId:v.recipeVersionId},'instructionSection',res);
+        (s.steps||[]).forEach(st=>addToIndex(ix.recipeSteps,st.recipeStepId,{step:st,recipeId:r.recipeId,recipeVersionId:v.recipeVersionId,instructionSectionId:s.instructionSectionId},'recipeStep',res)); }); }); });
+  return ix;
+}
+function ref(res,st,sid,prop,refId,targetIx,ruleId){ if(refId==null)return true; if(!targetIx.has(refId)){ addV(res,ruleId,'error',st,sid,prop,refId,'Referenced entity does not exist.'); return false; } return true; }
+
+function validateRecipes(d,ix,res){
+  (d.recipes||[]).forEach(r=>{
+    // preferred version (RI-100/103)
+    if(r.preferredVersionId!=null){ const vc=ix.recipeVersions.get(r.preferredVersionId);
+      if(!vc) addV(res,'RI-100','error','recipe',r.recipeId,'preferredVersionId',r.preferredVersionId,'Preferred Recipe Version does not exist.');
+      else { if(vc.recipeId!==r.recipeId) addV(res,'RI-100','error','recipe',r.recipeId,'preferredVersionId',r.preferredVersionId,'Preferred Recipe Version belongs to another Recipe.');
+        if(vc.version.isPreferred!==true) addV(res,'RI-103','error','recipe',r.recipeId,'preferredVersionId',r.preferredVersionId,'Preferred Version reference and isPreferred flag are inconsistent.'); } }
+    // version numbers unique (RI-102), single preferred (RI-104)
+    const seen=new Set(); let pref=0;
+    (r.versions||[]).forEach(v=>{ if(seen.has(v.versionNumber)) addV(res,'RI-102','error','recipeVersion',v.recipeVersionId,'versionNumber',v.versionNumber,'Duplicate version number within Recipe.'); else seen.add(v.versionNumber); if(v.isPreferred===true)pref++; });
+    if(pref>1) addV(res,'RI-104','error','recipe',r.recipeId,'versions',null,'Recipe contains more than one preferred version.');
+    // lineage (RI-105/107) + cycles (RI-106)
+    (r.versions||[]).forEach(v=>{ const p=v.basedOnVersionId; if(p==null)return;
+      if(p===v.recipeVersionId){ addV(res,'RI-107','error','recipeVersion',v.recipeVersionId,'basedOnVersionId',p,'Recipe Version cannot be based on itself.'); return; }
+      const pc=ix.recipeVersions.get(p);
+      if(!pc) addV(res,'RI-105','error','recipeVersion',v.recipeVersionId,'basedOnVersionId',p,'Parent Recipe Version does not exist.');
+      else if(pc.recipeId!==r.recipeId) addV(res,'RI-105','error','recipeVersion',v.recipeVersionId,'basedOnVersionId',p,'Parent Recipe Version belongs to another Recipe.'); });
+    detectVersionCycles(r,ix,res);
+    // owner (RI-803/804)
+    if(r.owner&&r.owner.ownerId!=null){ if(r.owner.ownerType==='person') ref(res,'recipe',r.recipeId,'owner.ownerId',r.owner.ownerId,ix.people,'RI-803'); else if(r.owner.ownerType==='household') ref(res,'recipe',r.recipeId,'owner.ownerId',r.owner.ownerId,ix.households,'RI-804'); }
+    (r.sourceIds||[]).forEach(s=>ref(res,'recipe',r.recipeId,'sourceIds',s,ix.sources,'RI-600'));
+    (r.mediaIds||[]).forEach(m=>ref(res,'recipe',r.recipeId,'mediaIds',m,ix.media,'RI-700'));
+    (r.classifications||[]).forEach(c=>{ const tax=ix.taxonomies.get(c.taxonomyId),tc=ix.taxonomyTerms.get(c.termId);
+      if(!tax) addV(res,'RI-400','error','recipe',r.recipeId,'classifications.taxonomyId',c.taxonomyId,'Referenced Taxonomy does not exist.');
+      else if(!tc) addV(res,'RI-401','error','recipe',r.recipeId,'classifications.termId',c.termId,'Referenced Taxonomy Term does not exist.');
+      else if(tc.taxonomyId!==c.taxonomyId) addV(res,'RI-402','error','recipe',r.recipeId,'classifications.termId',c.termId,'Taxonomy Term does not belong to the specified Taxonomy.'); });
+    if(r.modifiedAt&&r.createdAt&&r.modifiedAt<r.createdAt) addV(res,'RI-1602','error','recipe',r.recipeId,'modifiedAt',null,'Modification date precedes creation date.');
+    // versions deep
+    (r.versions||[]).forEach(v=>{
+      (v.equipmentIds||[]).forEach(e=>ref(res,'recipeVersion',v.recipeVersionId,'equipmentIds',e,ix.equipment,'RI-306'));
+      (v.mediaIds||[]).forEach(m=>ref(res,'recipeVersion',v.recipeVersionId,'mediaIds',m,ix.media,'RI-701'));
+      // ingredient sections (RI-205/204/200/201)
+      const isSeq=new Set();
+      (v.ingredientSections||[]).forEach(s=>{ if(isSeq.has(s.sequence)) addV(res,'RI-205','error','ingredientSection',s.ingredientSectionId,'sequence',s.sequence,'Duplicate Ingredient Section sequence.'); isSeq.add(s.sequence);
+        const riSeq=new Set();
+        (s.ingredients||[]).forEach(ri=>{ if(riSeq.has(ri.sequence)) addV(res,'RI-204','error','recipeIngredient',ri.recipeIngredientId,'sequence',ri.sequence,'Duplicate Recipe Ingredient sequence within section.'); riSeq.add(ri.sequence);
+          if(ri.ingredientId!=null) ref(res,'recipeIngredient',ri.recipeIngredientId,'ingredientId',ri.ingredientId,ix.ingredients,'RI-200');
+          (ri.alternatives||[]).forEach(a=>ref(res,'ingredientAlternative',ri.recipeIngredientId,'ingredientId',a.ingredientId,ix.ingredients,'RI-201')); }); });
+      // instruction sections (RI-302/303/304/305)
+      const insSeq=new Set();
+      (v.instructionSections||[]).forEach(s=>{ if(insSeq.has(s.sequence)) addV(res,'RI-302','error','instructionSection',s.instructionSectionId,'sequence',s.sequence,'Duplicate Instruction Section sequence.'); insSeq.add(s.sequence);
+        const stSeq=new Set();
+        (s.steps||[]).forEach(st=>{ if(stSeq.has(st.sequence)) addV(res,'RI-303','error','recipeStep',st.recipeStepId,'sequence',st.sequence,'Duplicate Recipe Step sequence.'); stSeq.add(st.sequence);
+          (st.recipeIngredientIds||[]).forEach(rid=>{ const c=ix.recipeIngredients.get(rid); if(!c) addV(res,'RI-304','error','recipeStep',st.recipeStepId,'recipeIngredientIds',rid,'Referenced Recipe Ingredient does not exist.'); else if(c.recipeVersionId!==v.recipeVersionId) addV(res,'RI-304','error','recipeStep',st.recipeStepId,'recipeIngredientIds',rid,'Recipe Step references an ingredient from another Recipe Version.'); });
+          (st.equipmentIds||[]).forEach(e=>ref(res,'recipeStep',st.recipeStepId,'equipmentIds',e,ix.equipment,'RI-305'));
+          (st.mediaIds||[]).forEach(m=>ref(res,'recipeStep',st.recipeStepId,'mediaIds',m,ix.media,'RI-702')); }); });
+      // allergen profile (RI-1500/1502/1503)
+      const ap=v.allergenProfile;
+      if(ap){ [].concat(ap.contains||[],ap.mayContain||[],ap.freeFrom||[]).forEach(a=>{
+        (a.sourceIngredientIds||[]).forEach(rid=>{ const c=ix.recipeIngredients.get(rid); if(!c) addV(res,'RI-1500','error','recipeVersion',v.recipeVersionId,'allergenProfile.sourceIngredientIds',rid,'Allergen assessment references a missing Recipe Ingredient.'); else if(c.recipeVersionId!==v.recipeVersionId) addV(res,'RI-1500','error','recipeVersion',v.recipeVersionId,'allergenProfile.sourceIngredientIds',rid,'Allergen assessment references an ingredient from another Recipe Version.'); });
+        if(a.confirmedByUser===true&&(a.confirmedBy==null||a.confirmedAt==null)) addV(res,'RI-1503','error','recipeVersion',v.recipeVersionId,'allergenProfile',null,'Confirmed allergen assessment requires confirmer and confirmation date.');
+        if(a.confirmedBy!=null) ref(res,'recipeVersion',v.recipeVersionId,'allergenProfile.confirmedBy',a.confirmedBy,ix.people,'RI-1502'); }); }
+      // AI provenance (RI-1404/1400/1401/1402/1403/1603)
+      validateAI('recipeVersion',v.recipeVersionId,v.isAIGenerated,v.aiProvenance,ix,res);
+    });
+  });
+}
+function detectVersionCycles(r,ix,res){
+  const visited=new Set();
+  function dfs(id,stack){ if(stack.has(id)){ addV(res,'RI-106','error','recipeVersion',id,'basedOnVersionId',id,'Circular Recipe Version lineage detected.'); return; } if(visited.has(id))return; visited.add(id); stack.add(id);
+    const c=ix.recipeVersions.get(id); if(c){ const p=c.version.basedOnVersionId; if(p!=null){ const pc=ix.recipeVersions.get(p); if(pc&&pc.recipeId===r.recipeId) dfs(p,stack); } } stack.delete(id); }
+  (r.versions||[]).forEach(v=>{ if(!visited.has(v.recipeVersionId)) dfs(v.recipeVersionId,new Set()); });
+}
+function validateTaxonomies(d,ix,res){
+  (d.taxonomies||[]).forEach(t=>{ (t.terms||[]).forEach(tm=>{ if(tm.parentTermId==null)return;
+    if(tm.parentTermId===tm.termId){ addV(res,'RI-405','error','taxonomyTerm',tm.termId,'parentTermId',tm.parentTermId,'Taxonomy Term cannot be its own parent.'); return; }
+    const pc=ix.taxonomyTerms.get(tm.parentTermId);
+    if(!pc) addV(res,'RI-403','error','taxonomyTerm',tm.termId,'parentTermId',tm.parentTermId,'Parent Taxonomy Term does not exist.');
+    else if(pc.taxonomyId!==t.taxonomyId) addV(res,'RI-403','error','taxonomyTerm',tm.termId,'parentTermId',tm.parentTermId,'Parent Term belongs to another Taxonomy.'); });
+    // cycle detection within taxonomy
+    const terms=new Map((t.terms||[]).map(x=>[x.termId,x]));
+    (t.terms||[]).forEach(tm=>{ const seen=new Set(); let cur=tm; while(cur&&cur.parentTermId!=null){ if(seen.has(cur.termId)){ addV(res,'RI-404','error','taxonomyTerm',tm.termId,'parentTermId',cur.parentTermId,'Taxonomy hierarchy contains a cycle.'); break; } seen.add(cur.termId); cur=terms.get(cur.parentTermId); } }); });
+}
+function validateCollections(d,ix,res){ (d.collections||[]).forEach(c=>{ if(c.owner&&c.owner.ownerId!=null){ if(c.owner.ownerType==='person') ref(res,'collection',c.collectionId,'ownerId',c.owner.ownerId,ix.people,'RI-805'); else if(c.owner.ownerType==='household') ref(res,'collection',c.collectionId,'ownerId',c.owner.ownerId,ix.households,'RI-805'); } (c.recipeIds||[]).forEach(rid=>ref(res,'collection',c.collectionId,'recipeIds',rid,ix.recipes,'RI-500')); }); }
+function validateSources(d,ix,res){ (d.sources||[]).forEach(s=>{ if(s.recipeId!=null) ref(res,'source',s.sourceId,'recipeId',s.recipeId,ix.recipes,'RI-601'); if(s.capture&&s.capture.originalFileId!=null){ const m=ix.media.get(s.capture.originalFileId); if(!m) addV(res,'RI-603','error','source',s.sourceId,'capture.originalFileId',s.capture.originalFileId,'Original capture Media does not exist.'); else if(['original_scan','cookbook_page','recipe_card','document'].indexOf(m.purpose)<0) addV(res,'RI-604','warning','source',s.sourceId,'capture.originalFileId',s.capture.originalFileId,'Original capture Media has an unexpected purpose.'); }
+  if(s.capture&&s.capture.verifiedAt&&s.acquiredAt&&s.capture.verifiedAt<s.acquiredAt) addV(res,'RI-1604','error','source',s.sourceId,'capture.verifiedAt',null,'Verification date precedes acquisition date.'); }); }
+function validateHouseholds(d,ix,res){ (d.households||[]).forEach(h=>{ const ids=new Set(); let owners=0; (h.members||[]).forEach(m=>{ ref(res,'household',h.householdId,'members.personId',m.personId,ix.people,'RI-800'); if(ids.has(m.personId)) addV(res,'RI-801','error','household',h.householdId,'members.personId',m.personId,'Person appears more than once in Household.'); ids.add(m.personId); if(m.role==='owner')owners++; }); if(owners===0) addV(res,'RI-802','error','household',h.householdId,'members.role',null,'Household has no owner.'); }); }
+function entityIndexFor(t,ix){ return {recipe:ix.recipes,recipeVersion:ix.recipeVersions,recipeIngredient:ix.recipeIngredients,recipeStep:ix.recipeSteps,ingredient:ix.ingredients,source:ix.sources,media:ix.media,cookEvent:ix.cookEvents,mealPlan:ix.mealPlans,shoppingList:ix.shoppingLists,pantry:ix.pantries,collection:ix.collections}[t]; }
+function validateNotesRatings(d,ix,res){
+  (d.notes||[]).forEach(n=>{ const tgt=n.target||{}; const ti=entityIndexFor(tgt.entityType,ix); if(!ti) addV(res,'RI-900','error','note',n.noteId,'target.entityType',tgt.entityType,'Unsupported target entity type.'); else ref(res,'note',n.noteId,'target.entityId',tgt.entityId,ti,'RI-900'); if(n.createdBy!=null) ref(res,'note',n.noteId,'createdBy',n.createdBy,ix.people,'RI-901'); });
+  (d.ratings||[]).forEach(r=>{ const tgt=r.target||{}; const ti=entityIndexFor(tgt.entityType,ix); if(!ti) addV(res,'RI-902','error','rating',r.ratingId,'target.entityType',tgt.entityType,'Unsupported target entity type.'); else ref(res,'rating',r.ratingId,'target.entityId',tgt.entityId,ti,'RI-902'); if(r.ratedBy!=null) ref(res,'rating',r.ratingId,'ratedBy',r.ratedBy,ix.people,'RI-903'); });
+}
+function validateCookEvents(d,ix,res){ (d.cookEvents||[]).forEach(e=>{ const rOk=ref(res,'cookEvent',e.cookEventId,'recipeId',e.recipeId,ix.recipes,'RI-1000'); const vOk=ref(res,'cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,ix.recipeVersions,'RI-1001'); if(rOk&&vOk){ const vc=ix.recipeVersions.get(e.recipeVersionId); if(vc&&vc.recipeId!==e.recipeId) addV(res,'RI-1002','error','cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,'Recipe Version does not belong to the referenced Recipe.'); } (e.cookedBy||[]).forEach(p=>ref(res,'cookEvent',e.cookEventId,'cookedBy',p,ix.people,'RI-1003')); (e.mediaIds||[]).forEach(m=>ref(res,'cookEvent',e.cookEventId,'mediaIds',m,ix.media,'RI-703')); }); }
+function validateMealPlans(d,ix,res){ (d.mealPlans||[]).forEach(p=>{ if(p.householdId!=null) ref(res,'mealPlan',p.mealPlanId,'householdId',p.householdId,ix.households,'RI-1100'); if(p.endDate&&p.startDate&&p.endDate<p.startDate) addV(res,'RI-1600','error','mealPlan',p.mealPlanId,'endDate',null,'Meal Plan end date precedes start date.');
+  (p.items||[]).forEach(it=>{ if(it.date&&(it.date<p.startDate||it.date>p.endDate)) addV(res,'RI-1105','error','mealPlanItem',it.mealPlanItemId,'date',null,'Meal Plan Item falls outside Meal Plan date range.');
+    if(it.recipeVersionId!=null&&it.recipeId==null) addV(res,'RI-1104','error','mealPlanItem',it.mealPlanItemId,'recipeVersionId',it.recipeVersionId,'Recipe Version cannot be specified without Recipe.');
+    if(it.recipeId!=null) ref(res,'mealPlanItem',it.mealPlanItemId,'recipeId',it.recipeId,ix.recipes,'RI-1101');
+    if(it.recipeVersionId!=null){ const vc=ix.recipeVersions.get(it.recipeVersionId); if(!vc) addV(res,'RI-1102','error','mealPlanItem',it.mealPlanItemId,'recipeVersionId',it.recipeVersionId,'Recipe Version does not exist.'); else if(vc.recipeId!==it.recipeId) addV(res,'RI-1103','error','mealPlanItem',it.mealPlanItemId,'recipeVersionId',it.recipeVersionId,'Recipe Version does not belong to referenced Recipe.'); } }); }); }
+function validateShopping(d,ix,res){ (d.shoppingLists||[]).forEach(l=>{ if(l.householdId!=null) ref(res,'shoppingList',l.shoppingListId,'householdId',l.householdId,ix.households,'RI-1200');
+  (l.items||[]).forEach(it=>{ if(it.ingredientId!=null) ref(res,'shoppingItem',it.shoppingItemId,'ingredientId',it.ingredientId,ix.ingredients,'RI-1201');
+    (it.requirements||[]).forEach(rq=>{ ref(res,'shoppingRequirement',it.shoppingItemId,'recipeId',rq.recipeId,ix.recipes,'RI-1202');
+      if(rq.recipeVersionId!=null){ const vc=ix.recipeVersions.get(rq.recipeVersionId); if(!vc) addV(res,'RI-1203','error','shoppingRequirement',it.shoppingItemId,'recipeVersionId',rq.recipeVersionId,'Recipe Version does not exist.'); else if(vc.recipeId!==rq.recipeId) addV(res,'RI-1203','error','shoppingRequirement',it.shoppingItemId,'recipeVersionId',rq.recipeVersionId,'Recipe Version does not belong to referenced Recipe.'); }
+      const ic=ix.recipeIngredients.get(rq.recipeIngredientId);
+      if(!ic) addV(res,'RI-1204','error','shoppingRequirement',it.shoppingItemId,'recipeIngredientId',rq.recipeIngredientId,'Recipe Ingredient does not exist.');
+      else { if(ic.recipeId!==rq.recipeId) addV(res,'RI-1204','error','shoppingRequirement',it.shoppingItemId,'recipeIngredientId',rq.recipeIngredientId,'Recipe Ingredient does not belong to referenced Recipe.'); if(rq.recipeVersionId!=null&&ic.recipeVersionId!==rq.recipeVersionId) addV(res,'RI-1204','error','shoppingRequirement',it.shoppingItemId,'recipeIngredientId',rq.recipeIngredientId,'Recipe Ingredient does not belong to referenced Recipe Version.');
+        if(it.ingredientId!=null&&ic.recipeIngredient.ingredientId!=null&&ic.recipeIngredient.ingredientId!==it.ingredientId) addV(res,'RI-1205','error','shoppingItem',it.shoppingItemId,'ingredientId',it.ingredientId,'Shopping Item Ingredient differs from Recipe Ingredient.'); } }); }); }); }
+function validatePantries(d,ix,res){ (d.pantries||[]).forEach(p=>{ if(p.householdId!=null) ref(res,'pantry',p.pantryId,'householdId',p.householdId,ix.households,'RI-1300'); (p.items||[]).forEach(it=>{ ref(res,'pantryItem',it.pantryItemId,'ingredientId',it.ingredientId,ix.ingredients,'RI-1301'); if(it.purchaseDate&&it.expiryDate&&it.expiryDate<it.purchaseDate) addV(res,'RI-1601','error','pantryItem',it.pantryItemId,'expiryDate',null,'Expiry date precedes purchase date.'); }); }); }
+function validateAI(et,eid,isAI,prov,ix,res){
+  if(isAI===true&&prov==null){ addV(res,'RI-1404','error',et,eid,'aiProvenance',null,'AI-generated content requires AI provenance.'); return; }
+  if(prov==null)return;
+  (prov.sourceIds||[]).forEach(s=>ref(res,et,eid,'aiProvenance.sourceIds',s,ix.sources,'RI-1400'));
+  if(prov.reviewStatus==='unreviewed'){ if(prov.reviewedBy!=null||prov.reviewedAt!=null) addV(res,'RI-1403','error',et,eid,'aiProvenance.reviewStatus',null,'Unreviewed AI content cannot contain review metadata.'); }
+  else { if(prov.reviewedBy==null||prov.reviewedAt==null) addV(res,'RI-1402','error',et,eid,'aiProvenance',null,'Reviewed AI content requires reviewer and review date.'); }
+  if(prov.reviewedBy!=null) ref(res,et,eid,'aiProvenance.reviewedBy',prov.reviewedBy,ix.people,'RI-1401');
+  if(prov.reviewedAt!=null&&prov.generatedAt&&prov.reviewedAt<prov.generatedAt) addV(res,'RI-1603','error',et,eid,'aiProvenance.reviewedAt',null,'AI review date precedes generation date.');
+}
+function validatePackage(d){
+  const res=createResult();
+  if(!d||typeof d!=='object'){ addV(res,'RI-000','error','package',null,null,null,'Not a JSON object.'); res.result='invalid'; return res; }
+  const ix=buildIndexes(d,res);
+  validateRecipes(d,ix,res); validateTaxonomies(d,ix,res); validateCollections(d,ix,res); validateSources(d,ix,res);
+  validateHouseholds(d,ix,res); validateNotesRatings(d,ix,res); validateCookEvents(d,ix,res); validateMealPlans(d,ix,res);
+  validateShopping(d,ix,res); validatePantries(d,ix,res);
+  res.result = res.summary.errors>0 ? 'invalid' : (res.summary.warnings>0 ? 'valid_with_warnings' : 'valid');
+  res._counts={recipes:(d.recipes||[]).length,versions:ix.recipeVersions.size,ingredients:(d.ingredients||[]).length,entities:Object.values(ix).reduce((n,m)=>n+m.size,0)};
+  return res;
+}
+
+/* ===================== UI ===================== */
+let LAST=null;
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function renderResult(res){
+  LAST=res; const host=document.getElementById('results');
+  const cls=res.result==='valid'?'valid':res.result==='valid_with_warnings'?'warn':'invalid';
+  const label=res.result==='valid'?'VALID':res.result==='valid_with_warnings'?'VALID — WITH WARNINGS':'INVALID';
+  const c=res._counts||{};
+  let html='<div class="panel"><div class="verdict '+cls+'"><span class="big">'+label+'</span>'+
+    '<span class="counts"><span>'+res.summary.errors+' error'+(res.summary.errors===1?'':'s')+'</span><span>'+res.summary.warnings+' warning'+(res.summary.warnings===1?'':'s')+'</span></span>'+
+    '<span style="flex:1"></span><span class="small" style="font-weight:600;color:var(--muted)">'+(c.recipes||0)+' recipes · '+(c.versions||0)+' versions · '+(c.entities||0)+' indexed entities</span></div>';
+  if(res.violations.length){
+    html+='<div class="filters"><select id="fSev" style="width:auto"><option value="">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option></select>'+
+      '<input type="text" id="fTxt" placeholder="Filter by rule, entity, message…" style="max-width:360px"></div>'+
+      '<table id="vtab"><thead><tr><th>Rule</th><th>Sev</th><th>Entity</th><th>ID</th><th>Property</th><th>Referenced</th><th>Message</th></tr></thead><tbody></tbody></table>';
+  } else {
+    html+='<p class="small" style="color:var(--ok);font-weight:600;margin:12px 2px 0">No referential-integrity violations found. (This is the integrity layer; run JSON-Schema structural validation separately for field-level checks.)</p>';
+  }
+  html+='<details><summary>Machine-readable result (spec format)</summary><pre>'+esc(JSON.stringify({validationId:res.validationId,schemaVersion:res.schemaVersion,validatedAt:res.validatedAt,result:res.result,summary:res.summary,violations:res.violations},null,2))+'</pre></details></div>';
+  host.innerHTML=html;
+  if(res.violations.length){ const fSev=document.getElementById('fSev'),fTxt=document.getElementById('fTxt'); const draw=()=>{ const sv=fSev.value,tx=(fTxt.value||'').toLowerCase();
+      document.querySelector('#vtab tbody').innerHTML=res.violations.filter(v=>(!sv||v.severity===sv)&&(!tx||JSON.stringify(v).toLowerCase().includes(tx))).map(v=>'<tr><td class="rid">'+v.ruleId+'</td><td><span class="sev '+v.severity+'">'+v.severity+'</span></td><td>'+esc(v.entityType)+'</td><td class="mono small">'+esc(v.entityId)+'</td><td class="mono small">'+esc(v.property)+'</td><td class="mono small">'+esc(v.referencedId)+'</td><td>'+esc(v.message)+'</td></tr>').join(''); };
+    fSev.onchange=draw; fTxt.oninput=draw; draw(); }
+}
+function runOn(data,label){ try{ const res=validatePackage(data); document.getElementById('loadMsg').textContent=(label||'Validated')+' · '+res.summary.errors+' errors, '+res.summary.warnings+' warnings.'; renderResult(res); }catch(e){ document.getElementById('loadMsg').innerHTML='<span style="color:var(--bad)">Validation crashed: '+esc(e.message)+'</span>'; } }
+
+/* sources */
+const GH={owner:'modelwaresystems-dama',repo:'modelware_app_storage',path:'DieselChef/recipes.json',ref:'main'};
+const GH_TOKEN_KEY='mdaReadiness.ghpat';
+const APP_SRC={owner:'modelwaresystems-dama',repo:'data-management-tools',path:'DieselChef/validator/index.html',ref:'main'};
+function ghToken(){ try{return localStorage.getItem(GH_TOKEN_KEY)||'';}catch(e){return '';} }
+function tokState(){ const el=document.getElementById('tokState'); const has=!!ghToken(); el.textContent=has?'token set':'no token'; el.style.color=has?'var(--ok)':'var(--bad)'; }
+document.getElementById('btnRepo').onclick=async()=>{
+  const msg=document.getElementById('loadMsg');
+  try{ const h={'Accept':'application/vnd.github.raw','X-GitHub-Api-Version':'2022-11-28'}; const tk=ghToken(); if(tk)h['Authorization']='Bearer '+tk;
+    msg.textContent='Loading from repo…';
+    const r=await fetch('https://api.github.com/repos/'+GH.owner+'/'+GH.repo+'/contents/'+GH.path+'?ref='+GH.ref,{headers:h,cache:'no-store'});
+    if(r.status===404){ msg.innerHTML='<span style="color:var(--bad)">No DieselChef/recipes.json in the repo yet.</span>'; return; }
+    if(!r.ok){ msg.innerHTML='<span style="color:var(--bad)">Load failed: HTTP '+r.status+(r.status===404?'':' — a token may be needed for the private repo.')+'</span>'; return; }
+    const data=JSON.parse(await r.text()); document.getElementById('paste').value=JSON.stringify(data,null,2); runOn(data,'Loaded live repo package'); }
+  catch(e){ msg.innerHTML='<span style="color:var(--bad)">Load error: '+esc(e.message)+'</span>'; }
+};
+document.getElementById('file').onchange=e=>{ const f=e.target.files[0]; if(!f)return; const rd=new FileReader(); rd.onload=()=>{ try{ const data=JSON.parse(rd.result); document.getElementById('paste').value=JSON.stringify(data,null,2); runOn(data,'Validated '+f.name); }catch(err){ document.getElementById('loadMsg').innerHTML='<span style="color:var(--bad)">Invalid JSON: '+esc(err.message)+'</span>'; } }; rd.readAsText(f); };
+document.getElementById('btnPaste').onclick=()=>{ const w=document.getElementById('pasteWrap'); w.style.display=w.style.display==='none'?'block':'none'; };
+document.getElementById('btnRun').onclick=()=>{ const t=document.getElementById('paste').value.trim(); if(!t){ document.getElementById('pasteWrap').style.display='block'; document.getElementById('loadMsg').textContent='Load from repo, upload a file, or paste JSON, then Validate.'; return; } try{ runOn(JSON.parse(t),'Validated pasted JSON'); }catch(e){ document.getElementById('loadMsg').innerHTML='<span style="color:var(--bad)">Invalid JSON: '+esc(e.message)+'</span>'; } };
+
+/* token */
+const dlg=document.getElementById('tokDlg');
+document.getElementById('btnToken').onclick=()=>{ document.getElementById('tokInput').value=ghToken(); dlg.showModal(); };
+document.getElementById('tokCancel').onclick=()=>dlg.close();
+document.getElementById('tokClear').onclick=()=>{ try{localStorage.removeItem(GH_TOKEN_KEY);}catch(e){} document.getElementById('tokInput').value=''; tokState(); };
+document.getElementById('tokSave').onclick=()=>{ try{localStorage.setItem(GH_TOKEN_KEY,document.getElementById('tokInput').value.trim());}catch(e){} tokState(); dlg.close(); checkSync(); };
+
+/* sync pill */
+function semverCmp(a,b){ const pa=(a||'0').split('.').map(Number),pb=(b||'0').split('.').map(Number); for(let i=0;i<3;i++){const d=(pa[i]||0)-(pb[i]||0);if(d)return d<0?-1:1;} return 0; }
+async function checkSync(){ const el=document.getElementById('syncPill'),runV=document.querySelector('meta[name="version"]').content;
+  try{ const h={'Accept':'application/vnd.github.raw','X-GitHub-Api-Version':'2022-11-28'}; const tk=ghToken(); if(tk)h['Authorization']='Bearer '+tk;
+    const r=await fetch('https://api.github.com/repos/'+APP_SRC.owner+'/'+APP_SRC.repo+'/contents/'+encodeURI(APP_SRC.path)+'?ref='+APP_SRC.ref,{headers:h,cache:'no-store'});
+    if(!r.ok){el.textContent='sync: n/a';return;} const m=(await r.text()).match(/name="version"\s+content="([0-9.]+)"/); const rv=m?m[1]:null; if(!rv){el.textContent='sync: n/a';return;}
+    const c=semverCmp(rv,runV); el.style.color=c>0?'var(--bad)':'var(--muted)'; el.textContent=c>0?('⚠ v'+rv+' live — refresh'):('✓ in sync v'+runV);
+  }catch(e){ el.textContent='sync: offline'; } }
+
+tokState(); checkSync();
+</script>
+</body>
+</html>

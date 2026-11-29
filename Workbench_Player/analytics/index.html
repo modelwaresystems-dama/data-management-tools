@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.26.0">
+<meta name="version" content="1.27.0">
 <meta name="build" content="2026-11-28 15:00 SAST">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -599,6 +599,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   var SESSIONS = cfg.sessionsApi || (ASSET? ASSET.replace(/\/asset$/,"/sessions-index"):"");
   var MOODLE = cfg.moodleApi || (ASSET? ASSET.replace(/\/asset$/,"/moodle"):"");
   var CERT_SERVE = cfg.certApi || (ASSET? ASSET.replace(/\/asset$/,"/cert"):"");
+  var SEND_API = cfg.sendApi || (ASSET? ASSET.replace(/\/asset$/,"/send-cert-email"):"");
   var state = { records:[], facts:[], runs:[], tab:"cohorts", moodle:{} , map:{},
     bands:{ master:80, practitioner:70, associate:60, danger:40 },
     cohortDetail:{}, cohortSel:null, moodleData:{ cohorts:{} } };
@@ -1724,12 +1725,28 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       return state.sponsors[CORE.nameKey(company)]||"";
     }catch(e){ return ""; }
   }
+  async function certSend(c, to, who){
+    if(!confirm("Send the "+(c.level||"")+" certificate for "+(c.student||"")+" to "+to+"?\n\nIt will be sent from your Modelware mailbox with the PDF attached.")) return "cancel";
+    setStatus("Sending certificate to "+esc(to)+"…", true);
+    try{
+      var r=await fetch(SEND_API,{ method:"POST", headers:{ "Content-Type":"application/json", "X-GH-Token":ghCfg().token }, body:JSON.stringify({ token:c.token, to:to, who:who }) });
+      var j=await r.json().catch(function(){ return {}; });
+      if(r.ok && j.ok){ setStatus("✓ Emailed "+esc(to)+(j.from?(" from "+esc(j.from)):"")+" — PDF attached.", true); setTimeout(function(){ setStatus("",false); },7000); return true; }
+      if(r.status===501 || (j&&j.error==="graph_not_configured")){ setStatus("", false); return "config"; }
+      setStatus("Direct send failed ("+esc((j&&j.error)||r.status)+") — opening a draft instead.", true);
+      return "config";
+    }catch(e){ setStatus("", false); return "config"; }
+  }
   async function certMailto(i, who){
     var c=(state.certs||[])[i]; if(!c) return;
     var to=(who==='ld'?(c.ldEmail||''):(c.studentEmail||''));
     if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorEmail(c.company); setStatus('', false); }
     if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); }
     var course=c.course||'your course', sign='\n\nKind regards,\n'+(c.trainer||'Modelware Systems')+'\nModelware Systems · DAMA South Africa';
+    if(SEND_API && to && c.token && ghCfg().token){
+      var _sent=await certSend(c, to, who);
+      if(_sent===true || _sent==="cancel") return;
+    }
     var certUrl=certPdfUrl(c)||'';
     var link=(certUrl?('\n\nDownload the certificate here:\n'+certUrl):'');
     var subj, body;

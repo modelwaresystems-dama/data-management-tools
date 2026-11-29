@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.32.0">
+<meta name="version" content="1.33.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1691,8 +1691,13 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       '<text x="4" y="30" fill="var(--muted)" font-size="10">grade ↑</text>'+pts+'</svg>';
   }
   function emailedCell(c){
-    function pill(lab,at){ if(at){ var d=(''+at).slice(0,10); return '<span title="'+esc(lab)+' emailed '+esc(at)+'" style="display:inline-block;color:#1f9d6b;background:#eaf7f0;border:1px solid #bfe6d2;border-radius:999px;padding:1px 7px;font-size:11px;margin:1px 3px 1px 0;white-space:nowrap">'+lab+' ✓ '+esc(d)+'</span>'; } return '<span title="'+esc(lab)+' not emailed yet" style="display:inline-block;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;margin:1px 3px 1px 0;white-space:nowrap">'+lab+' –</span>'; }
-    return pill('Student', c.emailedStudentAt)+pill('L&D', c.emailedLdAt);
+    var tk=esc(c.token||'');
+    function pill(lab,who,at){
+      var base='class="emailed-pill" data-ptoken="'+tk+'" data-pwho="'+who+'" style="cursor:pointer;display:inline-block;border-radius:999px;padding:1px 7px;font-size:11px;margin:1px 3px 1px 0;white-space:nowrap;';
+      if(at){ var d=(''+at).slice(0,10); return '<span '+base+'color:#1f9d6b;background:#eaf7f0;border:1px solid #bfe6d2" title="'+esc(lab)+' emailed '+esc(at)+' — click to clear">'+lab+' ✓ '+esc(d)+'</span>'; }
+      return '<span '+base+'color:var(--muted);border:1px solid var(--line)" title="'+esc(lab)+' not emailed — click to mark sent today">'+lab+' –</span>';
+    }
+    return pill('Student','student',c.emailedStudentAt)+pill('L&D','ld',c.emailedLdAt);
   }
   async function recordCertEmailed(c, who){
     var now=new Date().toISOString();
@@ -1710,6 +1715,26 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       await ghPut(DATA_PREFIX+"certificates/certificates.json", reg, cur.sha, "Certificates: record "+(who==='ld'?'L&D':'student')+" email sent — "+(c.student||''));
       render();
     }catch(e){}
+  }
+  async function toggleEmailed(token, who){
+    if(!token) return;
+    var certs=state.certs||[], c=null, i;
+    for(i=0;i<certs.length;i++){ if(certs[i].token===token){ c=certs[i]; break; } }
+    if(!c) return;
+    var field=(who==='ld')?'emailedLdAt':'emailedStudentAt';
+    if(c[field]){ if(!confirm('Clear the '+(who==='ld'?'L&D':'student')+' email mark for '+(c.student||'this certificate')+'?')) return; c[field]=null; }
+    else { c[field]=new Date().toISOString(); }
+    render();
+    if(!ghCfg().token){ setStatus('Marked for this session only — add your repo token (Moodle ⚙) to save it.', true); return; }
+    try{
+      var cur=await ghGet(DATA_PREFIX+"certificates/certificates.json");
+      var reg=cur&&cur.json; if(!reg||!Array.isArray(reg.certs)) return;
+      var hit=null; for(i=0;i<reg.certs.length;i++){ if(reg.certs[i].token===token){ hit=reg.certs[i]; break; } }
+      if(!hit) return;
+      if(c[field]) hit[field]=c[field]; else delete hit[field];
+      await ghPut(DATA_PREFIX+"certificates/certificates.json", reg, cur&&cur.sha, "Certificates: "+(c[field]?'mark':'clear')+" "+(who==='ld'?'L&D':'student')+" email — "+(c.student||''));
+      setStatus('✓ Saved.', true); setTimeout(function(){ setStatus('', false); },1800);
+    }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); }
   }
   function viewCertificates(){
     var _selCoh=(document.getElementById("fCohort")||{}).value||"";
@@ -2109,6 +2134,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   var _ic=document.getElementById("individualClose"); if(_ic) _ic.addEventListener("click", function(){ document.getElementById("individualDlg").close(); });
   document.getElementById("moodleApply").addEventListener("click", applyMoodle);
   document.addEventListener("input", function(e){ if(e.target && e.target.id==="mdlToken"){ try{ var _c=ghRaw(); _c.token=e.target.value.trim(); localStorage.setItem(GHKEY, JSON.stringify(_c)); }catch(_e){} } });
+  document.addEventListener("click", function(e){ var _p=e.target.closest&&e.target.closest('.emailed-pill'); if(_p){ var tk=_p.getAttribute('data-ptoken'); var who=_p.getAttribute('data-pwho'); if(tk) toggleEmailed(tk, who); } });
   state.map={};
   load();
   loadMoodleConfig().then(function(){ return loadCohortSnapshots(); }).then(function(){ render(); }).catch(function(){ render(); });

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.0.0">
-<meta name="build-timestamp" content="2026-11-29 11:33 SAST">
+<meta name="version" content="1.1.0">
+<meta name="build-timestamp" content="2026-11-29 16:45 SAST">
 <title>Diesel Chef — Referential Integrity Validator</title>
 <style>
 :root{
@@ -210,7 +210,11 @@ function validateTaxonomies(d,ix,res){
     else if(pc.taxonomyId!==t.taxonomyId) addV(res,'RI-403','error','taxonomyTerm',tm.termId,'parentTermId',tm.parentTermId,'Parent Term belongs to another Taxonomy.'); });
     // cycle detection within taxonomy
     const terms=new Map((t.terms||[]).map(x=>[x.termId,x]));
-    (t.terms||[]).forEach(tm=>{ const seen=new Set(); let cur=tm; while(cur&&cur.parentTermId!=null){ if(seen.has(cur.termId)){ addV(res,'RI-404','error','taxonomyTerm',tm.termId,'parentTermId',cur.parentTermId,'Taxonomy hierarchy contains a cycle.'); break; } seen.add(cur.termId); cur=terms.get(cur.parentTermId); } }); });
+    (t.terms||[]).forEach(tm=>{ const seen=new Set(); let cur=tm; while(cur&&cur.parentTermId!=null){ if(seen.has(cur.termId)){ addV(res,'RI-404','error','taxonomyTerm',tm.termId,'parentTermId',cur.parentTermId,'Taxonomy hierarchy contains a cycle.'); break; } seen.add(cur.termId); cur=terms.get(cur.parentTermId); } });
+    // RI-406 — convention: every taxonomy should carry an active "Undefined" member (unknown-member pattern)
+    const hasUndef=(t.terms||[]).some(tm=>tm.active!==false && (tm.termId===t.taxonomyId+'_undefined' || String(tm.name||'').toLowerCase()==='undefined'));
+    if(!hasUndef) addV(res,'RI-406','warning','taxonomy',t.taxonomyId,'terms',null,'Taxonomy has no active "Undefined" term (convention: each taxonomy should include an Undefined member).');
+  });
 }
 function validateCollections(d,ix,res){ (d.collections||[]).forEach(c=>{ if(c.owner&&c.owner.ownerId!=null){ if(c.owner.ownerType==='person') ref(res,'collection',c.collectionId,'ownerId',c.owner.ownerId,ix.people,'RI-805'); else if(c.owner.ownerType==='household') ref(res,'collection',c.collectionId,'ownerId',c.owner.ownerId,ix.households,'RI-805'); } (c.recipeIds||[]).forEach(rid=>ref(res,'collection',c.collectionId,'recipeIds',rid,ix.recipes,'RI-500')); }); }
 function validateSources(d,ix,res){ (d.sources||[]).forEach(s=>{ if(s.recipeId!=null) ref(res,'source',s.sourceId,'recipeId',s.recipeId,ix.recipes,'RI-601'); if(s.capture&&s.capture.originalFileId!=null){ const m=ix.media.get(s.capture.originalFileId); if(!m) addV(res,'RI-603','error','source',s.sourceId,'capture.originalFileId',s.capture.originalFileId,'Original capture Media does not exist.'); else if(['original_scan','cookbook_page','recipe_card','document'].indexOf(m.purpose)<0) addV(res,'RI-604','warning','source',s.sourceId,'capture.originalFileId',s.capture.originalFileId,'Original capture Media has an unexpected purpose.'); }

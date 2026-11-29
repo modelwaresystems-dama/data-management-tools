@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.27.0">
+<meta name="version" content="1.29.0">
 <meta name="build" content="2026-11-28 15:00 SAST">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -103,6 +103,7 @@
     <span class="mk">ds</span>
     <span class="brand">datasherpa · Engagement Analytics<small>Workbench Player · live-quiz + Moodle</small></span>
     <span class="sp"></span>
+    <button class="btn" id="btnContacts" title="Manage the L&D (sponsor) email contacts used by Email L&D">Contacts ✉</button>
     <button class="btn" id="btnMoodle" title="Map cohorts to Moodle courses and pull enrolment + grades">Moodle ⚙</button>
     <button class="btn primary" id="btnReload" title="Reload live sessions and refresh the selected cohort from Moodle, then cache to the repo">↻ Refresh</button>
   </div>
@@ -170,6 +171,14 @@
     <div class="dlg-h">Sponsor report — choose a company</div>
     <div class="dlg-b" id="sponsorBody"></div>
     <div class="dlg-f"><button class="btn" id="sponsorClose">Close</button></div>
+  </dialog>
+  <dialog id="contactsDlg">
+    <div class="dlg-h">L&amp;D contacts — sponsor email addresses</div>
+    <div class="dlg-b" id="contactsBody"></div>
+    <div class="dlg-f">
+      <button class="btn" id="contactsClose">Close</button>
+      <button class="btn primary" id="contactsSave">Save to repo</button>
+    </div>
   </dialog>
   <dialog id="individualDlg">
     <div class="dlg-h">Individual report — choose a learner</div>
@@ -1672,11 +1681,34 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       '<text x="'+x(45)+'" y="'+(H-6)+'" fill="var(--muted)" font-size="10">SES →</text>'+
       '<text x="4" y="30" fill="var(--muted)" font-size="10">grade ↑</text>'+pts+'</svg>';
   }
+  function emailedCell(c){
+    function pill(lab,at){ if(at){ var d=(''+at).slice(0,10); return '<span title="'+esc(lab)+' emailed '+esc(at)+'" style="display:inline-block;color:#1f9d6b;background:#eaf7f0;border:1px solid #bfe6d2;border-radius:999px;padding:1px 7px;font-size:11px;margin:1px 3px 1px 0;white-space:nowrap">'+lab+' ✓ '+esc(d)+'</span>'; } return '<span title="'+esc(lab)+' not emailed yet" style="display:inline-block;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-size:11px;margin:1px 3px 1px 0;white-space:nowrap">'+lab+' –</span>'; }
+    return pill('Student', c.emailedStudentAt)+pill('L&D', c.emailedLdAt);
+  }
+  async function recordCertEmailed(c, who){
+    var now=new Date().toISOString();
+    var field=(who==='ld')?'emailedLdAt':'emailedStudentAt';
+    c[field]=now;
+    if(!ghCfg().token) return;
+    try{
+      var cur=await ghGet(DATA_PREFIX+"certificates/certificates.json");
+      var reg=cur&&cur.json; if(!reg||!Array.isArray(reg.certs)) return;
+      var hit=null,i;
+      for(i=0;i<reg.certs.length;i++){ if(c.token&&reg.certs[i].token===c.token){ hit=reg.certs[i]; break; } }
+      if(!hit){ for(i=0;i<reg.certs.length;i++){ var x=reg.certs[i]; if((x.student||'')===(c.student||'')&&(x.cohort||'')===(c.cohort||'')&&(x.level||'')===(c.level||'')){ hit=x; break; } } }
+      if(!hit) return;
+      hit[field]=now;
+      await ghPut(DATA_PREFIX+"certificates/certificates.json", reg, cur.sha, "Certificates: record "+(who==='ld'?'L&D':'student')+" email sent — "+(c.student||''));
+      render();
+    }catch(e){}
+  }
   function viewCertificates(){
     var certs=state.certs||[];
     if(!certs.length){
       return '<div class="panel"><h2>Certificates</h2><p class="hint">Certificates produced for your cohorts appear here. The registry lives at <code class="k">data/certificates/certificates.json</code> in the storage repo and is written when certificates are generated. None recorded yet.</p></div>';
     }
+    var _tot=certs.length, _sS=certs.filter(function(c){return c.emailedStudentAt;}).length, _sL=certs.filter(function(c){return c.emailedLdAt;}).length;
+    var _summary='<p class="hint" style="margin-top:0"><b>Sent:</b> students '+_sS+'/'+_tot+' · L&amp;D '+_sL+'/'+_tot+((_sS<_tot||_sL<_tot)?' — outstanding ones show a grey <b>–</b> in the Emailed column':' — all sent ✓')+'</p>';
     var byCohort={};
     certs.forEach(function(c,i){ c._i=i; var k=c.cohort||'—'; (byCohort[k]=byCohort[k]||[]).push(c); });
     var blocks=Object.keys(byCohort).sort().map(function(k){
@@ -1687,11 +1719,11 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         var open=_pu?'':'<span class="faint" title="No certificate PDF stored in the repo yet">No PDF yet</span>';
         var emS='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-i="'+c._i+'" data-who="student">Email student</button>';
         var emL='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-i="'+c._i+'" data-who="ld">Email L&amp;D</button>';
-        return '<tr><td class="name">'+esc(c.student||'—')+'</td><td>'+esc(c.level||'—')+'</td><td class="num">'+esc(c.grade||'–')+'</td><td class="num faint">'+esc(c.issuedAt||'–')+'</td><td class="faint">'+esc(c.trainer||'–')+'</td><td style="white-space:nowrap">'+dl+open+' '+emS+' '+emL+'</td></tr>';
+        return '<tr><td class="name">'+esc(c.student||'—')+'</td><td>'+esc(c.level||'—')+'</td><td class="num">'+esc(c.grade||'–')+'</td><td class="num faint">'+esc(c.issuedAt||'–')+'</td><td class="faint">'+esc(c.trainer||'–')+'</td><td>'+emailedCell(c)+'</td><td style="white-space:nowrap">'+dl+open+' '+emS+' '+emL+'</td></tr>';
       }).join("");
-      return '<h3 style="font-family:\'Sora\';font-size:15px;margin:18px 0 4px">'+esc(deEntity(k))+' <span class="muted" style="font-weight:400">· '+list.length+' certificate'+(list.length===1?'':'s')+'</span></h3><div class="scroll"><table><thead><tr><th>Student</th><th>Level</th><th class="num">Grade</th><th class="num">Issued</th><th>Trainer</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+      return '<h3 style="font-family:\'Sora\';font-size:15px;margin:18px 0 4px">'+esc(deEntity(k))+' <span class="muted" style="font-weight:400">· '+list.length+' certificate'+(list.length===1?'':'s')+'</span></h3><div class="scroll"><table><thead><tr><th>Student</th><th>Level</th><th class="num">Grade</th><th class="num">Issued</th><th>Trainer</th><th>Emailed</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
     }).join("");
-    return '<div class="panel"><h2>Certificates</h2><p class="hint"><b>Open PDF</b> opens the certificate PDF stored in the private repo (served via the Worker). A certificate with no stored PDF shows <b>No PDF yet</b> until it is generated. <b>Email student</b> looks the student’s address up in Moodle; <b>Email L&amp;D</b> resolves the sponsor’s L&amp;D address from <code class="k">certificates/sponsors.json</code> (company → email). Both open a pre-filled draft with a download link to the PDF — a draft cannot carry an attachment, so send the link or attach the PDF yourself.</p>'+blocks+'</div>';
+    return '<div class="panel"><h2>Certificates</h2>'+_summary+'<p class="hint"><b>Open PDF</b> opens the certificate PDF stored in the private repo (served via the Worker). A certificate with no stored PDF shows <b>No PDF yet</b> until it is generated. <b>Email student</b> looks the student’s address up in Moodle; <b>Email L&amp;D</b> resolves the sponsor’s L&amp;D address from <code class="k">certificates/sponsors.json</code> (company → email). Both open a pre-filled draft with a download link to the PDF — a draft cannot carry an attachment, so send the link or attach the PDF yourself.</p>'+blocks+'</div>';
   }
   async function resolveMoodleEmail(cohort, student){
     try{
@@ -1745,7 +1777,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var course=c.course||'your course', sign='\n\nKind regards,\n'+(c.trainer||'Modelware Systems')+'\nModelware Systems · DAMA South Africa';
     if(SEND_API && to && c.token && ghCfg().token){
       var _sent=await certSend(c, to, who);
-      if(_sent===true || _sent==="cancel") return;
+      if(_sent===true){ await recordCertEmailed(c, who); return; }
+      if(_sent==="cancel") return;
     }
     var certUrl=certPdfUrl(c)||'';
     var link=(certUrl?('\n\nDownload the certificate here:\n'+certUrl):'');
@@ -2043,6 +2076,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   document.getElementById("btnMoodle").addEventListener("click", openMoodle);
   document.getElementById("moodleClose").addEventListener("click", function(){ document.getElementById("moodleDlg").close(); });
   var _sc=document.getElementById("sponsorClose"); if(_sc) _sc.addEventListener("click", function(){ document.getElementById("sponsorDlg").close(); });
+  // ---- L&D contacts (sponsor emails) dialog ----
+  function contactRow(name,email){ return '<div class="crow" style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-bottom:8px"><input type="text" placeholder="Company / sponsor" value="'+esc(name)+'" data-f="co"><input type="email" placeholder="ld@company.com" value="'+esc(email)+'" data-f="em"><button class="btn" data-rm="1" title="Remove" style="padding:6px 10px">×</button></div>'; }
+  function renderContactRows(map){ var rows=Object.keys(map||{}).map(function(k){ var v=map[k]; return contactRow(k,(typeof v==="string")?v:(v&&(v.ldEmail||v.email))||""); }).join(""); document.getElementById("contactsBody").innerHTML='<p class="muted" style="margin-top:0;font-size:13.5px">These Learning &amp; Development addresses are used by <b>Email L&amp;D</b> on the Certificates tab. Edit them here — no repo or JSON access needed. Saved to <code class="k">certificates/sponsors.json</code>.</p><div id="contactRows">'+(rows||'')+'</div><button class="btn" id="contactAdd" style="margin-top:10px">+ Add contact</button>'; document.getElementById("contactAdd").addEventListener("click",function(){ document.getElementById("contactRows").insertAdjacentHTML("beforeend",contactRow("","")); }); }
+  async function openContacts(){ var dlg=document.getElementById("contactsDlg"); document.getElementById("contactsBody").innerHTML='<p class="muted" style="margin-top:0">Loading current contacts…</p>'; dlg.showModal(); var map={}; try{ var cur=await ghGet(DATA_PREFIX+"certificates/sponsors.json"); if(cur&&cur.json) map=cur.json.sponsors||cur.json||{}; }catch(e){ if(ASSET){ try{ var j=await fetchJSON(ASSET+"?path=certificates/sponsors.json"); map=(j&&(j.sponsors||j))||{}; }catch(e2){} } } renderContactRows(map); }
+  async function saveContacts(){ if(!ghCfg().token){ setStatus('Add your repo token first (Moodle dialog) to save contacts.', true); return; } var rows=[].slice.call(document.querySelectorAll('#contactRows .crow')); var sponsors={}; rows.forEach(function(r){ var co=r.querySelector('[data-f=co]').value.trim(); var em=r.querySelector('[data-f=em]').value.trim(); if(co) sponsors[co]=em; }); setStatus('Saving L&D contacts to the repo…', true); try{ var cur=await ghGet(DATA_PREFIX+"certificates/sponsors.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/sponsors.json",{sponsors:sponsors},cur&&cur.sha,"Certificates: update L&D contacts via app"); state.sponsors=null; setStatus('✓ Saved L&D contacts to the repo.', true); setTimeout(function(){ setStatus('', false); },2500); document.getElementById("contactsDlg").close(); }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); } }
+  (function(){ var b=document.getElementById("btnContacts"); if(b) b.addEventListener("click", openContacts); var c=document.getElementById("contactsClose"); if(c) c.addEventListener("click", function(){ document.getElementById("contactsDlg").close(); }); var s=document.getElementById("contactsSave"); if(s) s.addEventListener("click", saveContacts); var bd=document.getElementById("contactsBody"); if(bd) bd.addEventListener("click", function(e){ var rm=e.target.closest&&e.target.closest('[data-rm]'); if(rm){ var row=rm.closest('.crow'); if(row) row.remove(); } }); })();
   var _ic=document.getElementById("individualClose"); if(_ic) _ic.addEventListener("click", function(){ document.getElementById("individualDlg").close(); });
   document.getElementById("moodleApply").addEventListener("click", applyMoodle);
   state.map={};

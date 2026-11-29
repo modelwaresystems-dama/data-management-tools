@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.29.1">
+<meta name="version" content="1.30.0">
 <meta name="build" content="2026-11-28 15:00 SAST">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -103,7 +103,8 @@
     <span class="mk">ds</span>
     <span class="brand">datasherpa · Engagement Analytics<small>Workbench Player · live-quiz + Moodle</small></span>
     <span class="sp"></span>
-    <button class="btn" id="btnContacts" title="Manage the L&D (sponsor) email contacts used by Email L&D">Contacts ✉</button>
+    <button class="btn" id="btnCc" title="Manage the staff Cc’d on every certificate email">Cc staff ✉</button>
+        <button class="btn" id="btnContacts" title="Manage the L&D (sponsor) email contacts used by Email L&D">Contacts ✉</button>
     <button class="btn" id="btnMoodle" title="Map cohorts to Moodle courses and pull enrolment + grades">Moodle ⚙</button>
     <button class="btn primary" id="btnReload" title="Reload live sessions and refresh the selected cohort from Moodle, then cache to the repo">↻ Refresh</button>
   </div>
@@ -171,6 +172,14 @@
     <div class="dlg-h">Sponsor report — choose a company</div>
     <div class="dlg-b" id="sponsorBody"></div>
     <div class="dlg-f"><button class="btn" id="sponsorClose">Close</button></div>
+  </dialog>
+  <dialog id="ccDlg">
+    <div class="dlg-h">Cc staff — copied on every certificate email</div>
+    <div class="dlg-b" id="ccBody"></div>
+    <div class="dlg-f">
+      <button class="btn" id="ccClose">Close</button>
+      <button class="btn primary" id="ccSave">Save to repo</button>
+    </div>
   </dialog>
   <dialog id="contactsDlg">
     <div class="dlg-h">L&amp;D contacts — sponsor email addresses</div>
@@ -1757,11 +1766,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       return state.sponsors[CORE.nameKey(company)]||"";
     }catch(e){ return ""; }
   }
-  async function certSend(c, to, who){
-    if(!confirm("Send the "+(c.level||"")+" certificate for "+(c.student||"")+" to "+to+"?\n\nIt will be sent from your Modelware mailbox with the PDF attached.")) return "cancel";
+  async function certSend(c, to, who, cc){
+    if(!confirm("Send the "+(c.level||"")+" certificate for "+(c.student||"")+" to "+to+(cc&&cc.length?("\nCc: "+cc.join(", ")):"")+"?\n\nIt will be sent from your Modelware mailbox with the PDF attached.")) return "cancel";
     setStatus("Sending certificate to "+esc(to)+"…", true);
     try{
-      var r=await fetch(SEND_API,{ method:"POST", headers:{ "Content-Type":"application/json", "X-GH-Token":ghCfg().token }, body:JSON.stringify({ token:c.token, to:to, who:who }) });
+      var _p={ token:c.token, to:to, who:who }; if(cc&&cc.length) _p.cc=cc;
+      var r=await fetch(SEND_API,{ method:"POST", headers:{ "Content-Type":"application/json", "X-GH-Token":ghCfg().token }, body:JSON.stringify(_p) });
       var j=await r.json().catch(function(){ return {}; });
       if(r.ok && j.ok){ setStatus("✓ Emailed "+esc(to)+(j.from?(" from "+esc(j.from)):"")+" — PDF attached.", true); setTimeout(function(){ setStatus("",false); },7000); return true; }
       if(r.status===501 || (j&&j.error==="graph_not_configured")){ setStatus("", false); return "config"; }
@@ -1775,8 +1785,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorEmail(c.company); setStatus('', false); }
     if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); }
     var course=c.course||'your course';
+    var ccArr=await getCcList();
     if(SEND_API && to && c.token && ghCfg().token){
-      var _sent=await certSend(c, to, who);
+      var _sent=await certSend(c, to, who, ccArr);
       if(_sent===true){ await recordCertEmailed(c, who); return; }
       if(_sent==="cancel") return;
     }
@@ -1790,7 +1801,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       subj='Your '+course+' certificate';
       body='Dear '+(c.student||'')+',\n\nCongratulations on completing '+course+'. You can download your certificate ('+(c.level||'')+') at the link below.'+link;
     }
-    window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(body);
+    window.location.href='mailto:'+encodeURIComponent(to)+'?'+((ccArr&&ccArr.length)?('cc='+encodeURIComponent(ccArr.join(','))+'&'):'')+'subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(body);
   }
   function viewSES(f){
     var picker=cohortBar();
@@ -2082,6 +2093,13 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function openContacts(){ var dlg=document.getElementById("contactsDlg"); document.getElementById("contactsBody").innerHTML='<p class="muted" style="margin-top:0">Loading current contacts…</p>'; dlg.showModal(); var map={}; try{ var cur=await ghGet(DATA_PREFIX+"certificates/sponsors.json"); if(cur&&cur.json) map=cur.json.sponsors||cur.json||{}; }catch(e){ if(ASSET){ try{ var j=await fetchJSON(ASSET+"?path=certificates/sponsors.json"); map=(j&&(j.sponsors||j))||{}; }catch(e2){} } } renderContactRows(map); }
   async function saveContacts(){ if(!ghCfg().token){ setStatus('Add your repo token first (Moodle dialog) to save contacts.', true); return; } var rows=[].slice.call(document.querySelectorAll('#contactRows .crow')); var sponsors={}; rows.forEach(function(r){ var co=r.querySelector('[data-f=co]').value.trim(); var em=r.querySelector('[data-f=em]').value.trim(); if(co) sponsors[co]=em; }); setStatus('Saving L&D contacts to the repo…', true); try{ var cur=await ghGet(DATA_PREFIX+"certificates/sponsors.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/sponsors.json",{sponsors:sponsors},cur&&cur.sha,"Certificates: update L&D contacts via app"); state.sponsors=null; setStatus('✓ Saved L&D contacts to the repo.', true); setTimeout(function(){ setStatus('', false); },2500); document.getElementById("contactsDlg").close(); }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); } }
   (function(){ var b=document.getElementById("btnContacts"); if(b) b.addEventListener("click", openContacts); var c=document.getElementById("contactsClose"); if(c) c.addEventListener("click", function(){ document.getElementById("contactsDlg").close(); }); var s=document.getElementById("contactsSave"); if(s) s.addEventListener("click", saveContacts); var bd=document.getElementById("contactsBody"); if(bd) bd.addEventListener("click", function(e){ var rm=e.target.closest&&e.target.closest('[data-rm]'); if(rm){ var row=rm.closest('.crow'); if(row) row.remove(); } }); })();
+  // ---- Cc staff (copied on every cert email) ----
+  async function getCcList(){ if(state.ccStaff!=null) return state.ccStaff; state.ccStaff=[]; var j=null; if(ASSET){ try{ j=await fetchJSON(ASSET+"?path=certificates/cc-staff.json"); }catch(e){} } if(!j){ try{ var r=await ghGet(DATA_PREFIX+"certificates/cc-staff.json"); j=r&&r.json; }catch(e){} } var arr=(j&&(j.cc||j.staff||j))||[]; if(Array.isArray(arr)) state.ccStaff=arr.filter(function(x){ return typeof x==="string"&&x.indexOf("@")>0; }); return state.ccStaff; }
+  function ccRow(email){ return '<div class="crow" style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:8px"><input type="email" placeholder="staff@modelwaresystems.com" value="'+esc(email)+'" data-f="em"><button class="btn" data-rm="1" title="Remove" style="padding:6px 10px">×</button></div>'; }
+  function renderCcRows(arr){ var rows=(arr||[]).map(function(e){ return ccRow(e); }).join(""); document.getElementById("ccBody").innerHTML='<p class="muted" style="margin-top:0;font-size:13.5px">These staff are Cc’d on <b>every</b> certificate email (student and L&amp;D) so they can see what has been sent. Saved to <code class="k">certificates/cc-staff.json</code>.</p><div id="ccRows">'+(rows||'')+'</div><button class="btn" id="ccAdd" style="margin-top:10px">+ Add staff</button>'; document.getElementById("ccAdd").addEventListener("click",function(){ document.getElementById("ccRows").insertAdjacentHTML("beforeend",ccRow("")); }); }
+  async function openCc(){ document.getElementById("ccBody").innerHTML='<p class="muted" style="margin-top:0">Loading…</p>'; document.getElementById("ccDlg").showModal(); var arr=await getCcList(); renderCcRows(arr); }
+  async function saveCc(){ if(!ghCfg().token){ setStatus('Add your repo token first (Moodle dialog) to save.', true); return; } var rows=[].slice.call(document.querySelectorAll('#ccRows .crow')); var cc=[]; rows.forEach(function(r){ var em=r.querySelector('[data-f=em]').value.trim(); if(em&&em.indexOf("@")>0) cc.push(em); }); setStatus('Saving Cc staff list…', true); try{ var cur=await ghGet(DATA_PREFIX+"certificates/cc-staff.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/cc-staff.json",{cc:cc},cur&&cur.sha,"Certificates: update Cc staff list"); state.ccStaff=cc; setStatus('✓ Saved Cc staff list.', true); setTimeout(function(){ setStatus('', false); },2500); document.getElementById("ccDlg").close(); }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); } }
+  (function(){ var b=document.getElementById("btnCc"); if(b) b.addEventListener("click", openCc); var c=document.getElementById("ccClose"); if(c) c.addEventListener("click", function(){ document.getElementById("ccDlg").close(); }); var s=document.getElementById("ccSave"); if(s) s.addEventListener("click", saveCc); var bd=document.getElementById("ccBody"); if(bd) bd.addEventListener("click", function(e){ var rm=e.target.closest&&e.target.closest('[data-rm]'); if(rm){ var row=rm.closest('.crow'); if(row) row.remove(); } }); })();
   var _ic=document.getElementById("individualClose"); if(_ic) _ic.addEventListener("click", function(){ document.getElementById("individualDlg").close(); });
   document.getElementById("moodleApply").addEventListener("click", applyMoodle);
   state.map={};

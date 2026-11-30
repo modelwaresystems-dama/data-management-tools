@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.36.0">
+<meta name="version" content="1.37.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -193,6 +193,11 @@
     <div class="dlg-h">Individual report — choose a learner</div>
     <div class="dlg-b" id="individualBody"></div>
     <div class="dlg-f"><button class="btn" id="individualClose">Close</button></div>
+  </dialog>
+  <dialog id="dailyDlg">
+    <div class="dlg-h">Daily report — L&amp;D</div>
+    <div class="dlg-b" id="dailyBody"></div>
+    <div class="dlg-f"><button class="btn" id="dailyClose">Close</button></div>
   </dialog>
 
   <script>window.PAGE_BUILD="1.23.1";</script>
@@ -753,14 +758,14 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     saveStudentNotes();
   }
   async function loadNameAliases(){
-    var al={};
+    var al={}, ex={};
     try{
       var j=null;
       if(ASSET){ try{ j=await fetchJSON(ASSET+"?path=analytics/name-aliases.json"); }catch(e){} }
       if(!j){ try{ var r=await ghGet(DATA_PREFIX+"analytics/name-aliases.json"); j=r&&r.json; }catch(e){} }
-      if(j){ al=j.aliases||j||{}; }
+      if(j){ al=j.aliases||j||{}; var exArr=j.exclude||[]; (Array.isArray(exArr)?exArr:[]).forEach(function(x){ if(x) ex[CORE.nameKey(String(x))]=1; }); }
     }catch(e){}
-    state.nameAliases=al;
+    state.nameAliases=al; state.nameExclude=ex;
   }
   async function load(){
     setStatus('Loading saved sessions…', true);
@@ -1478,6 +1483,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var nameI=cols.indexOf("name"); if(nameI<0) nameI=cols.indexOf("full name"); if(nameI<0) nameI=0;
       var durI=-1; cols.forEach(function(x,ix){ if(durI<0 && (/in-?meeting duration/.test(x)||x==="duration")) durI=ix; });
       var emailI=cols.indexOf("email");
+      var roleI=cols.indexOf("role");
       function engIdx(pred){ var ix=-1; cols.forEach(function(x,i){ if(ix<0 && pred(x)) ix=i; }); return ix; }
       var ciCam=engIdx(function(x){return /camera on/.test(x);});
       var ciHand=engIdx(function(x){return /raise hand/.test(x);});
@@ -1488,7 +1494,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       for(var i=hdrIdx+1;i<lines.length;i++){ var raw=lines[i]; if(raw.trim()==="") break; if(/^\d+\.\s/.test(raw.trim())) break;
         var c=delimSplit(raw,delim); var nm=normTeamsName(c[nameI]); if(!nm||/^(name|full name)$/i.test(nm)) continue;
         var dur=durI>=0?parseMinutes(c[durI]):null; var key=CORE.nameKey(nm);
-        if(!people[key]) people[key]={ name:nm, dur:0, email:(emailI>=0?(c[emailI]||""):""), eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} };
+        if(!people[key]) people[key]={ name:nm, dur:0, email:(emailI>=0?(c[emailI]||""):""), role:(roleI>=0?(c[roleI]||""):""), eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} };
         people[key].dur += (dur||0);
         var e=people[key].eng;
         if(ciCam>=0) e.cameraOn += nump(c[ciCam]);
@@ -1570,13 +1576,16 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(!sessions.length) return null;
     var N=sessions.length, withDur=sessions.filter(function(s){ return !!s.meetMin; }).length, byName={};
     var anyEng=sessions.some(function(s){ return s.hasEng; });
+    var unmatched={}, _ex=state.nameExclude||{};
+    function isExcluded(pp){ var ro=(pp.role||"").toLowerCase(); if(ro.indexOf("organiser")>=0||ro.indexOf("organizer")>=0) return true; var nk=CORE.nameKey(pp.name); if(_ex[nk]) return true; var em=(pp.email||"").toLowerCase(); if(em && _ex[em]) return true; return false; }
     sessions.forEach(function(s){ Object.keys(s.people).forEach(function(key){ var pp=s.people[key];
-      var bk=resolveKey(key)||key;
+      var bk=resolveKey(key);
+      if(!bk){ if(!isExcluded(pp)){ var uk=CORE.nameKey(pp.name); var u=unmatched[uk]||(unmatched[uk]={ name:pp.name, email:pp.email||"", role:pp.role||"", durMin:0, sessionsAttended:0 }); u.sessionsAttended++; u.durMin+=(pp.dur||0); } return; }
       var rec=byName[bk]||(byName[bk]={ name:pp.name, sessionsAttended:0, pctSum:0, durMin:0, eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} });
       rec.sessionsAttended++; rec.durMin+=(pp.dur||0); if(s.meetMin) rec.pctSum+=Math.min(100, Math.round((pp.dur||0)/s.meetMin*100));
       if(pp.eng){ rec.eng.cameraOn+=pp.eng.cameraOn; rec.eng.raiseHands+=pp.eng.raiseHands; rec.eng.unmute+=pp.eng.unmute; rec.eng.reactions+=pp.eng.reactions; } }); });
     Object.keys(byName).forEach(function(key){ var r=byName[key]; r.sessions=N; r.pct = withDur? Math.round(r.pctSum/withDur) : null; r.engScore = anyEng? engScore(r.eng) : null; });
-    return { N:N, withDur:withDur, anyEng:anyEng, byName:byName };
+    return { N:N, withDur:withDur, anyEng:anyEng, byName:byName, unmatched:Object.keys(unmatched).map(function(k){ return unmatched[k]; }) };
   }
 
   async function openSponsorReport(){
@@ -1897,6 +1906,92 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     }
     window.location.href='mailto:'+encodeURIComponent(to)+'?'+((ccArr&&ccArr.length)?('cc='+encodeURIComponent(ccArr.join(','))+'&'):'')+'subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(body);
   }
+  function reportCss(accent){
+    return '<style>*{box-sizing:border-box;margin:0;padding:0}:root{--acc:'+accent+'}body{font-family:"Segoe UI",Arial,sans-serif;color:#1a2330;background:#50606f}@page{size:A4 portrait;margin:14mm}.page{width:182mm;margin:0 auto;background:#fff}@media screen{body{padding:20px}.page{box-shadow:0 4px 20px rgba(0,0,0,.3);padding:14mm}}.rhead{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid var(--acc);padding-bottom:10px}.rh-l{display:flex;gap:12px;align-items:center}.logoimg{height:46px}.logoph{width:100px;height:46px;border:1.5px dashed #9aa7b4;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#9aa7b4;font-size:11px;letter-spacing:2px}.org .o1{font-size:17px;font-weight:700;color:var(--acc)}.org .o2{font-size:11px;color:#6b7785}.rh-r{text-align:right}.rtag{font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#6b7785}.rprep{font-size:15px;margin-top:2px}.rmeta{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}.rmeta>div{background:#f4f7f9;border-radius:8px;padding:8px 10px}.rmeta span{display:block;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#6b7785}.rmeta b{font-size:13px}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:6px 0 14px}.kpi{border:1px solid #e1e7ec;border-top:3px solid var(--acc);border-radius:8px;padding:10px;text-align:center}.kv{font-size:24px;font-weight:800;color:var(--acc)}.kl{font-size:11px;color:#55616e;margin-top:3px}.sec{margin:12px 0;page-break-inside:avoid}.sec h2{font-size:15px;color:var(--acc);border-bottom:1px solid #e1e7ec;padding-bottom:4px;margin-bottom:8px}.lead{font-size:12.5px;color:#3a4652;margin-bottom:8px}.muted{color:#6b7785;font-size:11.5px;margin-top:6px}.tbl{overflow:hidden}table{width:100%;border-collapse:collapse;font-size:10px}th{background:var(--acc);color:#fff;text-align:left;padding:5px 5px;font-weight:600}td{padding:4px 5px;border-bottom:1px solid #e6ebef}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}td.nm{font-weight:600}.rfoot{margin-top:10px;text-align:center;font-size:10px;color:#8a97a4}</style>';
+  }
+  function buildDailyData(d, att, alloc){
+    var cfg=certCfg();
+    var cohort=deEntity(d.groupName||state.cohortSel), course=deEntity(d.courseName||state.cohortSel), courseCode=deEntity(d.courseCode||"");
+    var dateStr=new Date().toLocaleDateString(undefined,{year:"numeric",month:"long",day:"numeric"});
+    var attAvail=!!(att&&att.N), hasEng=!!(att&&att.anyEng);
+    var attRows=[];
+    if(attAvail){ Object.keys(att.byName).forEach(function(k){ var r=att.byName[k]; attRows.push({ name:r.name, durMin:r.durMin, pct:r.pct, eng:r.eng, engsc:(r.engScore!=null?Math.round(r.engScore*100):null) }); }); }
+    attRows.sort(function(a,b){ return (b.engsc||0)-(a.engsc||0) || (b.durMin||0)-(a.durMin||0); });
+    var facts=CORE.select(state.facts,{cohort:state.cohortSel});
+    var maxd=''; facts.forEach(function(f){ var day=String(f.at||'').slice(0,10); if(day>maxd) maxd=day; });
+    var today=facts.filter(function(f){ return String(f.at||'').slice(0,10)===maxd; });
+    var byP={}; today.forEach(function(f){ if(CORE.num(f.answered)>0){ var p=byP[f.playerKey]||(byP[f.playerKey]={ name:f.player, ans:0, corr:0, q:0, quizzes:{} }); p.ans+=CORE.num(f.answered); p.corr+=CORE.num(f.correct); p.q+=CORE.num(f.questions); if(f.quizTitle) p.quizzes[f.quizTitle]=1; } });
+    var quizRows=Object.keys(byP).map(function(k){ var p=byP[k]; return { name:p.name, answered:p.ans, correct:p.corr, questions:p.q, score:(p.q>0?Math.round(p.corr/p.q*100):null) }; });
+    quizRows.sort(function(a,b){ return (b.score||0)-(a.score||0) || a.name.localeCompare(b.name); });
+    var quizNames={}; today.forEach(function(f){ if(f.quizTitle) quizNames[deEntity(f.quizTitle)]=1; });
+    var chase=(d.students||[]).filter(function(s){ return !s.lastaccess; }).map(function(s){ return deEntity(s.name); }).sort();
+    var notEnrolled=(att&&att.unmatched)? att.unmatched.slice().sort(function(a,b){ return (b.durMin||0)-(a.durMin||0); }) : [];
+    function avg(arr){ var v=arr.filter(function(x){ return x!=null; }); return v.length? Math.round(v.reduce(function(a,b){ return a+b; },0)/v.length):null; }
+    var avgAtt=avg(attRows.map(function(r){ return r.pct; }));
+    var avgEng=hasEng? avg(attRows.map(function(r){ return r.engsc; })):null;
+    var quizAvg=avg(quizRows.map(function(r){ return r.score; }));
+    var ldCompany=""; if(alloc && alloc.byName){ var cc={}; (d.students||[]).forEach(function(s){ var a=alloc.byName[CORE.nameKey(s.name)]; if(a&&a.company) cc[a.company]=(cc[a.company]||0)+1; }); var best=0; Object.keys(cc).forEach(function(c){ if(cc[c]>best){ best=cc[c]; ldCompany=c; } }); }
+    return { cohort:cohort, course:course, courseCode:courseCode, dateStr:dateStr, maxd:maxd, trainer:cfg.presenter, cfg:cfg,
+      attAvail:attAvail, hasEng:hasEng, attRows:attRows, quizRows:quizRows, quizNames:Object.keys(quizNames),
+      chase:chase, notEnrolled:notEnrolled, avgAtt:avgAtt, avgEng:avgEng, quizAvg:quizAvg, ldCompany:ldCompany, N:(att?att.N:0) };
+  }
+  async function openDailyReport(){
+    var d=state.cohortDetail[state.cohortSel];
+    if(!d || !d.students || !d.students.length){ setStatus("No cohort data yet — pick a cohort and <b>↻ Refresh</b> first.", true); return; }
+    setStatus("Building daily report…", true);
+    try{ state._attend=await loadCohortAttendance(state.cohortSel, (d.students||[]).map(function(x){ return CORE.nameKey(x.name); })); }catch(e){ state._attend=null; }
+    var alloc=null; try{ alloc=await loadCohortCompanies(state.cohortSel); }catch(e){}
+    setStatus("", false);
+    state._daily=buildDailyData(d, state._attend, alloc);
+    var D=state._daily;
+    var sum='<p class="note">Daily report for <b>'+esc(D.cohort)+'</b> — '+esc(D.dateStr)+'.</p>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">'+
+      '<span class="pill">Attended: '+D.attRows.length+'</span>'+
+      (D.hasEng?'<span class="pill">Avg engagement: '+(D.avgEng==null?'–':D.avgEng)+'</span>':'')+
+      (D.quizRows.length?'<span class="pill">Quiz avg: '+(D.quizAvg==null?'–':D.quizAvg+'%')+'</span>':'')+
+      '<span class="pill">Not yet on Moodle: '+D.chase.length+'</span>'+
+      '<span class="pill">Attended, not enrolled: '+D.notEnrolled.length+'</span></div>'+
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn primary" id="dailyOpen" type="button">Open printable report (PDF)</button> <button class="btn" id="dailyEmail" type="button">Email L&amp;D</button></div>'+
+      '<p class="muted" style="margin-top:8px">The printable report is a PDF you save and attach. <b>Email L&amp;D</b> opens a draft to the sponsor’s L&amp;D address'+(D.ldCompany?(' ('+esc(D.ldCompany)+')'):'')+' with a text summary — attach the PDF yourself (a draft can’t carry an attachment).</p>';
+    document.getElementById("dailyBody").innerHTML=sum;
+    document.getElementById("dailyDlg").showModal();
+  }
+  function produceDailyReport(){
+    var D=state._daily; if(!D) return;
+    var cfg=D.cfg, accent=cfg.accent||"#0E8F7E";
+    function fp(v){ return v==null?'–':v+'%'; }
+    var logo = cfg.logoImg ? '<img class="logoimg" src="'+esc(cfg.logoImg)+'" alt="">' : '<div class="logoph">LOGO</div>';
+    var head='<div class="rhead"><div class="rh-l">'+logo+'<div class="org"><div class="o1">'+esc(cfg.org)+'</div><div class="o2">'+esc(cfg.sub)+'</div></div></div><div class="rh-r"><div class="rtag">Daily Training Report</div><div class="rprep">'+esc(D.cohort)+' · Learning &amp; Development</div></div></div>';
+    var meta='<div class="rmeta"><div><span>Course</span><b>'+esc(D.course)+(D.courseCode?' ('+esc(D.courseCode)+')':'')+'</b></div><div><span>Cohort</span><b>'+esc(D.cohort)+'</b></div><div><span>Date</span><b>'+esc(D.dateStr)+'</b></div><div><span>Facilitator</span><b>'+esc(D.trainer)+'</b></div></div>';
+    var kpis='<div class="kpis"><div class="kpi"><div class="kv">'+D.attRows.length+'</div><div class="kl">attended</div></div><div class="kpi"><div class="kv">'+fp(D.avgAtt)+'</div><div class="kl">avg attendance</div></div><div class="kpi"><div class="kv">'+(D.avgEng==null?'–':D.avgEng)+'</div><div class="kl">avg engagement</div></div><div class="kpi"><div class="kv">'+fp(D.quizAvg)+'</div><div class="kl">quiz avg</div></div></div>';
+    var attBody=D.attRows.map(function(r){ var e=r.eng||{}; return '<tr><td class="nm">'+esc(r.name)+'</td><td class="n">'+fmtDur(r.durMin)+'</td><td class="n">'+fp(r.pct)+'</td><td class="n">'+(e.cameraOn||0)+'</td><td class="n">'+(e.unmute||0)+'</td><td class="n">'+(e.raiseHands||0)+'</td><td class="n">'+(e.reactions||0)+'</td><td class="n">'+(r.engsc==null?'–':r.engsc)+'</td></tr>'; }).join("");
+    var sAtt=D.attAvail? '<section class="sec"><h2>Attendance &amp; live-session engagement</h2><div class="tbl"><table><thead><tr><th>Name</th><th class="n">Time</th><th class="n">Attend.</th><th class="n">Camera</th><th class="n">Mic</th><th class="n">Hands</th><th class="n">Reactions</th><th class="n">Engagement</th></tr></thead><tbody>'+attBody+'</tbody></table></div></section>' : '<section class="sec"><h2>Attendance</h2><p class="muted">No Teams attendance export found for this cohort yet.</p></section>';
+    var qBody=D.quizRows.map(function(r){ return '<tr><td class="nm">'+esc(r.name)+'</td><td class="n">'+r.answered+'</td><td class="n">'+r.correct+'</td><td class="n">'+(r.score==null?'–':r.score+'%')+'</td></tr>'; }).join("");
+    var sQuiz=D.quizRows.length? '<section class="sec"><h2>Today’s live quiz'+(D.quizNames.length?' — '+esc(D.quizNames.join(", ")):'')+'</h2><div class="tbl"><table><thead><tr><th>Name</th><th class="n">Answered</th><th class="n">Correct</th><th class="n">Score</th></tr></thead><tbody>'+qBody+'</tbody></table></div></section>' : '<section class="sec"><h2>Today’s live quiz</h2><p class="muted">No live quiz recorded for today.</p></section>';
+    var sChase=D.chase.length? '<section class="sec"><h2>Not yet active on Moodle ('+D.chase.length+')</h2><p class="lead">Enrolled learners who have not logged into the course yet — for follow-up.</p><p>'+D.chase.map(function(n){ return esc(n); }).join(" &middot; ")+'</p></section>' : '<section class="sec"><h2>Moodle access</h2><p class="muted">All enrolled learners have accessed the course.</p></section>';
+    var neBody=D.notEnrolled.map(function(u){ return '<tr><td class="nm">'+esc(u.name)+'</td><td>'+esc(u.email||'')+'</td><td class="n">'+fmtDur(u.durMin)+'</td></tr>'; }).join("");
+    var sNE=D.notEnrolled.length? '<section class="sec"><h2>Attended but not enrolled ('+D.notEnrolled.length+')</h2><p class="lead">Joined the live session but not on the Moodle roster — to confirm and enrol.</p><div class="tbl"><table><thead><tr><th>Name</th><th>Email</th><th class="n">Time</th></tr></thead><tbody>'+neBody+'</tbody></table></div></section>' : '';
+    var foot='<div class="rfoot">'+esc(cfg.org)+' · '+esc(cfg.sub)+' · Generated '+esc(D.dateStr)+'</div>';
+    var html='<!doctype html><html><head><meta charset="utf-8"><title>Daily report — '+esc(D.cohort)+' — '+esc(D.dateStr)+'</title>'+reportCss(accent)+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.focus();window.print();},350);};<\/scr'+'ipt></head><body><div class="page">'+head+meta+kpis+sAtt+sQuiz+sChase+sNE+foot+'</div></body></html>';
+    var w=window.open("","_blank"); if(w){ w.document.open(); w.document.write(html); w.document.close(); return; }
+    setStatus("Please allow pop-ups to open the report, then save as PDF.", true);
+  }
+  async function emailDailyLD(){
+    var D=state._daily; if(!D) return;
+    var to=''; if(D.ldCompany){ setStatus('Looking up L&D address for '+esc(D.ldCompany)+'…', true); to=await resolveSponsorEmail(D.ldCompany); setStatus('', false); }
+    var subj='Daily training report — '+D.cohort+' — '+D.dateStr;
+    var L=[];
+    L.push('Dear Learning & Development Manager,'); L.push('');
+    L.push('Daily summary for '+D.cohort+' ('+D.course+') — '+D.dateStr+':'); L.push('');
+    L.push('- Attended: '+D.attRows.length+(D.avgAtt!=null?(' (avg attendance '+D.avgAtt+'%)'):''));
+    if(D.hasEng && D.avgEng!=null) L.push('- Avg live-session engagement: '+D.avgEng+'/100');
+    if(D.quizRows.length) L.push('- Live quiz'+(D.quizNames.length?(' ('+D.quizNames.join(', ')+')'):'')+': '+D.quizRows.length+' took part, average score '+(D.quizAvg==null?'n/a':D.quizAvg+'%'));
+    if(D.chase.length) L.push('- Not yet active on Moodle ('+D.chase.length+'): '+D.chase.join(', '));
+    if(D.notEnrolled.length) L.push('- Attended but not enrolled ('+D.notEnrolled.length+'): '+D.notEnrolled.map(function(u){ return u.name; }).join(', '));
+    L.push(''); L.push('A full printable report (attendance, engagement and quiz results) is attached.'); L.push(''); L.push('Kind regards,'); L.push(D.trainer||'The training team');
+    if(!to){ setStatus('No L&D address on file for '+esc(D.ldCompany||'this cohort')+' — add it under L&D contacts, or fill the recipient in your mail client.', true); }
+    window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(L.join('\n'));
+  }
   function viewSES(f){
     var picker=cohortBar();
     var body;
@@ -1943,7 +2038,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     } else {
       body='<div class="empty">No cached Student Effort Score for this cohort yet — click <b>↻ Refresh</b> (top right).</div>';
     }
-    return '<div class="panel"><h2>Student Effort Score</h2><p class="hint">Behavioural effort 0–100, blending your live-quiz participation with Moodle signals — live-quiz 35%, quiz time-on-task 25%, persistence 20%, Teams live-session engagement 15%, completion+pacing 12%, forum 8%. Only the signals actually present are counted (weights renormalise), so missing Moodle completion or forums don’t unfairly zero anyone. A live quiz counts for a student only if they actually took part in it — quizzes not run with them don’t lower their score. Plotted against the post-assessment (the course total when no post has been taken) to flag intervention tiers.</p><div class="toolbar">'+picker+' <button class="btn primary" id="makeCerts" title="Produce printable branded certificates (PDF) for every registered student in this cohort — grade tier, SES score and summary">&#128220; Produce certificates</button> <button class="btn" id="sponsorReportBtn" title="Produce a management report (PDF) for a sponsoring company — their staff\u2019s certification, uplift, effort and participation">&#128196; Sponsor report</button> <button class="btn" id="individualReportBtn" title="Produce a personal training report (PDF) for one learner: certification, pre to post uplift, effort (SES) with its signals, per-quiz results and attendance/engagement">&#128100; Individual report</button></div>'+body+'</div>';
+    return '<div class="panel"><h2>Student Effort Score</h2><p class="hint">Behavioural effort 0–100, blending your live-quiz participation with Moodle signals — live-quiz 35%, quiz time-on-task 25%, persistence 20%, Teams live-session engagement 15%, completion+pacing 12%, forum 8%. Only the signals actually present are counted (weights renormalise), so missing Moodle completion or forums don’t unfairly zero anyone. A live quiz counts for a student only if they actually took part in it — quizzes not run with them don’t lower their score. Plotted against the post-assessment (the course total when no post has been taken) to flag intervention tiers.</p><div class="toolbar">'+picker+' <button class="btn primary" id="makeCerts" title="Produce printable branded certificates (PDF) for every registered student in this cohort — grade tier, SES score and summary">&#128220; Produce certificates</button> <button class="btn" id="sponsorReportBtn" title="Produce a management report (PDF) for a sponsoring company — their staff\u2019s certification, uplift, effort and participation">&#128196; Sponsor report</button> <button class="btn" id="individualReportBtn" title="Produce a personal training report (PDF) for one learner: certification, pre to post uplift, effort (SES) with its signals, per-quiz results and attendance/engagement">&#128100; Individual report</button> <button class="btn" id="dailyReportBtn" title="Daily report for the L&amp;D Manager: attendance, live-session engagement, today\u2019s quiz, chase-ups and attended-but-not-enrolled \u2014 printable PDF + Email L&amp;D">&#128197; Daily report</button></div>'+body+'</div>';
   }
 
   function idByName(students, name){ var k=CORE.nameKey(name); var s=students.find(function(x){ return CORE.nameKey(x.fullname)===k; }); return s?s.id:null; }
@@ -2168,6 +2263,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(e.target.closest && e.target.closest('#sponsorReportBtn')){ openSponsorReport(); return; }
     var _sp=e.target.closest && e.target.closest('.sponsor-pick'); if(_sp){ var _dlg=document.getElementById('sponsorDlg'); if(_dlg) _dlg.close(); produceSponsorReport(_sp.getAttribute('data-sponsor')); return; }
     if(e.target.closest && e.target.closest('#individualReportBtn')){ openIndividualReport(); return; }
+    if(e.target.closest && e.target.closest('#dailyReportBtn')){ openDailyReport(); return; }
+    if(e.target.closest && e.target.closest('#dailyOpen')){ var _dd=document.getElementById('dailyDlg'); if(_dd) _dd.close(); produceDailyReport(); return; }
+    if(e.target.closest && e.target.closest('#dailyEmail')){ emailDailyLD(); return; }
     var _ip=e.target.closest && e.target.closest('.individual-pick'); if(_ip){ var _dl2=document.getElementById('individualDlg'); if(_dl2) _dl2.close(); produceIndividualReport(_ip.getAttribute('data-name')); return; }
     var _cm=e.target.closest && e.target.closest('.cert-mail'); if(_cm){ certMailto(parseInt(_cm.getAttribute('data-i'),10), _cm.getAttribute('data-who')); return; }
   });
@@ -2200,6 +2298,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function saveCc(){ if(!ghCfg().token){ setStatus('Add your repo token first (Moodle dialog) to save.', true); return; } var rows=[].slice.call(document.querySelectorAll('#ccRows .crow')); var cc=[]; rows.forEach(function(r){ var em=r.querySelector('[data-f=em]').value.trim(); if(em) em.split(/[;,\s]+/).forEach(function(e){ e=e.trim(); if(e.indexOf("@")>0) cc.push(e); }); }); setStatus('Saving Cc staff list…', true); try{ var cur=await ghGet(DATA_PREFIX+"certificates/cc-staff.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/cc-staff.json",{cc:cc},cur&&cur.sha,"Certificates: update Cc staff list"); state.ccStaff=cc; setStatus('✓ Saved Cc staff list.', true); setTimeout(function(){ setStatus('', false); },2500); document.getElementById("ccDlg").close(); }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); } }
   (function(){ var b=document.getElementById("btnCc"); if(b) b.addEventListener("click", openCc); var c=document.getElementById("ccClose"); if(c) c.addEventListener("click", function(){ document.getElementById("ccDlg").close(); }); var s=document.getElementById("ccSave"); if(s) s.addEventListener("click", saveCc); var bd=document.getElementById("ccBody"); if(bd) bd.addEventListener("click", function(e){ var rm=e.target.closest&&e.target.closest('[data-rm]'); if(rm){ var row=rm.closest('.crow'); if(row) row.remove(); } }); })();
   var _ic=document.getElementById("individualClose"); if(_ic) _ic.addEventListener("click", function(){ document.getElementById("individualDlg").close(); });
+  var _dlc=document.getElementById("dailyClose"); if(_dlc) _dlc.addEventListener("click", function(){ document.getElementById("dailyDlg").close(); });
   document.getElementById("moodleApply").addEventListener("click", applyMoodle);
   document.addEventListener("input", function(e){ if(e.target && e.target.id==="mdlToken"){ try{ var _c=ghRaw(); _c.token=e.target.value.trim(); localStorage.setItem(GHKEY, JSON.stringify(_c)); }catch(_e){} } });
   document.addEventListener("click", function(e){ var _p=e.target.closest&&e.target.closest('.emailed-pill'); if(_p){ var tk=_p.getAttribute('data-ptoken'); var who=_p.getAttribute('data-pwho'); if(tk) toggleEmailed(tk, who); } });

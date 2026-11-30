@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.33.0">
+<meta name="version" content="1.33.1">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -717,20 +717,31 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     }catch(e){}
     state.studentNotes=notes;
   }
-  var _notesTimer=null;
+  var _notesTimer=null, _notesBusy=false, _notesDirty=false;
+  async function ghPutRetry(path, obj, msg){
+    for(var attempt=0; attempt<4; attempt++){
+      var prev=await ghGet(path).catch(function(){ return {sha:null}; });
+      try{ return await ghPut(path, obj, prev&&prev.sha, msg); }
+      catch(e){ if(String(e&&(e.message||e)).indexOf("409")>=0 && attempt<3){ await new Promise(function(r){ setTimeout(r, 400*(attempt+1)); }); continue; } throw e; }
+    }
+  }
   function saveStudentNotes(){
-    if(!hasToken()){ setStatus('Note kept for this session only — no repo token in this browser (set it via <b>Moodle \u2699</b>).', true); return; }
+    if(!hasToken()){ setStatus('Note kept for this session only \u2014 no repo token in this browser (set it via <b>Moodle \u2699</b>).', true); return; }
+    _notesDirty=true;
     if(_notesTimer) clearTimeout(_notesTimer);
-    _notesTimer=setTimeout(function(){
-      (async function(){
-        try{
-          var obj={ updated:new Date().toISOString(), notes:state.studentNotes||{} };
-          var prev=await ghGet(DATA_PREFIX+"analytics/student-notes.json").catch(function(){ return {sha:null}; });
-          await ghPut(DATA_PREFIX+"analytics/student-notes.json", obj, prev&&prev.sha, "Analytics: student notes");
-          setStatus('\u2713 Saved student notes to repo.', true); setTimeout(function(){ setStatus('', false); }, 2500);
-        }catch(e){ setStatus('Couldn\u2019t save notes \u2014 '+esc(e.message||e), true); }
-      })();
-    }, 800);
+    _notesTimer=setTimeout(flushStudentNotes, 800);
+  }
+  async function flushStudentNotes(){
+    if(_notesBusy){ _notesDirty=true; return; }
+    if(!_notesDirty) return;
+    _notesBusy=true; _notesDirty=false;
+    try{
+      var obj={ updated:new Date().toISOString(), notes:state.studentNotes||{} };
+      await ghPutRetry(DATA_PREFIX+"analytics/student-notes.json", obj, "Analytics: student notes");
+      setStatus('\u2713 Saved student notes to repo.', true); setTimeout(function(){ setStatus('', false); }, 2000);
+    }catch(e){ setStatus('Couldn\u2019t save notes \u2014 '+esc(e&&(e.message||e)), true); }
+    _notesBusy=false;
+    if(_notesDirty) saveStudentNotes();
   }
   function updateStudentNote(k, field, value){
     var cohort=state.cohortSel; if(!cohort||!k) return;

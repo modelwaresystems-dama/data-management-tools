@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.39.0">
+<meta name="version" content="1.39.1">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1591,11 +1591,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     function isExcluded(pp){ var ro=(pp.role||"").toLowerCase(); if(ro.indexOf("organiser")>=0||ro.indexOf("organizer")>=0) return true; var nk=CORE.nameKey(pp.name); if(_ex[nk]) return true; var em=(pp.email||"").toLowerCase(); if(em && _ex[em]) return true; return false; }
     sessions.forEach(function(s){ Object.keys(s.people).forEach(function(key){ var pp=s.people[key];
       var bk=resolveKey(key);
-      if(!bk){ if(!isExcluded(pp)){ var uk=CORE.nameKey(pp.name); var u=unmatched[uk]||(unmatched[uk]={ name:pp.name, email:pp.email||"", role:pp.role||"", durMin:0, sessionsAttended:0 }); u.sessionsAttended++; u.durMin+=(pp.dur||0); } return; }
+      if(!bk){ if(!isExcluded(pp)){ var uk=CORE.nameKey(pp.name); var u=unmatched[uk]||(unmatched[uk]={ name:pp.name, email:pp.email||"", role:pp.role||"", durMin:0, sessionsAttended:0, pctSum:0, eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} }); u.sessionsAttended++; u.durMin+=(pp.dur||0); if(s.meetMin) u.pctSum+=Math.min(100, Math.round((pp.dur||0)/s.meetMin*100)); if(pp.eng){ u.eng.cameraOn+=pp.eng.cameraOn; u.eng.raiseHands+=pp.eng.raiseHands; u.eng.unmute+=pp.eng.unmute; u.eng.reactions+=pp.eng.reactions; } } return; }
       var rec=byName[bk]||(byName[bk]={ name:pp.name, sessionsAttended:0, pctSum:0, durMin:0, eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} });
       rec.sessionsAttended++; rec.durMin+=(pp.dur||0); if(s.meetMin) rec.pctSum+=Math.min(100, Math.round((pp.dur||0)/s.meetMin*100));
       if(pp.eng){ rec.eng.cameraOn+=pp.eng.cameraOn; rec.eng.raiseHands+=pp.eng.raiseHands; rec.eng.unmute+=pp.eng.unmute; rec.eng.reactions+=pp.eng.reactions; } }); });
     Object.keys(byName).forEach(function(key){ var r=byName[key]; r.sessions=N; r.pct = withDur? Math.round(r.pctSum/withDur) : null; r.engScore = anyEng? engScore(r.eng) : null; });
+    Object.keys(unmatched).forEach(function(key){ var r=unmatched[key]; r.sessions=N; r.pct = withDur? Math.round((r.pctSum||0)/withDur) : null; r.engScore = anyEng? engScore(r.eng) : null; });
     return { N:N, withDur:withDur, anyEng:anyEng, byName:byName, unmatched:Object.keys(unmatched).map(function(k){ return unmatched[k]; }) };
   }
 
@@ -1927,6 +1928,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var attAvail=!!(att&&att.N), hasEng=!!(att&&att.anyEng);
     var attRows=[];
     if(attAvail){ Object.keys(att.byName).forEach(function(k){ var r=att.byName[k]; attRows.push({ key:k, name:r.name, durMin:r.durMin, pct:r.pct, eng:r.eng, engsc:(r.engScore!=null?Math.round(r.engScore*100):null) }); }); }
+    if(att && att.unmatched){ att.unmatched.forEach(function(u){ attRows.push({ key:null, name:u.name, email:u.email||"", durMin:u.durMin, pct:(u.pct!=null?u.pct:null), eng:u.eng||{cameraOn:0,raiseHands:0,unmute:0,reactions:0}, engsc:(u.engScore!=null?Math.round(u.engScore*100):null), _notMoodle:true }); }); }
     attRows.sort(function(a,b){ return (b.engsc||0)-(a.engsc||0) || (b.durMin||0)-(a.durMin||0); });
     var facts=CORE.select(state.facts,{cohort:state.cohortSel});
     var maxd=''; facts.forEach(function(f){ var day=String(f.at||'').slice(0,10); if(day>maxd) maxd=day; });
@@ -1947,8 +1949,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     function onProv(nm){ var nk=CORE.nameKey(nm); return !!(provSet[nk]||provSet[attStrip(nk)]||provSet[nameFL(nk)]); }
     var provSize=hasProv? Object.keys(prov.byName).length : 0;
     var attOnList=0, additional=[];
-    attRows.forEach(function(r){ var on=hasProv? onProv(r.key||r.name):true; r._add=(hasProv&&!on); if(r._add){ additional.push({ name:r.name, email:"", durMin:r.durMin, kind:"enrolled" }); } else if(hasProv){ attOnList++; } });
-    (notEnrolled||[]).forEach(function(u){ if(hasProv && onProv(u.name)){ attOnList++; } else { additional.push({ name:u.name, email:u.email||"", durMin:u.durMin, kind:"not-enrolled" }); } });
+    attRows.forEach(function(r){ var on=hasProv? onProv(r.key||r.name):true; r._add=(hasProv&&!on); if(r._add){ additional.push({ name:r.name, email:r.email||"", durMin:r.durMin, kind:(r._notMoodle?"not-enrolled":"enrolled") }); } else if(hasProv){ attOnList++; } });
     additional.sort(function(a,b){ return (b.durMin||0)-(a.durMin||0); });
     return { cohort:cohort, course:course, courseCode:courseCode, dateStr:dateStr, maxd:maxd, trainer:((cfg.presenter && cfg.presenter!=='[Presenter name]')? cfg.presenter : (deEntity(d.teacher||'') || cfg.presenter)), cfg:cfg,
       attAvail:attAvail, hasEng:hasEng, attRows:attRows, quizRows:quizRows, quizNames:Object.keys(quizNames),

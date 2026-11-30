@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.35.0">
+<meta name="version" content="1.36.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -752,6 +752,16 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     rec[field]=value; rec.updatedAt=new Date().toISOString();
     saveStudentNotes();
   }
+  async function loadNameAliases(){
+    var al={};
+    try{
+      var j=null;
+      if(ASSET){ try{ j=await fetchJSON(ASSET+"?path=analytics/name-aliases.json"); }catch(e){} }
+      if(!j){ try{ var r=await ghGet(DATA_PREFIX+"analytics/name-aliases.json"); j=r&&r.json; }catch(e){} }
+      if(j){ al=j.aliases||j||{}; }
+    }catch(e){}
+    state.nameAliases=al;
+  }
   async function load(){
     setStatus('Loading saved sessions…', true);
     try{
@@ -774,6 +784,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     await loadCertificates();
     await loadCohortStatus();
     await loadStudentNotes();
+    await loadNameAliases();
     var n=CORE.normalize(state.records); state.facts=n.facts; state.runs=n.runs;
     buildFilters(); render();
   }
@@ -1537,6 +1548,10 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   }
   async function loadCohortAttendance(cohort, studentKeys){
     function isCsv(x){ return x && x.type==="file" && /\.(csv|tsv|txt)$/i.test(x.name); }
+    // Tolerant match: strip spaces/punctuation (so "Ntebogang Eric"=="NtebogangEric") and apply the
+    // repo alias map (analytics/name-aliases.json) for spelling variants (Molapisi->Molapise, etc.).
+    var stripToKey={}; (studentKeys||[]).forEach(function(sk){ if(sk) stripToKey[attStrip(sk)]=sk; });
+    function resolveKey(pk){ return stripToKey[attStrip(attAlias(pk))] || null; }
     var sessions=[];
     // 1) per-cohort subfolder data/attendance/<cohort>/ — every file there belongs to this cohort
     try{ var sub=await ghListDir(DATA_PREFIX+"attendance/"+cohort);
@@ -1546,18 +1561,18 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     // 2) flat files dropped directly in data/attendance/ — assign to this cohort when their
     //    participants match its registered students (so you don't have to use subfolders)
     if(studentKeys && studentKeys.length){
-      var keySet={}; studentKeys.forEach(function(k){ if(k) keySet[k]=1; });
       try{ var top=await ghListDir(DATA_PREFIX+"attendance");
         var ff=(top||[]).filter(isCsv);
         for(var b=0;b<ff.length;b++){ try{ var t2=await ghGetTextRaw(ff[b].path); var p2=parseTeamsAttendance(t2);
-          if(p2 && Object.keys(p2.people).some(function(pk){ return keySet[pk]; })) sessions.push(p2); }catch(e){} }
+          if(p2 && Object.keys(p2.people).some(function(pk){ return resolveKey(pk); })) sessions.push(p2); }catch(e){} }
       }catch(e){}
     }
     if(!sessions.length) return null;
     var N=sessions.length, withDur=sessions.filter(function(s){ return !!s.meetMin; }).length, byName={};
     var anyEng=sessions.some(function(s){ return s.hasEng; });
     sessions.forEach(function(s){ Object.keys(s.people).forEach(function(key){ var pp=s.people[key];
-      var rec=byName[key]||(byName[key]={ name:pp.name, sessionsAttended:0, pctSum:0, durMin:0, eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} });
+      var bk=resolveKey(key)||key;
+      var rec=byName[bk]||(byName[bk]={ name:pp.name, sessionsAttended:0, pctSum:0, durMin:0, eng:{cameraOn:0,raiseHands:0,unmute:0,reactions:0} });
       rec.sessionsAttended++; rec.durMin+=(pp.dur||0); if(s.meetMin) rec.pctSum+=Math.min(100, Math.round((pp.dur||0)/s.meetMin*100));
       if(pp.eng){ rec.eng.cameraOn+=pp.eng.cameraOn; rec.eng.raiseHands+=pp.eng.raiseHands; rec.eng.unmute+=pp.eng.unmute; rec.eng.reactions+=pp.eng.reactions; } }); });
     Object.keys(byName).forEach(function(key){ var r=byName[key]; r.sessions=N; r.pct = withDur? Math.round(r.pctSum/withDur) : null; r.engScore = anyEng? engScore(r.eng) : null; });
@@ -1932,6 +1947,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   }
 
   function idByName(students, name){ var k=CORE.nameKey(name); var s=students.find(function(x){ return CORE.nameKey(x.fullname)===k; }); return s?s.id:null; }
+  function idByNameKey(students, key){ var s=students.find(function(x){ return CORE.nameKey(x.fullname)===key; }); return s?s.id:null; }
+  function attStrip(k){ return String(k==null?"":k).toLowerCase().replace(/[^a-z0-9]/g,""); }
+  function attAlias(nk){ var a=(state.nameAliases||{})[nk]; return a? CORE.nameKey(a) : nk; }
   function pctNumUI(s){ var n=Number(String(s).replace(/[^0-9.]/g,"")); return isFinite(n)?n:null; }
   function ratioUI(a,b){ a=Number(a); b=Number(b); if(!isFinite(a)||!isFinite(b)||b===0) return null; return a/b*100; }
 
@@ -2032,7 +2050,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       Object.keys(_lqAgg).forEach(function(k){ var a=_lqAgg[k]; if(a.q>0){ var lid=idByName(students, a.name); if(lid!=null) liveByUser[lid]=Math.max(0, Math.min(1, a.ans/a.q)); } });
       var nLive=Object.keys(liveByUser).length;
       var engByUser={}, _att=null;
-      try{ _att=await loadCohortAttendance(cohort, students.map(function(u){ return CORE.nameKey(u.fullname); })); if(_att && _att.anyEng){ Object.keys(_att.byName).forEach(function(k){ var r=_att.byName[k]; if(r.engScore!=null){ var lid=idByName(students, r.name); if(lid!=null) engByUser[lid]=r.engScore; } }); } }catch(e){}
+      try{ _att=await loadCohortAttendance(cohort, students.map(function(u){ return CORE.nameKey(u.fullname); })); if(_att && _att.anyEng){ Object.keys(_att.byName).forEach(function(k){ var r=_att.byName[k]; if(r.engScore!=null){ var lid=idByNameKey(students, k); if(lid!=null) engByUser[lid]=r.engScore; } }); } }catch(e){}
       var _nSt=0,_nAt=0; Object.keys(completions).forEach(function(u){ _nSt+=((completions[u]&&completions[u].statuses)||[]).length; }); Object.keys(attempts).forEach(function(u){ Object.keys(attempts[u]||{}).forEach(function(q){ _nAt+=(((attempts[u]||{})[q])||[]).length; }); });
       var payload={ course_startdate:startdate, quizzes_meta:quizzes, has_forums:hasForums, has_completion:(_nSt>0), students:students,
         completions_by_user:completions, attempts_by_user_quiz:attempts, live_by_user:liveByUser,

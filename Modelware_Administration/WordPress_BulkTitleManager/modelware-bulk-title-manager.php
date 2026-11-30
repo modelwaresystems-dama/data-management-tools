@@ -2,14 +2,14 @@
 /**
  * Plugin Name: Modelware Bulk Title Manager
  * Description: Bulk-manage Rank Math SEO titles across all posts and pages, with the full (unchanged) title for reference, live character counts, a smart-trim suggestion, and direct save. Does not touch post titles, slugs, URLs or content.
- * Version:     1.0.0
+ * Version:     1.1.0
  * Author:      Modelware Systems
  * Build:       2026-11-30
  */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-const MW_BTM_VERSION = '1.0.0';
+const MW_BTM_VERSION = '1.1.0';
 const MW_BTM_BUILD   = '2026-11-30';
 
 add_action( 'admin_menu', function () {
@@ -92,12 +92,10 @@ function mw_btm_render_page() {
 				return w.join( ' ' ).replace( /[\s,;:–—\-]+$/, '' ).trim();
 			}
 			function smart( raw ) {
-				var t = String( raw || '' ).replace( /\s*\|\s*Modelware Systems\s*$/i, '' ).replace( /\s*\|\s*Modelware\s*$/i, '' ).trim();
-				if ( t.length <= 65 ) { return t; }
-				var hook = t.match( /^(.{20,62}?)\s*[:–—-]\s/ );
-				if ( hook ) { return cleanEnd( hook[ 1 ].trim() ); }
-				var cut = t.slice( 0, 65 ).replace( /\s+\S*$/, '' ).trim();
-				return cleanEnd( cut );
+				// Rule (v1.1.0): keep the FULL title — topic + speaker ("with …") + audience
+				// tier ("for Data …") — only dropping the "| Modelware Systems" site suffix.
+				// Never removes a speaker or audience tier.
+				return String( raw || '' ).replace( /\s*\|\s*Modelware Systems\s*$/i, '' ).replace( /\s*\|\s*Modelware\s*$/i, '' ).trim();
 			}
 			function effective( it ) { return it.seo && it.seo.trim() ? it.seo : ( it.full + ' | ' + D.site ); }
 			function colorFor( n ) { return n <= 60 ? '#1f8a52' : ( n <= 65 ? '#b4690e' : '#c0392b' ); }

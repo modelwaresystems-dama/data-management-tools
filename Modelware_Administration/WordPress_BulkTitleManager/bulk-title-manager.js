@@ -1,6 +1,6 @@
 /*!
  * Modelware Bulk Title Manager — bookmarklet / console build
- * v1.0.0 · 2026-11-30
+ * v1.1.0 · 2026-11-30
  * Runs inside a logged-in wp-admin page. No install. Edits ONLY the Rank Math
  * SEO title (rank_math_title) via rankmath/v1/updateMeta. Never touches post
  * titles, slugs, URLs, content or meta descriptions.
@@ -23,11 +23,10 @@
 		return w.join( ' ' ).replace( /[\s,;:–—\-]+$/, '' ).trim();
 	}
 	function smart( raw ) {
-		var t = String( raw || '' ).replace( /\s*\|\s*Modelware Systems\s*$/i, '' ).replace( /\s*\|\s*Modelware\s*$/i, '' ).trim();
-		if ( t.length <= 65 ) { return t; }
-		var hook = t.match( /^(.{20,62}?)\s*[:–—-]\s/ );
-		if ( hook ) { return cleanEnd( hook[ 1 ].trim() ); }
-		return cleanEnd( t.slice( 0, 65 ).replace( /\s+\S*$/, '' ).trim() );
+		// Rule (v1.1.0): keep the FULL title — topic + speaker ("with …") + audience tier
+		// ("for Data …") — and only drop the redundant "| Modelware Systems" site suffix.
+		// Never removes a speaker or audience tier. cleanEnd/STOP retained for reference only.
+		return String( raw || '' ).replace( /\s*\|\s*Modelware Systems\s*$/i, '' ).replace( /\s*\|\s*Modelware\s*$/i, '' ).trim();
 	}
 	function dec( s ) { var t = document.createElement( 'textarea' ); t.innerHTML = s; return t.value; }
 	function esc( s ) { return String( s ).replace( /&/g,'&amp;' ).replace( /</g,'&lt;' ).replace( />/g,'&gt;' ); }
@@ -39,7 +38,7 @@
 	ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#fff;overflow:auto;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1d2430;padding:18px 22px 60px;';
 	ov.innerHTML =
 		'<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;position:sticky;top:0;background:#fff;padding:6px 0 12px;border-bottom:1px solid #e3e8ef;">' +
-		'<strong style="font-size:18px;">Bulk Title Manager <span style="font-size:11px;color:#777;font-weight:normal;">v1.0.0 · 2026-11-30</span></strong>' +
+		'<strong style="font-size:18px;">Bulk Title Manager <span style="font-size:11px;color:#777;font-weight:normal;">v1.1.0 · 2026-11-30</span></strong>' +
 		'<input id="mw-f" type="search" placeholder="Filter…" style="padding:6px 10px;width:260px;">' +
 		'<label style="font-size:13px;"><input id="mw-over" type="checkbox"> only &gt;60</label>' +
 		'<button id="mw-saveall" style="padding:6px 12px;cursor:pointer;">Save all changed</button>' +

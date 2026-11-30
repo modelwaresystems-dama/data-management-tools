@@ -1,6 +1,6 @@
 # Modelware Bulk Title Manager
 
-**Version 1.0.0 · 2026-11-30**
+**Version 1.1.0 · 2026-11-30**
 
 A single-file WordPress mini-plugin to manage Rank Math **SEO titles** across every post and page
 from one admin screen — so SEO titles never need a bulk API cleanup again.
@@ -18,8 +18,11 @@ separate, shorter label. This tool edits only that, with full control and no mec
   - **Full title** (unchanged — your real title / H1 / URL words), for reference
   - **SEO title** — editable; empty means "use the site default" (full title + site name)
   - **Live character count**, colour-coded: green ≤ 60, amber 61–65, red > 65
-  - **Suggest** button — runs the intelligent smart-trim (keeps the full title when it fits ≤ 65,
-    otherwise prefers a clean colon/dash hook, never ends on a dangling word or half-cut guest name)
+  - **Suggest** button — fills the **full title**: topic + speaker (`with …`) + audience tier
+    (`for Data …`), dropping only the `| Modelware Systems` site suffix. It **never removes a
+    speaker name or an audience tier** — both are classification signals used downstream (the MoWeb
+    Video Catalog, recommendations). Titles may run over 60 chars; that only truncates the SERP
+    display, it is not a ranking penalty.
   - **Save** (per row) and **Save all changed**
 - Filter box + "only show titles over 60" toggle
 - Saves directly via Rank Math's `rankmath/v1/updateMeta` REST route (same-origin, nonce-authenticated)

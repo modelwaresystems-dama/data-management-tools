@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.25.0">
+<meta name="version" content="1.26.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -392,6 +392,8 @@ let PLAN=null; // {id, title, items:[{path,title,weight}], idx} when running a s
 let SOLO=null; // {path,title} when running a single quiz (still pausable/resumable)
 let COURSE_DAYS=[], COURSE_NAME="", DAY_DOCS={}; // Days of the current course, and their saved status
 let RESUME_SCORES={}, LASTSAVE=null, RESUME_QI=null, RESUME_HOSTMAX=-1;   // name->{score,quizTotals} for resuming; RESUME_QI = last scored question when resuming a single quiz; RESUME_HOSTMAX = furthest quiz the host reached
+let hostAdhoc=false, COHORT_CHOICES=null, REMEMBERED_COHORT="";   // cohort-gate state: ad-hoc = deliberately untagged; COHORT_CHOICES = classes offered in the gate; REMEMBERED_COHORT = last-used classId
+function cohortMissing(){ return (typeof role!=="undefined"&&role==="host") && !hostClassName && !hostAdhoc; }   // true -> block Start and show the cohort gate (never save as "open" by accident)
 /* ---------- Private-repo session sync (GitHub Contents API) ----------
    Reuses the same fine-grained token the Course Builder stores (ds_gh_cfg).
    Live sessions live under Workbench_Player/data/live-sessions/active and are
@@ -403,7 +405,7 @@ let SESSION={id:"",name:""};
 function makeSession(title){ const cohort=hostClassName||""; return { id:(slugify(title)||"session")+"__"+(slugify(cohort)||"open"), name:(title||"Session")+(cohort?(" – "+cohort):"") }; }
 function sessionSnapshot(){
   const vals=[...H.players.values()].filter(p=>p.name&&p.name!=="Guest");
-  const base={ v:1, id:SESSION.id, name:SESSION.name, room:room, classId:hostClassId, className:hostClassName,
+  const base={ v:1, id:SESSION.id, name:SESSION.name, room:room, classId:hostClassId, className:hostClassName, adhoc:!!hostAdhoc,
                savedAt:new Date().toISOString(), status:"active" };
   if(PLAN){
     const banked=vals.reduce((m,p)=>Math.max(m,(p.quizTotals||[]).length),0);
@@ -594,7 +596,13 @@ async function hostLaunchCourse(planId, qN){
   const sx=sessions.find(x=>x.id===planId);
   if(!sx){ mount.innerHTML=`<div class="center"><div class="card"><h1>Course not found</h1><p class="sub">No session <code>${esc(planId)}</code> in the library. <a href="${esc(location.pathname)}?host=1">Open the host setup</a>.</p></div></div>`; return; }
   const paths=(sx.quizzes||[]).map(p=> (typeof p==="string")? p : ((p&&p.path)||""));
-  SOLO=null; RESUME_SCORES={}; RESUME_QI=null; hostClassId=""; hostClassName="";
+  SOLO=null; RESUME_SCORES={}; RESUME_QI=null; hostClassId=""; hostClassName=""; hostAdhoc=false;
+  // Cohort gate: offer the classes linked to this course (then any others) so the host must tag this room before Start.
+  { const cls=(r&&r.classes)||[]; const matched=[],others=[];
+    cls.forEach(c=>((c.sessionIds||[]).includes(planId)?matched:others).push(c));
+    COHORT_CHOICES={ matched:matched.map(c=>({id:c.id,name:c.name})), others:others.map(c=>({id:c.id,name:c.name})) };
+    try{ const rem=JSON.parse(localStorage.getItem("ds_host_cohort")||"null"); REMEMBERED_COHORT=(rem&&cls.some(c=>c.id===rem.id))?rem.id:""; }catch(e){ REMEMBERED_COHORT=""; }
+  }
   PLAN={ id:sx.id, title:sx.title, course:(sx.course||null), items:paths.map(p=>({path:p,title:(quizzes.find(x=>x.path===p)||{}).title||p,weight:1})), idx:0 };
   COURSE_NAME=(sx.course||""); COURSE_DAYS = sx.course ? sessions.filter(z=>z.course===sx.course) : [sx];
   const idx=Math.max(0, Math.min((parseInt(qN,10)||1)-1, PLAN.items.length-1));
@@ -973,6 +981,11 @@ async function renderHostSetup(body){
     }
     const c=(r.classes||[]).find(x=>x.id===csel.value);
     if(c){ hostClassId=c.id; hostClassName=c.name; } else { hostClassId=""; hostClassName=""; }
+    hostAdhoc=false;
+    { const cls=(r.classes||[]); const sid=(PLAN&&PLAN.id)||""; const matched=[],others=[];
+      cls.forEach(x=>((x.sessionIds||[]).includes(sid)?matched:others).push(x));
+      COHORT_CHOICES={ matched:matched.map(x=>({id:x.id,name:x.name})), others:others.map(x=>({id:x.id,name:x.name})) };
+      try{ const rem=JSON.parse(localStorage.getItem("ds_host_cohort")||"null"); REMEMBERED_COHORT=(rem&&cls.some(x=>x.id===rem.id))?rem.id:""; }catch(e){} }
     { const se=document.getElementById("hsecs"), un=document.getElementById("huntimed"), fl=document.getElementById("hflat"); TIMER.seconds=Math.max(5,Math.min(300,+(se&&se.value)||TIMER.seconds)); TIMER.untimed=!!(un&&un.checked); TIMER.flat=!!(fl&&fl.checked); saveTimer(); }
     { const qc=document.getElementById("hqcap"); const v=qc?parseInt(qc.value,10):0; QCAP=(v>0)?v:0; }
     SESSION=makeSession(PLAN?PLAN.title:(SOLO?SOLO.title:"Session"));
@@ -1289,6 +1302,62 @@ async function hostNextQuiz(){
   H.qi=-1; H.answers=new Map(); H.counts=[0,0,0,0];
   H.phase="ready"; publishState(); renderHost();   // wait on a staging lobby; host presses Start to run Q1
 }
+/* ---------- cohort gate (deck-launch / untagged rooms must pick a cohort before Start) ---------- */
+function showCohortGate(){
+  if(document.getElementById("cohortGate")) return;   // already open — keep the host's current selection
+  const ch=COHORT_CHOICES||{matched:[],others:[]};
+  const opt=c=>`<option value="${esc(c.id)}" ${c.id===REMEMBERED_COHORT?"selected":""}>${esc(c.name)}</option>`;
+  let sel="";
+  if(ch.matched.length) sel+=`<optgroup label="Linked to this course">${ch.matched.map(opt).join("")}</optgroup>`;
+  if(ch.others.length)  sel+=`<optgroup label="Other cohorts">${ch.others.map(opt).join("")}</optgroup>`;
+  const hasAny=(ch.matched.length+ch.others.length)>0;
+  const bodyHtml = hasAny
+    ? `<select id="cgSel" style="width:100%;padding:12px;font-size:16px;border-radius:10px;margin:16px 0 18px;background:#0b171c;color:#eaf2f0;border:1px solid rgba(255,255,255,.2)">${sel}</select>`
+    : `<p style="color:var(--faint);margin:14px 0 18px;font-size:14px;line-height:1.5">No class list was found for this course. Add a class CSV in <b>data/classes/</b>, or run this as an ad-hoc room below.</p>`;
+  const el=document.createElement("div"); el.id="cohortGate";
+  el.style.cssText="position:fixed;inset:0;background:rgba(3,10,14,.88);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px";
+  el.innerHTML=`<div style="background:#0e1a1f;color:#eaf2f0;border:1px solid rgba(255,255,255,.14);border-radius:18px;max-width:560px;width:100%;padding:28px 28px 22px;box-shadow:0 20px 60px rgba(0,0,0,.5)">
+    <h2 style="margin:0 0 6px;font-size:24px;color:#eaf2f0">Which cohort is this?</h2>
+    <p style="color:var(--faint);margin:0;font-size:14px;line-height:1.5">Results are tagged to this cohort so they land under the right class in Analytics. Pick it once &mdash; the other quiz tabs will remember it.</p>
+    ${bodyHtml}
+    ${hasAny?`<button id="cgUse" class="bigbtn" style="width:100%">Use this cohort &rarr;</button>`:""}
+    <button id="cgAdhoc" class="tinylink" style="display:block;margin:16px auto 0">Ad-hoc &mdash; no cohort (demo / taster)</button>
+  </div>`;
+  document.body.appendChild(el);
+  const use=document.getElementById("cgUse"); if(use) use.onclick=()=>{ const v=document.getElementById("cgSel").value; applyCohort(v); };
+  document.getElementById("cgAdhoc").onclick=()=>{
+    if(!confirm("Run as an ad-hoc room with NO cohort?\n\nResults will NOT be tagged to a class — use this only for a demo or public taster.")) return;
+    hostAdhoc=true; hostClassId=""; hostClassName="";
+    SESSION=makeSession(PLAN?PLAN.title:(SOLO?SOLO.title:"Session"));
+    hideCohortGate(); publishState(); renderHost();
+  };
+}
+function hideCohortGate(){ const e=document.getElementById("cohortGate"); if(e) e.remove(); }
+async function applyCohort(classId){
+  const ch=COHORT_CHOICES||{matched:[],others:[]};
+  const c=[...ch.matched,...ch.others].find(x=>x.id===classId);
+  if(!c) return;
+  hostClassId=c.id; hostClassName=c.name; hostAdhoc=false;
+  try{ localStorage.setItem("ds_host_cohort", JSON.stringify({id:c.id,name:c.name,at:new Date().toISOString()})); }catch(e){}
+  SESSION=makeSession(PLAN?PLAN.title:(SOLO?SOLO.title:"Session"));
+  // Mid-session re-launch: reload any saved scores for THIS cohort's session so the leaderboard carries over.
+  if(typeof REPO!=="undefined" && REPO.on()){
+    try{
+      const all=await REPO.listAll();
+      const doc=all.find(x=>x&&x.id===SESSION.id && x.status!=="completed");
+      RESUME_SCORES={};
+      if(doc){
+        (doc.players||[]).forEach(pl=>{ if(pl&&pl.name) RESUME_SCORES[pl.name.toLowerCase()]={score:pl.score||0, quizTotals:(pl.quizTotals||[]).slice(), qStats:(pl.qStats||[]).slice()}; });
+        if(doc.hostMax!=null && typeof H!=="undefined" && H) H.hostMax=Math.max(H.hostMax==null?-1:H.hostMax, doc.hostMax);
+      }
+      if(typeof H!=="undefined" && H && H.players){ H.players.forEach(p=>{ p._resumed=false; applyResume(p); }); }
+    }catch(e){}
+  }
+  hideCohortGate();
+  if(REPO.on()){ try{ REPO.save(sessionSnapshot()); }catch(e){} }
+  publishState(); renderHost();
+}
+
 /* host render (projector) */
 function renderHost(){
   const s=hostStateForWire();
@@ -1299,6 +1368,7 @@ function renderHost(){
   updateProgress();
   wireResults();
   fitResults();
+  if(cohortMissing()) showCohortGate(); else hideCohortGate();
 }
 function updateProgress(){
   const el=document.getElementById("progress"); if(!el) return;
@@ -1321,7 +1391,7 @@ function updateProgress(){
   } else { el.hidden=true; }
 }
 function syncHostBar(s){
-  { const sb=document.getElementById("h-start"); sb.disabled=!(s.phase==="lobby"||s.phase==="ready"); sb.textContent=(s.phase==="ready")?"Start quiz →":"Start round"; }
+  { const sb=document.getElementById("h-start"); sb.disabled=!(s.phase==="lobby"||s.phase==="ready") || cohortMissing(); sb.textContent=(s.phase==="ready")?"Start quiz →":"Start round"; }
   document.getElementById("h-reveal").disabled=s.phase!=="question";
   { const eq=document.getElementById("h-endquiz"); if(eq) eq.disabled=!(s.phase==="question"||s.phase==="reveal"); }
   { const en=(s.phase==="question"&&!s.untimed); const at=document.getElementById("h-addtime"),stb=document.getElementById("h-subtime"); if(at)at.disabled=!en; if(stb)stb.disabled=!en; }
@@ -1338,6 +1408,7 @@ function syncHostBar(s){
   else if(s.phase==="interlude")t="Quiz complete \u00b7 press Next quiz";
   else t="Final results";
   document.getElementById("h-status").textContent=t;
+  if(cohortMissing()) document.getElementById("h-status").textContent="⚠ Pick the cohort before starting";
 }
 
 /* ---------- join QR overlay (host can toggle any time for late joiners) ---------- */

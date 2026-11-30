@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.23.1">
+<meta name="version" content="1.24.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -384,7 +384,7 @@ document.getElementById("brandName").textContent = CFG.brand||"datasherpa";
 
 let QUIZ=null;             // loaded quiz json
 let role=null;            // 'host' | 'player'
-let room=null;
+let room=null, PRESET_ROOM=null;
 let pid = "p_"+Math.random().toString(36).slice(2,9);
 let myName="";
 let hostClassId="", hostClassName="";
@@ -576,9 +576,39 @@ async function loadRosters(){
 }
 function joinBase(){ return (CFG.joinBaseUrl&&CFG.joinBaseUrl.trim()) || (location.origin+location.pathname); }
 function newCode(){ const A="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s=""; for(let i=0;i<5;i++)s+=A[Math.floor(Math.random()*A.length)]; return s; }
+/* ---------- course-stable room + deck launch (Stage 1) ---------- */
+function roomForPlan(id){
+  const A="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let h=2166136261>>>0; const s=String(id||"");
+  for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619)>>>0; }
+  let out=""; for(let i=0;i<5;i++){ out+=A[h&31]; h=((h>>>5)|((h&31)<<27))>>>0; }
+  return out;
+}
+async function hostLaunchCourse(planId, qN){
+  if(liveUnconfigured()){ mount.innerHTML=`<div class="center"><div class="card"><h1>Backend not set</h1><p class="sub">Set <b>tokenUrl</b> in app-config.js to host a live session.</p></div></div>`; return; }
+  mount.innerHTML=`<div class="center"><div class="card"><h1>Starting the session\u2026</h1><p class="sub">Loading the course</p></div></div>`;
+  let r={sessions:[]}, man={assets:[]};
+  try{ [r, man] = await Promise.all([loadRosters(), loadManifest()]); }catch(e){}
+  const quizzes=(man.assets||man.quizzes||[]).filter(a=>(a.type||"quiz")==="quiz");
+  const sessions=(r&&r.sessions)||[];
+  const sx=sessions.find(x=>x.id===planId);
+  if(!sx){ mount.innerHTML=`<div class="center"><div class="card"><h1>Course not found</h1><p class="sub">No session <code>${esc(planId)}</code> in the library. <a href="${esc(location.pathname)}?host=1">Open the host setup</a>.</p></div></div>`; return; }
+  const paths=(sx.quizzes||[]).map(p=> (typeof p==="string")? p : ((p&&p.path)||""));
+  SOLO=null; RESUME_SCORES={}; RESUME_QI=null; hostClassId=""; hostClassName="";
+  PLAN={ id:sx.id, title:sx.title, course:(sx.course||null), items:paths.map(p=>({path:p,title:(quizzes.find(x=>x.path===p)||{}).title||p,weight:1})), idx:0 };
+  COURSE_NAME=(sx.course||""); COURSE_DAYS = sx.course ? sessions.filter(z=>z.course===sx.course) : [sx];
+  const idx=Math.max(0, Math.min((parseInt(qN,10)||1)-1, PLAN.items.length-1));
+  PLAN.idx=idx;
+  try{ QUIZ=normalizeQuiz(await fetchAsset(PLAN.items[idx].path,"quiz.sample.json")); }catch(e){ QUIZ={title:PLAN.items[idx].title,questions:[]}; }
+  SESSION=makeSession(PLAN.title);
+  PRESET_ROOM=roomForPlan(planId);
+  role="host"; startHost();
+  try{ await jumpToQuiz(idx); }catch(e){}
+}
 
 /* ---------- boot ---------- */
 async function boot(){
+  { const _u=new URLSearchParams(location.search); if(_u.get("host")==="1" && _u.get("plan")){ role="host"; return hostLaunchCourse(_u.get("plan"), _u.get("q")||"1"); } }
   const qpath=new URLSearchParams(location.search).get("quiz")||CFG.quizPath||"ai-activate-2026-addressing-bias-in-intelligent-systems/AI Quiz.json";
   try{ QUIZ = normalizeQuiz(await fetchAsset(qpath,"quiz.sample.json")); }
   catch(e){ const net=e&&e.networkBlocked; const sub = net ? esc(e.message) : ('Asset <code>'+esc(qpath)+'</code> via the backend failed: '+esc(e.message)+'. Check <code>assetApi</code> in app-config.js, or leave it blank to use the bundled sample.'); mount.innerHTML=`<div class="center"><div class="card"><h1>Couldn't load the quiz</h1><p class="sub">${sub}</p></div></div>`; return; }
@@ -1001,7 +1031,7 @@ function connect(){
 function startHost(){
   shuffleQuiz(QUIZ);
   if(liveUnconfigured()){ mount.innerHTML=`<div class="center"><div class="card"><h1>Backend not set</h1><p class="sub">Set <b>tokenUrl</b> in app-config.js (your private backend's ably-token function) to host a live session — see README. No key goes in this page.</p></div></div>`; return; }
-  room=newCode();
+  room=PRESET_ROOM||newCode();
   H={phase:"lobby",qi:-1,players:new Map(),answers:new Map(),counts:[0,0,0,0],startTs:0,endsAt:0,timer:null,hostMax:-1};
   if(typeof RESUME_HOSTMAX==="number"&&RESUME_HOSTMAX>=0){ H.hostMax=RESUME_HOSTMAX; } RESUME_HOSTMAX=-1;
   if(SOLO && RESUME_QI!=null && RESUME_QI>=0){ H.qi=RESUME_QI; }   // resume a single quiz just past the last scored question

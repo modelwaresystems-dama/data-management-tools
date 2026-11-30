@@ -1,11 +1,13 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.39.1">
+<meta name="version" content="1.40.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
 <meta charset="utf-8">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>datasherpa · Engagement Analytics</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2000,22 +2002,63 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var w=window.open("","_blank"); if(w){ w.document.open(); w.document.write(html); w.document.close(); return; }
     setStatus("Please allow pop-ups to open the report, then save as PDF.", true);
   }
+  function dailyReportPdf(){
+    var D=state._daily; if(!D) throw new Error('No report data');
+    if(!(window.jspdf && window.jspdf.jsPDF)) throw new Error('PDF library not loaded (check your internet connection)');
+    var doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'});
+    if(!doc.autoTable) throw new Error('PDF table plugin not loaded');
+    var W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), M=40, y=42, acc=[14,143,126];
+    try{ if(DEFAULT_LOGO){ doc.addImage(DEFAULT_LOGO,'PNG', W-40-118, 26, 118, 61); } }catch(e){}
+    doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.setTextColor(acc[0],acc[1],acc[2]); doc.text('Daily Training Report', M, y);
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(60,70,80);
+    doc.text(D.cohort+'   -   '+D.dateStr, M, y+17);
+    doc.text('Course: '+D.course+(D.courseCode?' ('+D.courseCode+')':''), M, y+31);
+    doc.text('Facilitator: '+D.trainer, M, y+44);
+    y+=64; doc.setDrawColor(acc[0],acc[1],acc[2]); doc.setLineWidth(2); doc.line(M,y,W-M,y); y+=16;
+    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(acc[0],acc[1],acc[2]);
+    doc.text('Attended '+D.attRows.length+'     Avg attendance '+(D.avgAtt==null?'-':D.avgAtt+'%')+'     Avg engagement '+(D.avgEng==null?'-':D.avgEng)+'     Quiz avg '+(D.quizAvg==null?'-':D.quizAvg+'%'), M, y);
+    y+=14; doc.setFont('helvetica','normal'); doc.setTextColor(60,70,80); doc.setFontSize(9.5);
+    if(D.hasProv){ doc.text(D.attOnList+' of '+D.provSize+' on IT-IQ provided list attended'+(D.additional.length?('     '+D.additional.length+' additional (potential revenue)'):''), M, y); }
+    function section(title){ y=(doc.lastAutoTable?doc.lastAutoTable.finalY:y)+20; if(y>H-80){ doc.addPage(); y=48; } doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(acc[0],acc[1],acc[2]); doc.text(title, M, y); y+=2; }
+    function autt(head, rows){ doc.autoTable({ startY:y+6, head:[head], body:rows, margin:{left:M,right:M}, styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:acc,textColor:255,fontStyle:'bold'}, alternateRowStyles:{fillColor:[244,247,249]} }); }
+    if(D.hasProv && D.additional.length){ section('Additional attendees beyond the provided list - potential revenue'); autt(['Name','Email','Time','Status'], D.additional.map(function(u){ return [u.name, u.email||'', fmtDur(u.durMin), (u.kind==='not-enrolled'?'attended, not in Moodle':'registered today')]; })); }
+    if(D.attAvail && D.attRows.length){ section('Attendance & live-session engagement'); autt(['Name','Time','Attend.','Cam','Mic','Hands','React','Eng.'], D.attRows.map(function(r){ var e=r.eng||{}; return [r.name+(r._add?'  (additional)':''), fmtDur(r.durMin), (r.pct==null?'-':r.pct+'%'), (e.cameraOn||0), (e.unmute||0), (e.raiseHands||0), (e.reactions||0), (r.engsc==null?'-':r.engsc)]; })); }
+    if(D.quizRows.length){ section("Today's live quiz"+(D.quizNames.length?' - '+D.quizNames.join(', '):'')); autt(['Name','Answered','Correct','Score'], D.quizRows.map(function(r){ return [r.name, r.answered, r.correct, (r.score==null?'-':r.score+'%')]; })); }
+    if(D.chase.length){ section('Not yet active on Moodle ('+D.chase.length+')'); doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(60,70,80); var ty=(doc.lastAutoTable?doc.lastAutoTable.finalY:y)+16; var txt=doc.splitTextToSize(D.chase.join(', '), W-2*M); doc.text(txt, M, ty); }
+    var pages=doc.internal.getNumberOfPages();
+    for(var i=1;i<=pages;i++){ doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140,150,160); doc.text('Modelware Systems - datasherpa - DAMA South Africa - Generated '+D.dateStr, M, H-20); doc.text(i+' / '+pages, W-M-24, H-20); }
+    var dataUri=doc.output('datauristring');
+    return dataUri.substring(dataUri.indexOf(',')+1);
+  }
   async function emailDailyLD(){
     var D=state._daily; if(!D) return;
-    var to=''; if(D.ldCompany){ setStatus('Looking up L&D address for '+esc(D.ldCompany)+'…', true); to=await resolveSponsorEmail(D.ldCompany); setStatus('', false); }
-    var subj='Daily training report — '+D.cohort+' — '+D.dateStr;
-    var L=[];
-    L.push('Dear Learning & Development Manager,'); L.push('');
-    L.push('Daily summary for '+D.cohort+' ('+D.course+') — '+D.dateStr+':'); L.push('');
-    L.push('- Attended: '+D.attRows.length+(D.avgAtt!=null?(' (avg attendance '+D.avgAtt+'%)'):''));
-    if(D.hasProv){ L.push('- From IT-IQ provided list: '+D.attOnList+' of '+D.provSize+' attended'); if(D.additional.length) L.push('- ADDITIONAL attendees beyond the list ('+D.additional.length+') \u2014 potential revenue: '+D.additional.map(function(u){ return u.name; }).join(', ')); }
-    if(D.hasEng && D.avgEng!=null) L.push('- Avg live-session engagement: '+D.avgEng+'/100');
-    if(D.quizRows.length) L.push('- Live quiz'+(D.quizNames.length?(' ('+D.quizNames.join(', ')+')'):'')+': '+D.quizRows.length+' took part, average score '+(D.quizAvg==null?'n/a':D.quizAvg+'%'));
-    if(D.chase.length) L.push('- Not yet active on Moodle ('+D.chase.length+'): '+D.chase.join(', '));
-    if(D.notEnrolled.length) L.push('- Attended but not enrolled ('+D.notEnrolled.length+'): '+D.notEnrolled.map(function(u){ return u.name; }).join(', '));
-    L.push(''); L.push('A full printable report (attendance, engagement and quiz results) is attached.'); L.push(''); L.push('Kind regards,'); L.push(D.trainer||'The training team');
-    if(!to){ setStatus('No L&D address on file for '+esc(D.ldCompany||'this cohort')+' — add it under L&D contacts, or fill the recipient in your mail client.', true); }
-    window.location.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(L.join('\n'));
+    if(!ghCfg().token){ setStatus('Add your repo token (Moodle gear) - the send service authenticates with it, same as certificates.', true); return; }
+    var to=''; if(D.ldCompany){ setStatus('Looking up L&D address for '+esc(D.ldCompany)+'...', true); to=await resolveSponsorEmail(D.ldCompany); setStatus('', false); }
+    if(!to){ to=(window.prompt('L&D Manager email address:','')||'').trim(); }
+    if(!to){ setStatus('No recipient - add the L&D contact (Certificates tab) or enter an address.', true); return; }
+    if(!window.confirm('Email the '+D.cohort+' daily report ('+D.dateStr+') to '+to+'?\n\nSent from your Modelware mailbox (Graph) with the PDF attached.')) return;
+    setStatus('Building the PDF...', true);
+    var b64; try{ b64=dailyReportPdf(); }catch(e){ setStatus('Could not build the PDF - '+esc(e.message||e), true); return; }
+    setStatus('Sending to '+esc(to)+'...', true);
+    var SEND_REPORT = (typeof cfg!=='undefined' && cfg.sendReportApi) || (ASSET? ASSET.replace(/\/asset$/,'/send-report'):'');
+    var bl=[];
+    bl.push('<p>Dear Learning &amp; Development Manager,</p>');
+    bl.push('<p>Please find attached the daily training report for <b>'+esc(D.cohort)+'</b> ('+esc(D.dateStr)+').</p>');
+    bl.push('<ul style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#333">');
+    bl.push('<li>Attended: '+D.attRows.length+(D.avgAtt!=null?(' (avg attendance '+D.avgAtt+'%)'):'')+'</li>');
+    if(D.hasProv){ bl.push('<li>From IT-IQ provided list: '+D.attOnList+' of '+D.provSize+' attended</li>'); if(D.additional.length) bl.push('<li><b>Additional attendees beyond the list ('+D.additional.length+')</b> - potential revenue: '+esc(D.additional.map(function(u){return u.name;}).join(', '))+'</li>'); }
+    if(D.hasEng && D.avgEng!=null) bl.push('<li>Avg live-session engagement: '+D.avgEng+'/100</li>');
+    if(D.quizRows.length) bl.push('<li>Live quiz'+(D.quizNames.length?(' ('+esc(D.quizNames.join(', '))+')'):'')+': '+D.quizRows.length+' took part, average '+(D.quizAvg==null?'n/a':D.quizAvg+'%')+'</li>');
+    if(D.chase.length) bl.push('<li>Not yet active on Moodle: '+D.chase.length+'</li>');
+    bl.push('</ul>');
+    var payload={ to:to, subject:'Daily training report - '+D.cohort+' - '+D.dateStr, bodyHtml:bl.join(''), pdf_base64:b64, filename:(D.cohort+' daily report '+(D.maxd||D.dateStr)+'.pdf') };
+    try{
+      var r=await fetch(SEND_REPORT,{ method:'POST', headers:{ 'Content-Type':'application/json','X-GH-Token':ghCfg().token }, body:JSON.stringify(payload) });
+      var j=await r.json().catch(function(){ return {}; });
+      if(r.ok && j.ok){ setStatus('Emailed '+esc(to)+(j.from?(' from '+esc(j.from)):'')+' - PDF attached.', true); setTimeout(function(){ setStatus('', false); },7000); var _dd=document.getElementById('dailyDlg'); if(_dd) _dd.close(); return; }
+      if(r.status===501 || (j&&j.error==='graph_not_configured')){ setStatus('The webmail send service is not configured on the Worker (GRAPH_* env) - it is the same one the certificates use.', true); return; }
+      setStatus('Send failed: '+esc((j&&j.error)||r.status)+(j&&j.detail?(' - '+esc(String(j.detail).slice(0,200))):''), true);
+    }catch(e){ setStatus('Could not reach the send service - '+esc(e.message||e), true); }
   }
   function viewSES(f){
     var picker=cohortBar();

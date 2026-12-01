@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.26.0">
+<meta name="version" content="1.28.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -374,8 +374,8 @@ const mount=document.getElementById("mount");
 var DBG=/[?&]debug=1/i.test(location.search);
 function dlog(){ try{ var a=Array.prototype.slice.call(arguments).map(function(x){return (x&&typeof x==="object")?JSON.stringify(x):String(x);}).join(" "); var line="["+new Date().toLocaleTimeString()+"] "+a; if(window.console&&console.log)console.log("[ds-live]",line); if(DBG)dpanel(line); }catch(e){} }
 function dpanel(line){ try{ var d=document.getElementById("ds-dbg"); if(!d){ d=document.createElement("div"); d.id="ds-dbg"; d.style.cssText="position:fixed;left:6px;bottom:6px;max-width:94vw;max-height:42vh;overflow:auto;z-index:2147483600;background:rgba(10,16,30,.93);color:#7af2d8;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;padding:6px 8px;border:1px solid rgba(47,212,192,.55);border-radius:8px;white-space:pre-wrap;"; (document.body||document.documentElement).appendChild(d);} d.textContent=(d.textContent?d.textContent+"\n":"")+line; d.scrollTop=d.scrollHeight; }catch(e){} }
-window.addEventListener("error",function(e){ dlog("JS-ERROR:",(e&&e.message)||String(e),(e&&e.filename)||"","line",(e&&e.lineno)||""); });
-window.addEventListener("unhandledrejection",function(e){ dlog("PROMISE-REJECT:",(e&&e.reason&&e.reason.message)||String(e&&e.reason)); });
+window.addEventListener("error",function(e){ dlog("JS-ERROR:",(e&&e.message)||String(e),(e&&e.filename)||"","line",(e&&e.lineno)||""); try{ if(typeof role!=="undefined"&&role==="player") showConnBanner("bad","⚠ "+((e&&e.message)||"Something went wrong"),true); }catch(_){} });
+window.addEventListener("unhandledrejection",function(e){ dlog("PROMISE-REJECT:",(e&&e.reason&&e.reason.message)||String(e&&e.reason)); try{ if(typeof role!=="undefined"&&role==="player") showConnBanner("bad","⚠ "+((e&&e.reason&&e.reason.message)||"Connection problem"),true); }catch(_){} });
 function optFromEvent(ev){ var t=ev.target; while(t&&t!==mount){ if(t.classList&&t.classList.contains("pv-opt"))return t; t=t.parentNode; } return null; }
 const hostbar=document.getElementById("hostbar");
 const codePill=document.getElementById("codePill");
@@ -491,6 +491,9 @@ let H = null; // {phase,qi,players:Map,answers:Map,counts,startTs,endsAt,timer}
 /* player received state */
 let P = null; // last state object from host
 let pTimer=null, myPick=null, myAnsweredQi=-1, myLog={};
+let CONN_WAS_DOWN=false;   // participant connection-drop tracking for the reconnect banner
+let REJOIN_PENDING=false, REJOIN_QKEY=null, REJOIN_LOG=null;   // on rejoin, remember answers from the quiz we dropped from
+function quizKeyOf(s){ return s ? (s.plan ? ("plan"+s.plan.idx) : ("q:"+(s.title||""))) : ""; }   // identifies the quiz so restored answers aren't applied to a different quiz
 
 /* ---------- utils ---------- */
 function initials(n){return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();}
@@ -628,6 +631,9 @@ async function hostLaunchCourse(planId, qN){
 
 /* ---------- boot ---------- */
 async function boot(){
+  // One-tap rejoin: a frozen participant pressed Rejoin -> reload -> land back on the current quiz with the same name (score is kept host-side).
+  { var _rj=null; try{ _rj=JSON.parse(sessionStorage.getItem("ds_rejoin")||"null"); sessionStorage.removeItem("ds_rejoin"); }catch(e){}
+    if(_rj && _rj.room && _rj.name){ room=String(_rj.room).toUpperCase(); myName=_rj.name; try{ hostClassId=_rj.classId||""; }catch(e){} REJOIN_PENDING=true; REJOIN_QKEY=_rj.quizKey||null; REJOIN_LOG=_rj.log||{}; role="player"; return startPlayer(); } }
   { const _u=new URLSearchParams(location.search); if(_u.get("host")==="1" && _u.get("plan")){ role="host"; return hostLaunchCourse(_u.get("plan"), _u.get("q")||"1"); } }
   const qpath=new URLSearchParams(location.search).get("quiz")||CFG.quizPath||"ai-activate-2026-addressing-bias-in-intelligent-systems/AI Quiz.json";
   try{ QUIZ = normalizeQuiz(await fetchAsset(qpath,"quiz.sample.json")); }
@@ -1706,10 +1712,66 @@ function drawQR(url, boxId, size){
   catch(e){ box.innerHTML=`<div class="mono" style="color:#0a1120;font-weight:700">${esc(room)}</div>`; }
 }
 
+/* ---------- participant resilience: visible connection errors + one-tap rejoin ---------- */
+function connBannerEl(){
+  var b=document.getElementById("connBanner");
+  if(!b){ b=document.createElement("div"); b.id="connBanner";
+    b.style.cssText="position:fixed;left:0;right:0;top:0;z-index:2147483600;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;"
+      +"padding:calc(env(safe-area-inset-top,0px) + 10px) max(14px,env(safe-area-inset-right,0px)) 10px max(14px,env(safe-area-inset-left,0px));"
+      +"font:600 14px/1.35 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;box-shadow:0 2px 12px rgba(0,0,0,.35)";
+    (document.body||document.documentElement).appendChild(b);
+  }
+  return b;
+}
+function showConnBanner(kind,msg,showRejoin){
+  var b=connBannerEl();
+  b.style.background = kind==="ok" ? "#0f7a52" : kind==="bad" ? "#b0243a" : "#9a6a00";
+  b.innerHTML='<span style="max-width:78%;text-align:center;word-break:break-word">'+esc(msg)+'</span>'
+    +(showRejoin?'<button id="connRejoin" style="flex:none;background:#fff;color:#111;border:0;border-radius:8px;padding:7px 14px;font:700 14px system-ui;cursor:pointer">↻ Rejoin</button>':'');
+  b.hidden=false;
+  var r=document.getElementById("connRejoin"); if(r) r.onclick=playerRejoin;
+}
+function hideConnBanner(){ var b=document.getElementById("connBanner"); if(b) b.hidden=true; }
+function ensureRejoinFab(){
+  if(role!=="player") return;
+  var f=document.getElementById("rejoinFab");
+  if(!f){ f=document.createElement("button"); f.id="rejoinFab"; f.textContent="↻ Stuck? Rejoin";
+    f.style.cssText="position:fixed;left:max(12px,env(safe-area-inset-left,0px));bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:2147483000;"
+      +"background:rgba(12,18,32,.85);color:#fff;border:1px solid rgba(47,212,192,.6);border-radius:999px;padding:8px 14px;font:600 12px system-ui;cursor:pointer";
+    f.onclick=playerRejoin; (document.body||document.documentElement).appendChild(f);
+  }
+  f.hidden=false;
+}
+function playerRejoin(){
+  try{ sessionStorage.setItem("ds_rejoin", JSON.stringify({room:room, name:myName, classId:(typeof hostClassId!=="undefined"?hostClassId:""), quizKey:quizKeyOf(P), log:myLog})); }catch(e){}
+  try{ location.reload(); }catch(e){ try{ location.href=location.pathname+"?room="+encodeURIComponent(room||""); }catch(_){} }
+}
+function playerError(e){ var msg=(e&&e.message)||String(e); dlog("PLAYER ERROR:",msg); if(role==="player"){ try{ showConnBanner("bad","⚠ "+msg, true); }catch(_){} } }
+function wirePlayerConnection(){
+  try{
+    if(!ably || !ably.connection || ably.connection._dsWired) return;
+    ably.connection._dsWired=true;
+    ably.connection.on(function(st){
+      if(role!=="player") return;
+      var s=st&&st.current;
+      if(s==="connected"){
+        if(CONN_WAS_DOWN){ CONN_WAS_DOWN=false; showConnBanner("ok","✓ Reconnected", false); setTimeout(hideConnBanner,2500);
+          try{ chBase.presence.enter({name:myName}); }catch(e){}
+          try{ renderPlayer(); }catch(e){} }
+      } else if(s==="disconnected"||s==="suspended"){
+        CONN_WAS_DOWN=true; showConnBanner("warn","⚠ Connection lost — reconnecting…", true);
+      } else if(s==="failed"||s==="closed"){
+        CONN_WAS_DOWN=true; showConnBanner("bad","✗ Connection lost — tap Rejoin", true);
+      }
+    });
+  }catch(e){ dlog("wireConn err",(e&&e.message)||e); }
+}
+
 /* ================= PLAYER ================= */
 function startPlayer(){
   if(liveUnconfigured()){ mount.innerHTML=`<div class="center"><div class="card"><h1>Not connected</h1><p class="sub">The realtime backend isn't configured yet (tokenUrl missing in app-config.js).</p></div></div>`; return; }
   connect();
+  wirePlayerConnection(); ensureRejoinFab();
   codePill.hidden=false; codePill.textContent="Room "+room;
   rolePill.hidden=false; rolePill.textContent="You · "+myName;
   chBase.presence.enter({name:myName});
@@ -1725,15 +1787,25 @@ function startPlayer(){
   },250);
 }
 function onState(s){
+ try{
+  if(REJOIN_PENDING){ if(quizKeyOf(s)===REJOIN_QKEY){ myLog=REJOIN_LOG||{}; } REJOIN_PENDING=false; REJOIN_QKEY=null; REJOIN_LOG=null; }   // adopt answers only if it's the same quiz we dropped from
   dlog("STATE phase="+s.phase+" qi="+s.qi+(P?(" (was "+P.phase+"/"+P.qi+")"):" (first)"));
   const changedPhase = !P || P.phase!==s.phase || P.qi!==s.qi;
   P=s;
   if(changedPhase){
-    if(s.phase==="question"){ myPick=null; myAnsweredQi=-1; }
+    if(s.phase==="question"){
+      myPick=null; myAnsweredQi=-1;
+      var _prev = myLog && myLog[s.qi];
+      if(_prev && _prev.pick!=null){   // already answered this question before the drop -> keep it locked, re-send in case the host missed it
+        myPick=_prev.pick; myAnsweredQi=s.qi;
+        try{ chAns.publish("a",{pid:pid,name:myName,qi:s.qi,pick:_prev.pick,at:Date.now()}); dlog("rejoin re-sent answer qi="+s.qi+" pick="+_prev.pick); }catch(e){}
+      }
+    }
     renderPlayer();
   } else if(s.phase!=="question"){
     renderPlayer();   // reveal/final leaderboard updates are safe to re-render
   }
+ }catch(_e){ playerError(_e); }
   // During a question with no phase/qi change (just live vote counts), do NOT
   // re-render: rebuilding the answer buttons was eating taps on mobile.
 }
@@ -1744,6 +1816,7 @@ function renderPlayerWaiting(msg){
 }
 function myScore(){ if(!P||!P.leaderboard)return 0; const me=P.leaderboard.find(p=>p.pid===nameKey(myName)); return me?me.score:0; }
 function renderPlayer(){
+ try{
   try{document.body.classList.remove("projecting");}catch(e){}
   if(!P){ return renderPlayerWaiting("Waiting for the host to start…"); }
   const head=`<div class="pv-h"><span class="who"><span class="me-em">${emoji(nameKey(myName))}</span> ${esc(myName)}</span><span class="sc">${myScore()} pts</span></div>`;
@@ -1780,6 +1853,7 @@ function renderPlayer(){
   const qids=Object.keys(myLog).map(Number).sort((a,b)=>a-b);
   let corr=0; const chips=qids.map(qi=>{const e=myLog[qi];const ok=!!e.correct;if(ok)corr++;return `<span class="revchip ${ok?'ok':'no'}">Q${qi+1} ${ok?'✓':'✗'}</span>`;}).join("");
   mount.innerHTML=`<div class="pv">${head}<div class="pv-fb"><div class="badge disp">\u{1F3C1} Done!</div><div class="pts">${myScore()}</div><div class="rk">${corr}/${P.total||qids.length} correct${rank>0?` · rank ${ordinal(rank)} of ${P.roomN}`:''}</div>${chips?`<div class="revwrap">${chips}</div>`:''}</div></div>`;
+ }catch(_rpErr){ playerError(_rpErr); }
 }
 function sendAnswer(i){
   dlog("sendAnswer i="+i+" phase="+(P&&P.phase)+" qi="+(P&&P.qi)+" myPick="+myPick);

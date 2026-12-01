@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.40.0">
+<meta name="version" content="1.40.2">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1880,6 +1880,18 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       return state.sponsors[CORE.nameKey(company)]||"";
     }catch(e){ return ""; }
   }
+  async function resolveSponsorFor(company, cohort){
+    var to = company ? await resolveSponsorEmail(company) : "";
+    if(to) return to;
+    if(state.sponsors==null){ try{ await resolveSponsorEmail(cohort||"x"); }catch(e){} }
+    try{
+      var ck=attStrip(cohort||"");
+      if(ck && state.sponsors){ var bestLen=0;
+        Object.keys(state.sponsors).forEach(function(k){ var ks=attStrip(k), em=state.sponsors[k]; if(em && ks.length>=3 && ck.indexOf(ks)>=0 && ks.length>bestLen){ bestLen=ks.length; to=em; } });
+      }
+    }catch(e){}
+    return to||"";
+  }
   async function certSend(c, to, who, cc){
     if(!confirm("Send the "+(c.level||"")+" certificate for "+(c.student||"")+" to "+to+(cc&&cc.length?("\nCc: "+cc.join(", ")):"")+"?\n\nIt will be sent from your Modelware mailbox with the PDF attached.")) return "cancel";
     setStatus("Sending certificate to "+esc(to)+"…", true);
@@ -1896,7 +1908,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function certMailto(i, who){
     var c=(state.certs||[])[i]; if(!c) return;
     var to=(who==='ld'?(c.ldEmail||''):(c.studentEmail||''));
-    if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorEmail(c.company); setStatus('', false); }
+    if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorFor(c.company, c.cohort); setStatus('', false); }
     if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); }
     var course=c.course||'your course';
     var ccArr=await getCcList();
@@ -2033,10 +2045,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function emailDailyLD(){
     var D=state._daily; if(!D) return;
     if(!ghCfg().token){ setStatus('Add your repo token (Moodle gear) - the send service authenticates with it, same as certificates.', true); return; }
-    var to=''; if(D.ldCompany){ setStatus('Looking up L&D address for '+esc(D.ldCompany)+'...', true); to=await resolveSponsorEmail(D.ldCompany); setStatus('', false); }
-    if(!to){ to=(window.prompt('L&D Manager email address:','')||'').trim(); }
-    if(!to){ setStatus('No recipient - add the L&D contact (Certificates tab) or enter an address.', true); return; }
-    if(!window.confirm('Email the '+D.cohort+' daily report ('+D.dateStr+') to '+to+'?\n\nSent from your Modelware mailbox (Graph) with the PDF attached.')) return;
+    setStatus('Resolving the L&D contact and staff Cc from Contacts…', true);
+    var cc=await getCcList();
+    var to=await resolveSponsorFor(D.ldCompany, state.cohortSel);
+    setStatus('', false);
+    if(!to){ setStatus('No L&D contact on file'+(D.ldCompany?(' for <b>'+esc(D.ldCompany)+'</b>'):'')+'. Add it under <b>Contacts ✉</b> on the Certificates tab, then send again — opening it now.', true); var _bc=document.getElementById('btnContacts'); if(_bc) _bc.click(); return; }
+    if(!window.confirm('Email the '+D.cohort+' daily report ('+D.dateStr+') to '+to+(cc&&cc.length?('\nCc staff: '+cc.join(', ')):'')+'?\n\nSent from your Modelware mailbox (Graph) with the PDF attached.')) return;
     setStatus('Building the PDF...', true);
     var b64; try{ b64=dailyReportPdf(); }catch(e){ setStatus('Could not build the PDF - '+esc(e.message||e), true); return; }
     setStatus('Sending to '+esc(to)+'...', true);
@@ -2051,7 +2065,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(D.quizRows.length) bl.push('<li>Live quiz'+(D.quizNames.length?(' ('+esc(D.quizNames.join(', '))+')'):'')+': '+D.quizRows.length+' took part, average '+(D.quizAvg==null?'n/a':D.quizAvg+'%')+'</li>');
     if(D.chase.length) bl.push('<li>Not yet active on Moodle: '+D.chase.length+'</li>');
     bl.push('</ul>');
-    var payload={ to:to, subject:'Daily training report - '+D.cohort+' - '+D.dateStr, bodyHtml:bl.join(''), pdf_base64:b64, filename:(D.cohort+' daily report '+(D.maxd||D.dateStr)+'.pdf') };
+    var payload={ to:to, cc:cc, subject:'Daily training report - '+D.cohort+' - '+D.dateStr, bodyHtml:bl.join(''), pdf_base64:b64, filename:(D.cohort+' daily report '+(D.maxd||D.dateStr)+'.pdf') };
     try{
       var r=await fetch(SEND_REPORT,{ method:'POST', headers:{ 'Content-Type':'application/json','X-GH-Token':ghCfg().token }, body:JSON.stringify(payload) });
       var j=await r.json().catch(function(){ return {}; });

@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.40.3">
+<meta name="version" content="1.41.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
 <meta charset="utf-8">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>datasherpa · Engagement Analytics</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1993,8 +1994,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     document.getElementById("dailyBody").innerHTML=sum;
     document.getElementById("dailyDlg").showModal();
   }
-  function produceDailyReport(){
-    var D=state._daily; if(!D) return;
+  function dailyReportParts(){
+    var D=state._daily; if(!D) return null;
     var cfg=D.cfg, accent=cfg.accent||"#0E8F7E";
     function fp(v){ return v==null?'–':v+'%'; }
     var logo = '<img class="logoimg" src="'+esc(cfg.logoImg||DEFAULT_LOGO)+'" alt="Modelware Systems">';
@@ -2005,42 +2006,42 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var sAtt=D.attAvail? '<section class="sec"><h2>Attendance &amp; live-session engagement</h2><div class="tbl"><table><thead><tr><th>Name</th><th class="n">Time</th><th class="n">Attend.</th><th class="n">Camera</th><th class="n">Mic</th><th class="n">Hands</th><th class="n">Reactions</th><th class="n">Engagement</th></tr></thead><tbody>'+attBody+'</tbody></table></div></section>' : '<section class="sec"><h2>Attendance</h2><p class="muted">No Teams attendance export found for this cohort yet.</p></section>';
     var qBody=D.quizRows.map(function(r){ return '<tr><td class="nm">'+esc(r.name)+'</td><td class="n">'+r.answered+'</td><td class="n">'+r.correct+'</td><td class="n">'+(r.score==null?'–':r.score+'%')+'</td></tr>'; }).join("");
     var sQuiz=D.quizRows.length? '<section class="sec"><h2>Today’s live quiz'+(D.quizNames.length?' — '+esc(D.quizNames.join(", ")):'')+'</h2><div class="tbl"><table><thead><tr><th>Name</th><th class="n">Answered</th><th class="n">Correct</th><th class="n">Score</th></tr></thead><tbody>'+qBody+'</tbody></table></div></section>' : '<section class="sec"><h2>Today’s live quiz</h2><p class="muted">No live quiz recorded for today.</p></section>';
-    var sChase=D.chase.length? '<section class="sec"><h2>Not yet active on Moodle ('+D.chase.length+')</h2><p class="lead">Enrolled learners who have not logged into the course yet — for follow-up.</p><p>'+D.chase.map(function(n){ return esc(n); }).join(" &middot; ")+'</p></section>' : '<section class="sec"><h2>Moodle access</h2><p class="muted">All enrolled learners have accessed the course.</p></section>';
+    var chaseBody=D.chase.map(function(n,i){ return '<tr><td class="n">'+(i+1)+'</td><td class="nm">'+esc(n)+'</td></tr>'; }).join("");
+    var sChase=D.chase.length? '<section class="sec"><h2>Not yet active on Moodle ('+D.chase.length+')</h2><p class="lead">Enrolled learners who have not logged into the course yet — for follow-up.</p><div class="tbl"><table><thead><tr><th class="n">#</th><th>Name</th></tr></thead><tbody>'+chaseBody+'</tbody></table></div></section>' : '<section class="sec"><h2>Moodle access</h2><p class="muted">All enrolled learners have accessed the course.</p></section>';
     var neBody=D.notEnrolled.map(function(u){ return '<tr><td class="nm">'+esc(u.name)+'</td><td>'+esc(u.email||'')+'</td><td class="n">'+fmtDur(u.durMin)+'</td></tr>'; }).join("");
     var sNE=D.notEnrolled.length? '<section class="sec"><h2>Attended but not enrolled ('+D.notEnrolled.length+')</h2><p class="lead">Joined the live session but not on the Moodle roster — to confirm and enrol.</p><div class="tbl"><table><thead><tr><th>Name</th><th>Email</th><th class="n">Time</th></tr></thead><tbody>'+neBody+'</tbody></table></div></section>' : '';
     var foot='<div class="rfoot">'+esc(cfg.org)+' · '+esc(cfg.sub)+' · Generated '+esc(D.dateStr)+'</div>';
     var sAdd = D.hasProv ? '<section class="sec"><h2>Attendance vs provided list</h2><p class="lead"><b>'+D.attOnList+'</b> of <b>'+D.provSize+'</b> on IT-IQ\u2019s provided list attended.'+(D.additional.length?(' <b style="color:#0E8F7E">'+D.additional.length+' additional attendee'+(D.additional.length===1?'':'s')+'</b> beyond the provided list \u2014 potential additional revenue:'):' No additional attendees beyond the provided list.')+'</p>'+(D.additional.length?('<div class="tbl"><table><thead><tr><th>Name</th><th>Email</th><th class="n">Time</th><th>Status</th></tr></thead><tbody>'+D.additional.map(function(u){ return '<tr><td class="nm">'+esc(u.name)+'</td><td>'+esc(u.email||'')+'</td><td class="n">'+fmtDur(u.durMin)+'</td><td>'+(u.kind==='not-enrolled'?'attended, not in Moodle':'registered today')+'</td></tr>'; }).join('')+'</tbody></table></div>'):'')+'</section>' : '';
-    var html='<!doctype html><html><head><meta charset="utf-8"><title>Daily report — '+esc(D.cohort)+' — '+esc(D.dateStr)+'</title>'+reportCss(accent)+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.focus();window.print();},350);};<\/scr'+'ipt></head><body><div class="page">'+head+meta+kpis+sAdd+sAtt+sQuiz+sChase+(D.hasProv?'':sNE)+foot+'</div></body></html>';
+    var page='<div class="page">'+head+meta+kpis+sAdd+sAtt+sQuiz+sChase+(D.hasProv?'':sNE)+foot+'</div>';
+    return { css:reportCss(accent), page:page, D:D };
+  }
+  function produceDailyReport(){
+    var P=dailyReportParts(); if(!P) return;
+    var html='<!doctype html><html><head><meta charset="utf-8"><title>Daily report — '+esc(P.D.cohort)+' — '+esc(P.D.dateStr)+'</title>'+P.css+'<scr'+'ipt>window.onload=function(){setTimeout(function(){window.focus();window.print();},350);};<\/scr'+'ipt></head><body>'+P.page+'</body></html>';
     var w=window.open("","_blank"); if(w){ w.document.open(); w.document.write(html); w.document.close(); return; }
     setStatus("Please allow pop-ups to open the report, then save as PDF.", true);
   }
-  function dailyReportPdf(){
-    var D=state._daily; if(!D) throw new Error('No report data');
+  async function dailyReportPdf(){
+    var P=dailyReportParts(); if(!P) throw new Error('No report data');
     if(!(window.jspdf && window.jspdf.jsPDF)) throw new Error('PDF library not loaded (check your internet connection)');
-    var doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'});
-    if(!doc.autoTable) throw new Error('PDF table plugin not loaded');
-    var W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), M=40, y=42, acc=[14,143,126];
-    try{ if(DEFAULT_LOGO){ doc.addImage(DEFAULT_LOGO,'PNG', W-40-118, 26, 118, 61); } }catch(e){}
-    doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.setTextColor(acc[0],acc[1],acc[2]); doc.text('Daily Training Report', M, y);
-    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(60,70,80);
-    doc.text(D.cohort+'   -   '+D.dateStr, M, y+17);
-    doc.text('Course: '+D.course+(D.courseCode?' ('+D.courseCode+')':''), M, y+31);
-    doc.text('Facilitator: '+D.trainer, M, y+44);
-    y+=64; doc.setDrawColor(acc[0],acc[1],acc[2]); doc.setLineWidth(2); doc.line(M,y,W-M,y); y+=16;
-    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(acc[0],acc[1],acc[2]);
-    doc.text('Attended '+D.attRows.length+'     Avg attendance '+(D.avgAtt==null?'-':D.avgAtt+'%')+'     Avg engagement '+(D.avgEng==null?'-':D.avgEng)+'     Quiz avg '+(D.quizAvg==null?'-':D.quizAvg+'%'), M, y);
-    y+=14; doc.setFont('helvetica','normal'); doc.setTextColor(60,70,80); doc.setFontSize(9.5);
-    if(D.hasProv){ doc.text(D.attOnList+' of '+D.provSize+' on IT-IQ provided list attended'+(D.additional.length?('     '+D.additional.length+' additional (potential revenue)'):''), M, y); }
-    function section(title){ y=(doc.lastAutoTable?doc.lastAutoTable.finalY:y)+20; if(y>H-80){ doc.addPage(); y=48; } doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(acc[0],acc[1],acc[2]); doc.text(title, M, y); y+=2; }
-    function autt(head, rows){ doc.autoTable({ startY:y+6, head:[head], body:rows, margin:{left:M,right:M}, styles:{fontSize:8,cellPadding:3}, headStyles:{fillColor:acc,textColor:255,fontStyle:'bold'}, alternateRowStyles:{fillColor:[244,247,249]} }); }
-    if(D.hasProv && D.additional.length){ section('Additional attendees beyond the provided list - potential revenue'); autt(['Name','Email','Time','Status'], D.additional.map(function(u){ return [u.name, u.email||'', fmtDur(u.durMin), (u.kind==='not-enrolled'?'attended, not in Moodle':'registered today')]; })); }
-    if(D.attAvail && D.attRows.length){ section('Attendance & live-session engagement'); autt(['Name','Time','Attend.','Cam','Mic','Hands','React','Eng.'], D.attRows.map(function(r){ var e=r.eng||{}; return [r.name+(r._add?'  (additional)':''), fmtDur(r.durMin), (r.pct==null?'-':r.pct+'%'), (e.cameraOn||0), (e.unmute||0), (e.raiseHands||0), (e.reactions||0), (r.engsc==null?'-':r.engsc)]; })); }
-    if(D.quizRows.length){ section("Today's live quiz"+(D.quizNames.length?' - '+D.quizNames.join(', '):'')); autt(['Name','Answered','Correct','Score'], D.quizRows.map(function(r){ return [r.name, r.answered, r.correct, (r.score==null?'-':r.score+'%')]; })); }
-    if(D.chase.length){ section('Not yet active on Moodle ('+D.chase.length+')'); doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(60,70,80); doc.text('Enrolled learners who have not logged into the course yet - for follow-up.', M, y+14); y+=18; autt(['#','Name'], D.chase.map(function(n,i){ return [String(i+1), n]; })); }
-    var pages=doc.internal.getNumberOfPages();
-    for(var i=1;i<=pages;i++){ doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140,150,160); doc.text('Modelware Systems - datasherpa - DAMA South Africa - Generated '+D.dateStr, M, H-20); doc.text(i+' / '+pages, W-M-24, H-20); }
-    var dataUri=doc.output('datauristring');
-    return dataUri.substring(dataUri.indexOf(',')+1);
+    if(!window.html2canvas) throw new Error('PDF renderer not loaded (check your internet connection)');
+    var holder=document.createElement('div');
+    holder.setAttribute('style','position:fixed;left:-10000px;top:0;z-index:-1;background:#fff');
+    holder.innerHTML=P.css+P.page;
+    document.body.appendChild(holder);
+    var pageEl=holder.querySelector('.page');
+    try{
+      var canvas=await window.html2canvas(pageEl,{scale:2,backgroundColor:'#ffffff',useCORS:true,imageTimeout:0,logging:false});
+      var pdf=new window.jspdf.jsPDF({unit:'pt',format:'a4'});
+      var pw=pdf.internal.pageSize.getWidth(), ph=pdf.internal.pageSize.getHeight();
+      var iw=pw, ih=canvas.height*(pw/canvas.width);
+      var img=canvas.toDataURL('image/jpeg',0.92);
+      pdf.addImage(img,'JPEG',0,0,iw,ih,'','FAST');
+      var left=ih-ph, pos=0;
+      while(left>0.5){ pos-=ph; pdf.addPage(); pdf.addImage(img,'JPEG',0,pos,iw,ih,'','FAST'); left-=ph; }
+      var dataUri=pdf.output('datauristring');
+      return dataUri.substring(dataUri.indexOf(',')+1);
+    } finally { try{ document.body.removeChild(holder); }catch(e){} }
   }
   async function emailDailyLD(){
     var D=state._daily; if(!D) return;
@@ -2052,7 +2053,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(!to){ setStatus('No L&D contact on file'+(D.ldCompany?(' for <b>'+esc(D.ldCompany)+'</b>'):'')+'. Add it under <b>Contacts ✉</b> on the Certificates tab, then send again — opening it now.', true); var _bc=document.getElementById('btnContacts'); if(_bc) _bc.click(); return; }
     if(!window.confirm('Email the '+D.cohort+' daily report ('+D.dateStr+') to '+to+(cc&&cc.length?('\nCc staff: '+cc.join(', ')):'')+'?\n\nSent from your Modelware mailbox (Graph) with the PDF attached.')) return;
     setStatus('Building the PDF...', true);
-    var b64; try{ b64=dailyReportPdf(); }catch(e){ setStatus('Could not build the PDF - '+esc(e.message||e), true); return; }
+    var b64; try{ b64=await dailyReportPdf(); }catch(e){ setStatus('Could not build the PDF - '+esc(e.message||e), true); return; }
     setStatus('Sending to '+esc(to)+'...', true);
     var SEND_REPORT = (typeof cfg!=='undefined' && cfg.sendReportApi) || (ASSET? ASSET.replace(/\/asset$/,'/send-report'):'');
     var bl=[];

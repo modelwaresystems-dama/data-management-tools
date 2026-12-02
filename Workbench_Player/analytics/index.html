@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.49.1">
+<meta name="version" content="1.50.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -670,14 +670,14 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function ghPut(path,obj,sha,msg){ var c=ghCfg(); var body={ message:msg, content:b64e(JSON.stringify(obj,null,2)), branch:c.branch }; if(sha) body.sha=sha; var r=await fetch(ghApiUrl(path),{method:"PUT",headers:ghHdr(),body:JSON.stringify(body)}); if(!r.ok){ var m=""; try{m=(await r.json()).message||"";}catch(e){} throw new Error("PUT "+r.status+" "+m); } return await r.json(); }
   async function loadMoodleConfig(){
     // Read via the Worker /asset (works even before /moodle is deployed); fall back to the GitHub API.
-    function apply(j){ if(!j) return false; if(j.bands){ state.bands=Object.assign({}, state.bands, j.bands); } if(j.cohortMap){ state.map=j.cohortMap; return true; } return false; }
+    function apply(j){ if(!j) return false; if(j.bands){ state.bands=Object.assign({}, state.bands, j.bands); } if(j.ignoredGroups){ state.ignoredGroups=j.ignoredGroups; } if(j.cohortMap){ state.map=j.cohortMap; return true; } return false; }
     try{ if(ASSET){ var j=await fetchJSON(ASSET+"?path="+encodeURIComponent(MOODLE_CFG_PATH)); if(apply(j)) return; } }catch(e){}
     try{ var g=await ghGet(DATA_PREFIX+MOODLE_CFG_PATH); if(g.json&&apply(g.json)) return; }catch(e){}
     if(!state.map) state.map={};
   }
   async function saveMoodleConfig(){
     var cur=await ghGet(DATA_PREFIX+MOODLE_CFG_PATH).catch(function(){ return {sha:null}; });
-    await ghPut(DATA_PREFIX+MOODLE_CFG_PATH, { cohortMap:state.map, bands:state.bands, updatedAt:new Date().toISOString() }, cur.sha, "Analytics: update Moodle cohort→course/group map + bands");
+    await ghPut(DATA_PREFIX+MOODLE_CFG_PATH, { cohortMap:state.map, bands:state.bands, ignoredGroups:state.ignoredGroups||[], updatedAt:new Date().toISOString() }, cur.sha, "Analytics: update Moodle cohort→course/group map + bands");
   }
   async function saveSnapshot(name, obj){
     if(!hasToken()) return;
@@ -2355,10 +2355,17 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var ids=Object.keys(courseIds), out=[];
     await Promise.all(ids.map(async function(cid){
       var gs=await fetchCourseGroups(cid).catch(function(){ return null; }); if(!gs) return;
-      gs.forEach(function(g){ var gn=deEntity(g.name); if(/^\d{4}-\d{2}-\d{2}/.test(gn) && !have[gn]){ out.push({courseid:cid, groupid:g.id, groupname:gn, courseName:(nameById[String(cid)]||('#'+cid))}); } });
+      gs.forEach(function(g){ var gn=deEntity(g.name); if(/^\d{4}-\d{2}-\d{2}/.test(gn) && !have[gn] && (state.ignoredGroups||[]).indexOf(gn)<0){ out.push({courseid:cid, groupid:g.id, groupname:gn, courseName:(nameById[String(cid)]||('#'+cid))}); } });
     }));
     var seen={}; return out.filter(function(x){ if(seen[x.groupname]) return false; seen[x.groupname]=1; return true; })
       .sort(function(a,b){ return String(a.groupname).localeCompare(String(b.groupname)); });
+  }
+  async function dismissGroup(groupname){
+    if(!groupname) return;
+    state.ignoredGroups=state.ignoredGroups||[];
+    if(state.ignoredGroups.indexOf(groupname)<0) state.ignoredGroups.push(groupname);
+    if(hasToken()){ try{ await saveMoodleConfig(); }catch(e){} }
+    await openMoodle();
   }
   async function addGroupAsCohort(courseid, groupid, groupname){
     if(!groupname) return;
@@ -2428,7 +2435,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var cands=await newMoodleGroups(cohortList, courses).catch(function(){ return []; });
       if(!cands.length){ ng.innerHTML=''; return; }
       ng.innerHTML='<div style="margin:16px 0 6px;font-weight:700;color:#237576;font-family:\'Sora\',sans-serif">New Moodle groups \u00b7 '+cands.length+' <span class="muted" style="font-weight:400">\u2014 in Moodle but not set up as cohorts yet</span></div>'+
-        cands.map(function(x){ return '<div class="maprow" style="grid-template-columns:1fr auto;align-items:center;gap:8px;margin-bottom:6px"><div><b>'+esc(x.groupname)+'</b> <span class="muted" style="font-size:12px">'+esc(x.courseName)+' \u00b7 group #'+esc(x.groupid)+'</span></div><button type="button" class="btn primary addgrp" data-cid="'+esc(x.courseid)+'" data-gid="'+esc(x.groupid)+'" data-gn="'+esc(x.groupname)+'" style="padding:4px 10px;font-size:12px;white-space:nowrap">+ Add as cohort</button></div>'; }).join('');
+        cands.map(function(x){ return '<div class="maprow" style="grid-template-columns:1fr auto;align-items:center;gap:8px;margin-bottom:6px"><div><b>'+esc(x.groupname)+'</b> <span class="muted" style="font-size:12px">'+esc(x.courseName)+' \u00b7 group #'+esc(x.groupid)+'</span></div><div style="display:flex;gap:6px;white-space:nowrap"><button type="button" class="btn primary addgrp" data-cid="'+esc(x.courseid)+'" data-gid="'+esc(x.groupid)+'" data-gn="'+esc(x.groupname)+'" style="padding:4px 10px;font-size:12px">+ Add as cohort</button><button type="button" class="btn dropgrp" data-gn="'+esc(x.groupname)+'" style="padding:4px 10px;font-size:12px" title="Hide this group from the list (remembered)">Dismiss</button></div></div>'; }).join('');
     })(); }
   }
   async function applyMoodle(){
@@ -2483,6 +2490,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var _mt=e.target.closest && e.target.closest('.map-toggle'); if(_mt){ var _box=document.getElementById('mapRest'); var _ar=_mt.querySelector('.map-arrow'); if(_box){ var _willOpen=(_box.style.display==='none'); _box.style.display=_willOpen?'':'none'; if(_ar) _ar.textContent=_willOpen?'▾':'▸'; } return; }
     var _mss=e.target.closest && e.target.closest('.map-sec'); if(_mss){ var _sk=_mss.getAttribute('data-sec'); var _bx=document.getElementById('mapSec_'+_sk); var _ar2=_mss.querySelector('.map-arrow'); var _op=_bx && _bx.style.display==='none'; if(_bx) _bx.style.display=_op?'':'none'; if(_ar2) _ar2.textContent=_op?'\u25BE':'\u25B8'; state.mapCollapse=state.mapCollapse||{}; state.mapCollapse[_sk]=!_op; try{ localStorage.setItem('ds_map_collapse', JSON.stringify(state.mapCollapse)); }catch(_e){} return; }
     var _ag=e.target.closest && e.target.closest('.addgrp'); if(_ag){ addGroupAsCohort(_ag.getAttribute('data-cid'), _ag.getAttribute('data-gid'), _ag.getAttribute('data-gn')); return; }
+    var _dg=e.target.closest && e.target.closest('.dropgrp'); if(_dg){ dismissGroup(_dg.getAttribute('data-gn')); return; }
     var _cex=e.target.closest && e.target.closest('.chart-expand'); if(_cex){ var _blk=_cex.closest('.chart-block'); var _svg=_blk&&_blk.querySelector('svg'); openChartOverlay(_svg, _cex.getAttribute('data-title')||'Chart'); return; }
     var _asx=e.target.closest && e.target.closest('.assess-sort'); if(_asx){ var _sk=_asx.getAttribute('data-sort'); if(state.assessSort&&state.assessSort.key===_sk){ state.assessSort={key:_sk,dir:-state.assessSort.dir}; } else { state.assessSort={key:_sk,dir:1}; } render(); return; }
     var _msx=e.target.closest && e.target.closest('.moodle-sort'); if(_msx){ var _mk=_msx.getAttribute('data-sort'); if(state.moodleSort&&state.moodleSort.key===_mk){ state.moodleSort={key:_mk,dir:-state.moodleSort.dir}; } else { state.moodleSort={key:_mk,dir:1}; } render(); return; }

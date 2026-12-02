@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.43.0">
+<meta name="version" content="1.44.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -985,6 +985,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(!mapKeys.length) return '<div class="panel"><h2>Moodle</h2><p class="hint">Map a cohort to its Moodle course + group first — click <b>Moodle ⚙</b>.</p><div class="empty">No cohort mapped yet.</div></div>';
     if(!Object.keys(state.moodle||{}).length) return '<div class="panel"><h2>Moodle</h2><div class="toolbar">'+cohortBar()+'</div><div class="empty">No cached Moodle data for <b>'+esc(state.cohortSel||'this cohort')+'</b> yet — click <b>↻ Refresh</b> (top right).</div></div>';
     var _coh=state.cohortSel, _notes=((state.studentNotes||{})[_coh])||{};
+    var _det=(state.cohortDetail||{})[_coh]||{}, _clampNote='';
+    if(_det.clampTs){
+      var _cd=new Date(_det.clampTs*1000).toISOString().slice(0,10);
+      var _pc=Object.keys(state.moodle).filter(function(k){ return state.moodle[k] && state.moodle[k].gradePreCohort; }).length;
+      _clampNote='<p class="note">Last access is scoped to the cohort start (Moodle group created <b>'+esc(_cd)+'</b>) — access before that shows \u201c\u2013\u201d.'+(_pc?' <b>'+_pc+'</b> student'+(_pc===1?'':'s')+' show a grade earned before this date (\u26a0) \u2014 carried over from the reused course.':'')+'</p>';
+    }
     var rows=Object.keys(state.moodle).map(function(k){
       var m=state.moodle[k]||{};
       var la=m.lastaccess? new Date(m.lastaccess*1000).toISOString().slice(0,10):'–';
@@ -993,14 +999,14 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         '<td class="num">'+(m.enrolled?'<span class="chip good">yes</span>':'<span class="chip">–</span>')+'</td>'+
         '<td class="num">'+fmtPct(m.quizCompletion)+'</td>'+
         '<td class="num">'+fmtPct(m.quizAvg)+'</td>'+
-        '<td class="num">'+fmtPct(m.grade)+'</td>'+
+        '<td class="num">'+fmtPct(m.grade)+(m.gradePreCohort?' <span title="Grade earned before this cohort started \u2014 carried over from the reused Moodle course" style="color:var(--warn);cursor:help">\u26a0</span>':'')+'</td>'+
         '<td class="num">'+(m.uplift==null?'<span class="faint">–</span>':(m.uplift>=0?'+':'')+Math.round(m.uplift)+'%')+'</td>'+
         '<td class="muted mono">'+la+'</td>'+
         '<td>'+noteSelect('targetGrade',k,nz.targetGrade,[['','—'],['Associate','Associate'],['Practitioner','Practitioner'],['Master','Master']])+'</td>'+
         '<td>'+noteSelect('cdmpIntent',k,nz.cdmpIntent,[['','—'],['yes','Yes'],['no','No'],['unsure','Unsure']])+'</td>'+
         '<td><input class="stu-note" type="text" data-field="comment" data-k="'+esc(k)+'" value="'+esc(nz.comment||'')+'" placeholder="note…" style="width:100%;min-width:150px;font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)"></td></tr>';
     }).join("");
-    return '<div class="panel"><h2>Moodle — per student</h2><p class="hint">Moodle enrolment, quiz completion, Moodle quiz average, course grade and pre→post uplift for the selected cohort. (Live-quiz engagement is on the Per-student and Cohorts tabs.)</p><div class="toolbar">'+cohortBar()+'</div>'+
+    return '<div class="panel"><h2>Moodle — per student</h2><p class="hint">Moodle enrolment, quiz completion, Moodle quiz average, course grade and pre→post uplift for the selected cohort. (Live-quiz engagement is on the Per-student and Cohorts tabs.)</p><div class="toolbar">'+cohortBar()+'</div>'+_clampNote+
       '<div class="scroll"><table><thead><tr><th>Student</th><th class="num">Enrolled</th><th class="num">Completion</th><th class="num">Moodle quiz avg</th><th class="num">Course grade</th><th class="num">Uplift</th><th>Last access</th><th>Target grade</th><th>Write CDMP?</th><th>Comment</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
       '<p class="note">Completion = graded quiz items ÷ quiz items. Uplift = post-assessment avg − pre-assessment avg (items named “pre”/“post”). Target grade, CDMP intent and comments save to your repo (<code class="k">analytics/student-notes.json</code>) as you edit.</p></div>';
   }
@@ -1125,7 +1131,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   }
   function buildMoodleJoin(detail){
     var m={}; if(!detail||!detail.students) return m;
-    detail.students.forEach(function(s){ m[CORE.nameKey(s.name)]={ name:s.name, enrolled:true, quizCompletion:s.quizCompletion, quizAvg:s.quizAvg, grade:s.grade, uplift:s.uplift, lastaccess:s.lastaccess }; });
+    detail.students.forEach(function(s){ m[CORE.nameKey(s.name)]={ name:s.name, enrolled:true, quizCompletion:s.quizCompletion, quizAvg:s.quizAvg, grade:s.grade, uplift:s.uplift, lastaccess:s.lastaccess, preCohort:!!s.preCohort, gradePreCohort:!!s.gradePreCohort }; });
     return m;
   }
   function hydrateCohort(cohort){
@@ -1136,6 +1142,12 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   function allCohorts(){ var set={}; state.facts.forEach(function(f){ set[f.cohort]=1; }); Object.keys(state.map||{}).forEach(function(c){ set[c]=1; }); (state.classesList||[]).forEach(function(c){ set[c]=1; }); return Object.keys(set).sort(); }
   function selectCohort(c){ if(!c) return; state.cohortSel=c; saveFilter("cohort", c); var fc=document.getElementById('fCohort'); if(fc){ for(var i=0;i<fc.options.length;i++){ if(fc.options[i].value===c){ fc.value=c; break; } } } hydrateCohort(c); render(); }
 
+  async function fetchGroupCreated(groupid){
+    if(!groupid) return null;
+    var g=await fetchJSON(MOODLE+"?fn=groupmeta&groupid="+encodeURIComponent(groupid)).catch(function(){ return null; });
+    if(!g || g.exception || g.errorcode || g.available===false) return null;
+    var t=CORE.num(g.timecreated); return (t && t>0)? t : null;
+  }
   async function fetchCourseGroups(courseid){
     var g=await fetchJSON(MOODLE+"?fn=groups&courseid="+encodeURIComponent(courseid)).catch(function(){ return null; });
     if(!g) return null;
@@ -1165,6 +1177,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var entry=(state.map||{})[cohort]; if(entry==null) throw new Error("cohort not mapped");
     var courseid=mapCourseId(entry), groupid=mapGroupId(entry);
     if(!courseid) throw new Error("no Moodle course mapped for "+cohort);
+    var clampTs = groupid ? await fetchGroupCreated(groupid) : null; // real group create date (needs local_groupmeta); null => no clamp
     var enrol=await fetchJSON(MOODLE+"?fn=enroll&courseid="+encodeURIComponent(courseid));
     var grades=await fetchJSON(MOODLE+"?fn=grades&courseid="+encodeURIComponent(courseid)+"&userid=0").catch(function(){ return {}; });
     var byId=CORE.parseMoodleDetail(enrol, grades);
@@ -1178,10 +1191,17 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var enrolledCount=students.length;
     students.sort(function(a,b){ return String(a.name||"").localeCompare(String(b.name||"")); });
     courseName=deEntity(courseName); courseCode=deEntity(courseCode); teacher=deEntity(teacher);
-    students.forEach(function(s){ s.name=deEntity(s.name); (s.quizzes||[]).forEach(function(q){ q.name=deEntity(q.name); }); });
+    students.forEach(function(s){
+      s.name=deEntity(s.name); (s.quizzes||[]).forEach(function(q){ q.name=deEntity(q.name); });
+      s.rawAccess = s.lastaccess||0;                                  // true course last-access, unclamped
+      s.preCohort = !!(clampTs && s.rawAccess && s.rawAccess < clampTs);
+      s.gradePreCohort = s.preCohort && (s.grade!=null || s.quizAvg!=null || (s.quizGraded||0)>0);
+      if(s.preCohort) s.lastaccess=0;                                 // clamp: access before the cohort => not shown
+    });
     return { cohort:cohort, courseid:courseid, groupid:groupid, groupName:deEntity(mapGroupName(entry)||cohort),
       courseName:courseName, courseCode:courseCode, teacher:teacher,
-      students:students, enrolledCount:enrolledCount, hasGroup:!!groupid };
+      students:students, enrolledCount:enrolledCount, hasGroup:!!groupid,
+      clampTs:clampTs||null, clampSource:(clampTs?'group timecreated':null) };
   }
   async function refreshAll(){
     await load();

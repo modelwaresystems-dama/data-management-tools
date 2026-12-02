@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.45.0">
+<meta name="version" content="1.47.1">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -979,6 +979,26 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     return '<select class="stu-note" data-field="'+field+'" data-k="'+esc(k)+'" style="font:inherit;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)">'+
       opts.map(function(o){ return '<option value="'+esc(o[0])+'"'+(String(val||'')===o[0]?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>';
   }
+  function moodleTh(label,key,numeric){
+    var sk=(state.moodleSort&&state.moodleSort.key)||'name';
+    var dir=(state.moodleSort&&state.moodleSort.dir)||1;
+    var arrow=(sk===key)?(dir>0?' \u25B2':' \u25BC'):'';
+    return '<th class="'+(numeric?'num ':'')+'moodle-sort" data-sort="'+key+'" style="cursor:pointer;user-select:none" title="Click to sort">'+esc(label)+arrow+'</th>';
+  }
+  function moodleSorted(arr){
+    var sk=(state.moodleSort&&state.moodleSort.key)||'name';
+    var dir=(state.moodleSort&&state.moodleSort.dir)||1;
+    var txt=(sk==='name'||sk==='targetGrade'||sk==='cdmpIntent');
+    return arr.slice().sort(function(a,b){
+      var x=a[sk], y=b[sk];
+      if(txt) return dir*String(x==null?'':x).localeCompare(String(y==null?'':y));
+      var xn=(x==null?null:Number(x)), yn=(y==null?null:Number(y));
+      if(xn==null&&yn==null) return 0;
+      if(xn==null) return 1;            // blanks always sort last
+      if(yn==null) return -1;
+      return dir*(xn-yn);
+    });
+  }
   function viewMoodle(f){
     var mapKeys=Object.keys(state.map||{});
     if(!MOODLE) return '<div class="panel"><h2>Moodle</h2><div class="empty">No <code class="k">moodleApi</code> configured. Add the Worker <code class="k">/moodle</code> route URL to app-config.js, then map a cohort to a Moodle course.</div></div>';
@@ -991,10 +1011,16 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var _pc=Object.keys(state.moodle).filter(function(k){ return state.moodle[k] && state.moodle[k].gradePreCohort; }).length;
       _clampNote='<p class="note">Last access counts from <b>'+esc(_cd)+'</b> (cohort start date minus '+CLAMP_LEAD_DAYS+' days); earlier access shows \u201c\u2013\u201d.'+(_pc?' <b>'+_pc+'</b> student'+(_pc===1?'':'s')+' show a grade from before this date (\u26a0) \u2014 carried over from the reused course.':'')+'</p>';
     }
-    var rows=Object.keys(state.moodle).map(function(k){
-      var m=state.moodle[k]||{};
+    var _mrows=moodleSorted(Object.keys(state.moodle).map(function(k){
+      var m=state.moodle[k]||{}, nz=_notes[k]||{};
+      return { k:k, m:m, nz:nz, name:(m.name||k), enrolled:(m.enrolled?1:0),
+        completion:(m.quizCompletion==null?null:m.quizCompletion), quizAvg:(m.quizAvg==null?null:m.quizAvg),
+        grade:(m.grade==null?null:m.grade), uplift:(m.uplift==null?null:m.uplift),
+        lastaccess:(m.lastaccess? m.lastaccess : null), targetGrade:(nz.targetGrade||''), cdmpIntent:(nz.cdmpIntent||'') };
+    }));
+    var rows=_mrows.map(function(r){
+      var k=r.k, m=r.m, nz=r.nz;
       var la=m.lastaccess? new Date(m.lastaccess*1000).toISOString().slice(0,10):'–';
-      var nz=_notes[k]||{};
       return '<tr><td class="name">'+esc(m.name||k)+'</td>'+
         '<td class="num">'+(m.enrolled?'<span class="chip good">yes</span>':'<span class="chip">–</span>')+'</td>'+
         '<td class="num">'+fmtPct(m.quizCompletion)+'</td>'+
@@ -1007,7 +1033,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         '<td><input class="stu-note" type="text" data-field="comment" data-k="'+esc(k)+'" value="'+esc(nz.comment||'')+'" placeholder="note…" style="width:100%;min-width:150px;font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)"></td></tr>';
     }).join("");
     return '<div class="panel"><h2>Moodle — per student</h2><p class="hint">Moodle enrolment, quiz completion, Moodle quiz average, course grade and pre→post uplift for the selected cohort. (Live-quiz engagement is on the Per-student and Cohorts tabs.)</p><div class="toolbar">'+cohortBar()+'</div>'+_clampNote+
-      '<div class="scroll"><table><thead><tr><th>Student</th><th class="num">Enrolled</th><th class="num">Completion</th><th class="num">Moodle quiz avg</th><th class="num">Course grade</th><th class="num">Uplift</th><th>Last access</th><th>Target grade</th><th>Write CDMP?</th><th>Comment</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      '<div class="scroll"><table><thead><tr>'+moodleTh('Student','name',false)+moodleTh('Enrolled','enrolled',true)+moodleTh('Completion','completion',true)+moodleTh('Moodle quiz avg','quizAvg',true)+moodleTh('Course grade','grade',true)+moodleTh('Uplift','uplift',true)+moodleTh('Last access','lastaccess',false)+moodleTh('Target grade','targetGrade',false)+moodleTh('Write CDMP?','cdmpIntent',false)+'<th>Comment</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
       '<p class="note">Completion = graded quiz items ÷ quiz items. Uplift = post-assessment avg − pre-assessment avg (items named “pre”/“post”). Target grade, CDMP intent and comments save to your repo (<code class="k">analytics/student-notes.json</code>) as you edit.</p></div>';
   }
 
@@ -2102,6 +2128,41 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       setStatus('Send failed: '+esc((j&&j.error)||r.status)+(j&&j.detail?(' - '+esc(String(j.detail).slice(0,200))):''), true);
     }catch(e){ setStatus('Could not reach the send service - '+esc(e.message||e), true); }
   }
+  function sesVal(r,key){
+    var b=r.breakdown||{};
+    switch(key){
+      case 'name': return r.fullname;
+      case 'ses': return r.ses;
+      case 'grade': return r.grade_pct;
+      case 'tier': return r.tier;
+      case 'live': return b.live_quiz;
+      case 'compl': return b.completion_pacing;
+      case 'dur': return b.quiz_duration;
+      case 'persist': return b.quiz_persistence;
+      case 'forum': return b.forum_engagement;
+      case 'teams': return b.teams_engagement;
+    }
+    return null;
+  }
+  function sesSorted(arr){
+    var sk=(state.sesSort&&state.sesSort.key)||'ses';
+    var dir=(state.sesSort&&state.sesSort.dir)|| -1;
+    var txt=(sk==='name'||sk==='tier');
+    return arr.slice().sort(function(a,b){
+      var x=sesVal(a,sk), y=sesVal(b,sk);
+      if(txt) return dir*String(x==null?'':x).localeCompare(String(y==null?'':y));
+      var xn=(x==null?null:Number(x)), yn=(y==null?null:Number(y));
+      if(xn==null&&yn==null) return 0;
+      if(xn==null) return 1; if(yn==null) return -1;
+      return dir*(xn-yn);
+    });
+  }
+  function sesTh(label,key,numeric){
+    var sk=(state.sesSort&&state.sesSort.key)||'ses';
+    var dir=(state.sesSort&&state.sesSort.dir)|| -1;
+    var arrow=(sk===key)?(dir>0?' \u25B2':' \u25BC'):'';
+    return '<th class="'+(numeric?'num ':'')+'ses-sort" data-sort="'+key+'" style="cursor:pointer;user-select:none" title="Click to sort">'+esc(label)+arrow+'</th>';
+  }
   function viewSES(f){
     var picker=cohortBar();
     var body;
@@ -2109,7 +2170,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var meta=state.sesMeta||{};
       var noData=!!meta.noEffortData;
       var srows=state.ses.map(function(r){ var t=(r.tier==="Regressed")?"Regressed":(r.grade_pct==null?"No grade yet":CORE.classifyTier(r.ses,r.grade_pct,null)); return {userid:r.userid,fullname:r.fullname,ses:r.ses,grade_pct:r.grade_pct,uplift:r.uplift,tier:t,breakdown:r.breakdown}; });
-      var rows=srows.map(function(r){ var b=r.breakdown;
+      var rows=sesSorted(srows).map(function(r){ var b=r.breakdown;
         return '<tr><td class="name">'+esc(r.fullname)+'</td>'+
           '<td class="num">'+(noData?'<span class="faint">n/a</span>':sesBar(r.ses))+'</td>'+
           '<td class="num">'+fmtPct(r.grade_pct)+'</td>'+
@@ -2144,7 +2205,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       }
       body=warn+'<p class="note">'+(meta.students||rows.length)+' students · '+(meta.quizzes||0)+' quizzes · forums '+(meta.hasForums?'included':'none (reweighted)')+' · quiz attempts seen: '+(meta.nAttempts||0)+' · completion records: '+(meta.nStatuses||0)+' · live-quiz students: '+(meta.nLive||0)+'.</p>'+
         '<div style="margin:0 0 18px;text-align:center">'+sesScatter(srows)+tierLegend()+'</div>'+
-        '<div class="scroll"><table><thead><tr><th>Student</th><th class="num">SES</th><th class="num">Grade</th><th>Tier</th><th class="num">Live</th><th class="num">Compl</th><th class="num">Dur</th><th class="num">Persist</th><th class="num">Forum</th><th class="num">Teams</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+engBlock;
+        '<div class="scroll"><table><thead><tr>'+sesTh('Student','name',false)+sesTh('SES','ses',true)+sesTh('Grade','grade',true)+sesTh('Tier','tier',false)+sesTh('Live','live',true)+sesTh('Compl','compl',true)+sesTh('Dur','dur',true)+sesTh('Persist','persist',true)+sesTh('Forum','forum',true)+sesTh('Teams','teams',true)+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+engBlock;
     } else {
       body='<div class="empty">No cached Student Effort Score for this cohort yet — click <b>↻ Refresh</b> (top right).</div>';
     }
@@ -2308,7 +2369,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         '<div class="maprow" style="grid-template-columns:1fr 1fr;margin-bottom:14px"><div class="muted" style="font-size:12px;padding-left:2px">↳ Group · members = registered students</div>'+groupField(co,curGid)+'</div>';
     }
     var note = courses ? '' : '<p class="muted" style="font-size:12.5px;margin-top:0">Course names could not load (the Worker <code class="k">/moodle</code> route is not deployed yet). Enter each cohort&#39;s Moodle course ID and group ID by hand &mdash; names fill in once the Worker is live. The map saves to <code class="k">data/analytics/moodle-config.json</code> in your repo.</p>';
-    var tokenLine = '<div class="maprow" style="grid-template-columns:1fr"><label style="font-size:12px;color:var(--muted)">Repo token (Contents: read &amp; write) &mdash; needed to email certificates and save Contacts / Cc staff. Stored only in this browser; saves as you paste.<input type="text" id="mdlToken" value="'+esc(ghCfg().token||'')+'" placeholder="paste your fine-grained token" style="margin-top:4px"></label></div>';
+    var tokenLine = '<div class="maprow" style="grid-template-columns:1fr"><label style="font-size:12px;color:var(--muted)">Repo token (Contents: read &amp; write) &mdash; needed to email certificates and save Contacts / Cc staff. Stored only in this browser; saves as you paste.<div style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="password" id="mdlToken" value="'+esc(ghCfg().token||'')+'" placeholder="paste your fine-grained token" autocomplete="off" spellcheck="false" style="flex:1;min-width:0"><button type="button" id="mdlTokenShow" class="btn" style="padding:4px 10px;font-size:12px;white-space:nowrap" title="Show / hide token">Show</button></div></label></div>';
     var _active=[], _rest=[];
     cohortList.forEach(function(co){ var mapped=!!mapCourseId(state.map[co]); var old=cohortGroupKey(co)==='history'; (mapped||old?_rest:_active).push(co); });
     var _activeHtml=_active.length? _active.map(row).join("") : '<p class="muted" style="font-size:12.5px">All current cohorts are mapped — nothing needs attention.</p>';
@@ -2369,6 +2430,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var _mt=e.target.closest && e.target.closest('.map-toggle'); if(_mt){ var _box=document.getElementById('mapRest'); var _ar=_mt.querySelector('.map-arrow'); if(_box){ var _willOpen=(_box.style.display==='none'); _box.style.display=_willOpen?'':'none'; if(_ar) _ar.textContent=_willOpen?'▾':'▸'; } return; }
     var _cex=e.target.closest && e.target.closest('.chart-expand'); if(_cex){ var _blk=_cex.closest('.chart-block'); var _svg=_blk&&_blk.querySelector('svg'); openChartOverlay(_svg, _cex.getAttribute('data-title')||'Chart'); return; }
     var _asx=e.target.closest && e.target.closest('.assess-sort'); if(_asx){ var _sk=_asx.getAttribute('data-sort'); if(state.assessSort&&state.assessSort.key===_sk){ state.assessSort={key:_sk,dir:-state.assessSort.dir}; } else { state.assessSort={key:_sk,dir:1}; } render(); return; }
+    var _msx=e.target.closest && e.target.closest('.moodle-sort'); if(_msx){ var _mk=_msx.getAttribute('data-sort'); if(state.moodleSort&&state.moodleSort.key===_mk){ state.moodleSort={key:_mk,dir:-state.moodleSort.dir}; } else { state.moodleSort={key:_mk,dir:1}; } render(); return; }
+    var _ssx=e.target.closest && e.target.closest('.ses-sort'); if(_ssx){ var _ssk=_ssx.getAttribute('data-sort'); if(state.sesSort&&state.sesSort.key===_ssk){ state.sesSort={key:_ssk,dir:-state.sesSort.dir}; } else { state.sesSort={key:_ssk,dir:(_ssk==='name'||_ssk==='tier')?1:-1}; } render(); return; }
+    var _tgl=e.target.closest && e.target.closest('#mdlTokenShow'); if(_tgl){ var _ti=document.getElementById('mdlToken'); if(_ti){ var _sh=_ti.type==='password'; _ti.type=_sh?'text':'password'; _tgl.textContent=_sh?'Hide':'Show'; } return; }
     var cr=e.target.closest('[data-pick-cohort]'); if(cr){ selectCohort(cr.getAttribute('data-pick-cohort')); return; }
     if(e.target.closest && e.target.closest('#makeCerts')){ produceCertificates(); return; }
     if(e.target.closest && e.target.closest('#sponsorReportBtn')){ openSponsorReport(); return; }

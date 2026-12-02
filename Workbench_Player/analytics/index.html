@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.47.1">
+<meta name="version" content="1.48.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1176,7 +1176,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     return Math.floor(startUTC/1000) - CLAMP_LEAD_DAYS*86400;
   }
   async function fetchCourseGroups(courseid){
-    var g=await fetchJSON(MOODLE+"?fn=groups&courseid="+encodeURIComponent(courseid)).catch(function(){ return null; });
+    var g=await fetchJSON(MOODLE+"?fn=groups&courseid="+encodeURIComponent(courseid)+"&_="+Date.now()).catch(function(){ return null; });
     if(!g) return null;
     var arr=Array.isArray(g)?g:(g.groups||[]);
     return arr.map(function(x){ return {id:x.id, name:x.name}; });
@@ -2370,11 +2370,25 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     }
     var note = courses ? '' : '<p class="muted" style="font-size:12.5px;margin-top:0">Course names could not load (the Worker <code class="k">/moodle</code> route is not deployed yet). Enter each cohort&#39;s Moodle course ID and group ID by hand &mdash; names fill in once the Worker is live. The map saves to <code class="k">data/analytics/moodle-config.json</code> in your repo.</p>';
     var tokenLine = '<div class="maprow" style="grid-template-columns:1fr"><label style="font-size:12px;color:var(--muted)">Repo token (Contents: read &amp; write) &mdash; needed to email certificates and save Contacts / Cc staff. Stored only in this browser; saves as you paste.<div style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="password" id="mdlToken" value="'+esc(ghCfg().token||'')+'" placeholder="paste your fine-grained token" autocomplete="off" spellcheck="false" style="flex:1;min-width:0"><button type="button" id="mdlTokenShow" class="btn" style="padding:4px 10px;font-size:12px;white-space:nowrap" title="Show / hide token">Show</button></div></label></div>';
-    var _active=[], _rest=[];
-    cohortList.forEach(function(co){ var mapped=!!mapCourseId(state.map[co]); var old=cohortGroupKey(co)==='history'; (mapped||old?_rest:_active).push(co); });
-    var _activeHtml=_active.length? _active.map(row).join("") : '<p class="muted" style="font-size:12.5px">All current cohorts are mapped — nothing needs attention.</p>';
-    var _restHtml=_rest.length? ('<div class="map-toggle" style="cursor:pointer;user-select:none;font-weight:600;color:#237576;margin:14px 0 6px"><span class="map-arrow">▸</span> Mapped &amp; older <span class="muted" style="font-weight:400">· '+_rest.length+'</span></div><div id="mapRest" style="display:none">'+_rest.map(row).join("")+'</div>') : '';
-    rowsEl.innerHTML=note+_activeHtml+_restHtml+tokenLine;
+    if(!state.mapCollapse){ state.mapCollapse={coming:false,active:false,done:true}; try{ var _mc0=localStorage.getItem('ds_map_collapse'); if(_mc0) state.mapCollapse=JSON.parse(_mc0); }catch(e){} }
+    function mapBucket(co){
+      if(state.cohortStatus && state.cohortStatus[co] && state.cohortStatus[co].completed) return 'done';
+      var d=cohortDate(co); if(d && d>new Date()) return 'coming';
+      return 'active';
+    }
+    var _buckets={coming:[],active:[],done:[]};
+    cohortList.forEach(function(co){ (_buckets[mapBucket(co)]||_buckets.active).push(co); });
+    function _byDate(asc){ return function(a,b){ var da=cohortDate(a), db=cohortDate(b); var va=da?da.getTime():0, vb=db?db.getTime():0; return asc?(va-vb):(vb-va); }; }
+    _buckets.coming.sort(_byDate(true)); _buckets.active.sort(_byDate(false)); _buckets.done.sort(_byDate(false));
+    function mapSection(sec,label){
+      var arr=_buckets[sec]; if(!arr.length) return '';
+      var coll=!!state.mapCollapse[sec];
+      return '<div class="map-sec" data-sec="'+sec+'" style="cursor:pointer;user-select:none;font-weight:700;color:#237576;margin:16px 0 6px;font-family:\'Sora\',sans-serif"><span class="map-arrow">'+(coll?'\u25B8':'\u25BE')+'</span> '+esc(label)+' <span class="muted" style="font-weight:400">\u00B7 '+arr.length+'</span></div>'+
+        '<div class="map-sec-box" id="mapSec_'+sec+'" style="display:'+(coll?'none':'')+'">'+arr.map(row).join("")+'</div>';
+    }
+    var _secHtml=mapSection('coming','Coming up')+mapSection('active','Active')+mapSection('done','Completed');
+    if(!_secHtml) _secHtml='<p class="muted" style="font-size:12.5px">No cohorts yet.</p>';
+    rowsEl.innerHTML=note+_secHtml+tokenLine;
     var B=bandLines(); setVal('bMaster',B.master); setVal('bPract',B.practitioner); setVal('bAssoc',B.associate); setVal('bDanger',B.danger);
     if(courses){ cohortList.forEach(function(co){ var e=state.map[co]; if(mapCourseId(e)) fillGroupSelect(co, mapGroupId(e)); }); }
   }
@@ -2428,6 +2442,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var _ccx=e.target.closest && e.target.closest('.cohort-complete'); if(_ccx){ e.stopPropagation(); toggleCohortComplete(_ccx.getAttribute('data-cohort')); return; }
     var _cgx=e.target.closest && e.target.closest('.cohort-group'); if(_cgx){ var _gk=_cgx.getAttribute('data-group'); state.cohortCollapse=state.cohortCollapse||{}; state.cohortCollapse[_gk]=!state.cohortCollapse[_gk]; try{ localStorage.setItem('ds_cohort_collapse', JSON.stringify(state.cohortCollapse)); }catch(_e){} render(); return; }
     var _mt=e.target.closest && e.target.closest('.map-toggle'); if(_mt){ var _box=document.getElementById('mapRest'); var _ar=_mt.querySelector('.map-arrow'); if(_box){ var _willOpen=(_box.style.display==='none'); _box.style.display=_willOpen?'':'none'; if(_ar) _ar.textContent=_willOpen?'▾':'▸'; } return; }
+    var _mss=e.target.closest && e.target.closest('.map-sec'); if(_mss){ var _sk=_mss.getAttribute('data-sec'); var _bx=document.getElementById('mapSec_'+_sk); var _ar2=_mss.querySelector('.map-arrow'); var _op=_bx && _bx.style.display==='none'; if(_bx) _bx.style.display=_op?'':'none'; if(_ar2) _ar2.textContent=_op?'\u25BE':'\u25B8'; state.mapCollapse=state.mapCollapse||{}; state.mapCollapse[_sk]=!_op; try{ localStorage.setItem('ds_map_collapse', JSON.stringify(state.mapCollapse)); }catch(_e){} return; }
     var _cex=e.target.closest && e.target.closest('.chart-expand'); if(_cex){ var _blk=_cex.closest('.chart-block'); var _svg=_blk&&_blk.querySelector('svg'); openChartOverlay(_svg, _cex.getAttribute('data-title')||'Chart'); return; }
     var _asx=e.target.closest && e.target.closest('.assess-sort'); if(_asx){ var _sk=_asx.getAttribute('data-sort'); if(state.assessSort&&state.assessSort.key===_sk){ state.assessSort={key:_sk,dir:-state.assessSort.dir}; } else { state.assessSort={key:_sk,dir:1}; } render(); return; }
     var _msx=e.target.closest && e.target.closest('.moodle-sort'); if(_msx){ var _mk=_msx.getAttribute('data-sort'); if(state.moodleSort&&state.moodleSort.key===_mk){ state.moodleSort={key:_mk,dir:-state.moodleSort.dir}; } else { state.moodleSort={key:_mk,dir:1}; } render(); return; }

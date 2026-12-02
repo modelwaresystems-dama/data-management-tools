@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="1.2.0">
+<meta name="version" content="1.3.1">
 <meta name="mw-asset" content="true">
 <title>PDMMA Viewer</title>
 <style>
@@ -78,6 +78,43 @@
   .narm{display:inline-block;width:14px;text-align:center;color:var(--gap);font-weight:800}
   footer{margin:30px 0 10px;color:var(--muted);font-size:12.5px;text-align:center}
   @media (max-width:640px){h1{font-size:22px}.lvl{min-width:46%}}
+
+  /* ---- radar + gauges (v1.3.0) ---- */
+  .vizcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px}
+  .radarwrap{display:flex;gap:22px;flex-wrap:wrap;align-items:center;justify-content:center}
+  svg.radar{max-width:100%;height:auto;flex:0 0 auto}
+  .radar polygon.grid{fill:none;stroke:var(--line);stroke-width:1}
+  .radar line.axis{stroke:var(--line);stroke-width:1}
+  .radar text.sp{fill:var(--muted);font:700 9px var(--mono)}
+  .radar text.rg{fill:var(--muted);font:9px var(--mono);opacity:.8}
+  .radar polygon.pA{fill:color-mix(in srgb,var(--accent) 24%,transparent);stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+  .radar polygon.pR{fill:none;stroke:var(--gap);stroke-width:1.7;stroke-linejoin:round}
+  .radar polygon.pD{fill:none;stroke:var(--muted);stroke-width:1.4;stroke-dasharray:4 3;stroke-linejoin:round}
+  .radar circle.dotA{fill:var(--accent)}
+  .rlegend{display:flex;flex-direction:column;gap:9px;font-size:13px;min-width:150px}
+  .rlegend .ri{display:flex;align-items:center;gap:9px}
+  .rlegend .sw{width:24px;flex:0 0 auto;border-top-width:3px;border-top-style:solid}
+  .rlegend .swA{border-color:var(--accent)}.rlegend .swR{border-color:var(--gap)}.rlegend .swD{border-color:var(--muted);border-top-style:dashed}
+  .rlegend .hint{color:var(--muted);font-size:11.5px;line-height:1.4}
+
+  .gauges{display:flex;flex-direction:column;gap:11px}
+  .grow{display:grid;grid-template-columns:172px 1fr 44px;gap:13px;align-items:center}
+  .grow .gk{min-width:0;font-size:13px;font-weight:600;line-height:1.25}
+  .grow .gk .ga{font-family:var(--mono);font-size:10px;color:var(--muted);margin-right:6px}
+  .grow .gk .gsub{font-weight:500;font-size:11px;color:var(--muted);margin-top:2px}
+  .grow .gk .gsub b{color:var(--gap)}
+  .gtrack{position:relative;height:18px;border-radius:999px;background:var(--line2)}
+  .gfill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;min-width:3px}
+  .gmk{position:absolute;top:-4px;height:26px;width:0;border-left-width:2px;border-left-style:solid}
+  .gmk.req{border-color:var(--gap)}
+  .gmk.des{border-color:var(--ink);border-left-style:dashed}
+  .grow .gcur{font-family:var(--mono);font-weight:800;font-size:14px;text-align:right}
+  .glegend{display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:14px;padding-top:12px;border-top:1px solid var(--line2)}
+  .glegend span{display:inline-flex;align-items:center;gap:7px}
+  .glegend i{width:18px;border-top-width:2px;border-top-style:solid;display:inline-block}
+  .glegend i.req{border-color:var(--gap)}.glegend i.des{border-color:var(--ink);border-top-style:dashed}
+  .nogap{color:var(--muted);font-size:13px;padding:6px 2px}
+  @media (max-width:560px){.grow{grid-template-columns:118px 1fr 40px;gap:9px}}
 </style>
 </head>
 <body>
@@ -92,6 +129,16 @@
   <section>
     <h2>At a glance</h2>
     <div class="summ" id="summ"></div>
+  </section>
+
+  <section>
+    <h2>Maturity radar — Acquired · Required · Desired across the Knowledge Areas</h2>
+    <div class="vizcard" id="radar"></div>
+  </section>
+
+  <section>
+    <h2>Distance to Required &amp; Desired — per Knowledge Area</h2>
+    <div class="vizcard" id="gauges"></div>
   </section>
 
   <section>
@@ -127,9 +174,9 @@
   // group rows by KA
   const byKA={}; DATA.rows.forEach(x=>{(byKA[x.ka]=byKA[x.ka]||[]).push(x);});
   function rollup(list,key){const v=list.map(x=>RANK[x[key]]).filter(n=>n!=null&&n>=0);
-    if(!v.length)return -1; // not assessed
-    // mode
-    const c={};v.forEach(n=>c[n]=(c[n]||0)+1);return +Object.keys(c).sort((a,b)=>c[b]-c[a])[0];}
+    if(!v.length)return -1; return Math.round(v.reduce((a,b)=>a+b,0)/v.length);}   // rounded average (named level)
+  function rollupX(list,key){const v=list.map(x=>RANK[x[key]]).filter(n=>n!=null&&n>=0);
+    if(!v.length)return -1; return v.reduce((a,b)=>a+b,0)/v.length;}               // exact average (chart position)
   function gaps(list){return list.filter(x=>RANK[x.R]>RANK[x.A]&&RANK[x.A]>=0).length;}
 
   // summary
@@ -140,6 +187,52 @@
   const summ=[['18','Knowledge Areas',''],[assessed+' / 18','assessed','the Oversight cluster'],
     [infl,'KAs at Influencer (M5)','top of scale'],[totGap,'deliverables below Required','the distance to close']];
   document.getElementById('summ').innerHTML=summ.map(s=>`<div class="scard"><div class="big">${s[0]}</div><div class="cap">${s[1]}${s[2]?' · '+s[2]:''}</div></div>`).join('');
+
+  // ---- per-KA rollup stats for radar + gauges (v1.3.0) ----
+  const stats=kaList.map(ka=>{const l=byKA[ka]||[];return {ka,abbr:(DATA.ka_meta[ka].abbr||ka),a:rollup(l,'A'),r:rollup(l,'R'),d:rollup(l,'D'),aX:rollupX(l,'A'),rX:rollupX(l,'R'),dX:rollupX(l,'D'),n:l.length};}).filter(s=>s.n>0);
+
+  // radar (spokes in DMBOK/meta order)
+  function radarSVG(S){
+    const N=S.length; if(N<3)return '<div class="nogap">Not enough assessed areas to plot a radar yet.</div>';
+    const size=380,cx=size/2,cy=size/2,maxR=size/2-54,maxV=5;
+    const ang=i=>(-Math.PI/2)+(i/N)*2*Math.PI;
+    const pt=(i,v)=>[cx+((Math.max(0,v)/maxV)*maxR)*Math.cos(ang(i)),cy+((Math.max(0,v)/maxV)*maxR)*Math.sin(ang(i))];
+    let g='';
+    for(let ring=1;ring<=5;ring++)g+=`<polygon class="grid" points="${S.map((_,i)=>pt(i,ring).join(',')).join(' ')}"/>`;
+    for(let ring=1;ring<=5;ring++){const p=pt(0,ring);g+=`<text class="rg" x="${cx+4}" y="${p[1]+3}">M${ring}</text>`;}
+    S.forEach((s,i)=>{const p=pt(i,5);g+=`<line class="axis" x1="${cx}" y1="${cy}" x2="${p[0]}" y2="${p[1]}"/>`;
+      const lx=cx+(maxR+16)*Math.cos(ang(i)),ly=cy+(maxR+16)*Math.sin(ang(i)),ca=Math.cos(ang(i));
+      const anc=Math.abs(ca)<.30?'middle':(ca>0?'start':'end');
+      g+=`<text class="sp" x="${lx}" y="${ly+3}" text-anchor="${anc}">${s.abbr}</text>`;});
+    const poly=(k,cls)=>`<polygon class="${cls}" points="${S.map((s,i)=>pt(i,s[k]<0?0:s[k]).join(',')).join(' ')}"/>`;
+    g+=poly('dX','pD')+poly('rX','pR')+poly('aX','pA');
+    S.forEach((s,i)=>{if(s.aX>=0){const p=pt(i,s.aX);g+=`<circle class="dotA" cx="${p[0]}" cy="${p[1]}" r="2.3"/>`;}});
+    return `<svg class="radar" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="Maturity radar across Knowledge Areas">${g}</svg>`;
+  }
+  document.getElementById('radar').innerHTML=
+    `<div class="radarwrap">${radarSVG(stats)}<div class="rlegend">`+
+    `<div class="ri"><span class="sw swA"></span> Acquired — today</div>`+
+    `<div class="ri"><span class="sw swR"></span> Required — the role</div>`+
+    `<div class="ri"><span class="sw swD"></span> Desired — aspiration</div>`+
+    `<div class="hint">Each spoke is a Knowledge Area. Centre = M0, rim = M5. Where the blue fill sits inside the red line, the role requires more than is held today.</div>`+
+    `</div></div>`;
+
+  // gauges: Acquired fill + Required marker + Desired marker, sorted by biggest distance-to-Required
+  const gs=stats.slice().sort((x,y)=>((y.r-y.a)-(x.r-x.a))||((y.d-y.a)-(x.d-x.a))||String(x.abbr).localeCompare(String(y.abbr)));
+  function gauge(s){
+    const aP=Math.max(0,s.aX)/5*100,rP=Math.max(0,s.rX)/5*100,dP=Math.max(0,s.dX)/5*100;
+    const dr=s.r-s.a,dd=s.d-s.a;
+    const sub=s.a<0?'<span class="gsub">not yet assessed</span>'
+      :`<span class="gsub">to Required ${dr>0?('<b>+'+dr+'</b>'):'met'} · to Desired ${dd>0?('+'+dd):'met'}</span>`;
+    return `<div class="grow"><div class="gk"><span class="ga">${s.abbr}</span>${s.ka}<div>${sub}</div></div>`+
+      `<div class="gtrack"><div class="gfill" style="width:${aP}%;background:${col(s.a)}"></div>`+
+      (s.r>=0?`<div class="gmk req" style="left:${rP}%" title="Required M${s.r}"></div>`:'')+
+      (s.d>=0?`<div class="gmk des" style="left:${dP}%" title="Desired M${s.d}"></div>`:'')+
+      `</div><div class="gcur">${s.a<0?'—':'M'+s.a}</div></div>`;
+  }
+  document.getElementById('gauges').innerHTML=
+    (gs.length?`<div class="gauges">${gs.map(gauge).join('')}</div>`:'<div class="nogap">No assessed areas yet.</div>')+
+    `<div class="glegend"><span>Fill = Acquired level</span><span><i class="req"></i> Required</span><span><i class="des"></i> Desired</span><span>Sorted by biggest distance to Required</span></div>`;
 
   // scale legend
   document.getElementById('scale').innerHTML=DATA.scale.filter(s=>s.rank>=0).map(s=>

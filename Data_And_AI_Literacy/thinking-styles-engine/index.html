@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="1.6.2">
-<meta name="build" content="2026-11-11 17:24 SAST">
+<meta name="version" content="1.6.0">
+<meta name="build" content="2026-12-02 11:22 SAST">
 <meta name="mw-asset" content="true">
 <meta name="description" content="Modelware Thinking Styles Engine — Gregorc assessment, scoring, individual report and team/cohort dashboard.">
 <title>Thinking Styles Engine</title>
@@ -527,13 +527,13 @@ function renderResult(p){
     <div class="btnrow noprint">
       <button class="btn" onclick="window.print()">Print / save PDF</button>
       <button class="btn sub" id="exportBtn">Export JSON</button>
-      <button class="btn ghost" id="saveBtn">Save to Modelware</button>
+      <button class="btn ghost" id="saveBtn">Submit my results</button>
       <button class="btn ghost" id="tokBtnR">GitHub token · <span class="tokState mono"></span></button>
       <button class="btn ghost" data-go="assess">Retake</button>
     </div>
     <p id="saveMsg" class="mono" style="font-size:.74rem;color:var(--ink-2);margin-top:8px"></p>`;
   document.getElementById('exportBtn').addEventListener('click',()=>exportJSON(p));
-  document.getElementById('saveBtn').addEventListener('click',()=>saveToModelware(p));
+  document.getElementById('saveBtn').addEventListener('click',()=>onSave(p));
   document.getElementById('tokBtnR').addEventListener('click',setToken);
   document.querySelectorAll('#resultBody [data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
   tokenState();
@@ -587,6 +587,18 @@ async function saveToModelware(p){
     if(r.ok){ msg.textContent="✓ Saved to "+GH.repo+"/"+path; }
     else { const e=await r.json().catch(()=>({})); msg.textContent="Save failed ("+r.status+"): "+(e.message||"check token scope")+(r.status===403?" — token needs Contents:write":r.status===401?" — token invalid":""); }
   }catch(e){ msg.textContent="Save failed: "+e.message; }
+}
+// Student submission path: POST the result to the Cloudflare submit Worker (no GitHub token in the public app).
+// The Worker (modelware-submit, v1.1.1) writes it to the private repo thinking-styles-engine/results/.
+const SUBMIT_URL="https://modelware-submit.howard-217.workers.dev";
+async function submitToWorker(assessment,name,result,filename){try{const payload={assessment,name:name||result.name||"",result};if(filename)payload.filename=filename;const r=await fetch(SUBMIT_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});let d={};try{d=await r.json();}catch(e){}if(r.ok&&d&&d.ok)return{ok:true,path:d.path||"",commit:d.commit||""};return{ok:false,msg:(d&&d.error)||("HTTP "+r.status)};}catch(e){return{ok:false,msg:(e&&e.message)||String(e)};}}
+async function onSave(p){
+  const msg=document.getElementById('saveMsg');
+  if(ghToken()) return saveToModelware(p);           // admin (token present) → save straight to the repo
+  msg.textContent="Sending your results…";            // student (no token) → submit via the Worker
+  const res=await submitToWorker("thinking-styles",p.name,p);
+  if(res.ok){ msg.innerHTML="<b>Your results have been sent ✓</b> You can close this page — nothing more to do."; }
+  else { msg.textContent="Couldn’t send your results ("+(res.msg||'error')+"). Use “Export JSON” above and send the file to Howard."; }
 }
 async function loadRepoResults(){
   const m=document.getElementById('repoMsg');
@@ -740,13 +752,6 @@ function renderDash(){
 
 updateProgress();
 tokenState();
-
-/* learner-url-param */
-(function(){try{var q=new URLSearchParams(location.search),l=q.get('learner')||'',em=(q.get('email')||'').toLowerCase(),v=q.get('view');if(l){var n=document.getElementById('f-name');if(n)n.value=l;}if(v==='result'&&l){viewLearnerResult(l,em);}else if(l){var a=document.querySelector('[data-go="assess"]');if(a)a.click();}}catch(e){}})();
-function _ciTS(s){return (s==null?'':String(s)).trim().toLowerCase();}
-function _escTS(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
-async function viewLearnerResult(name,email){try{dashAutoLoaded=true;if(typeof ghToken==='function'&&ghToken()&&COHORT.length===0){try{await loadRepoResults();}catch(e){}}var rec=null,want=_ciTS(name).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');if(email)rec=COHORT.find(function(r){return _ciTS(r.email)===_ciTS(email);});if(!rec&&name)rec=COHORT.find(function(r){return _ciTS(r.name)===_ciTS(name);});if(!rec&&name)rec=COHORT.find(function(r){return _ciTS(r.name)&&_ciTS(r.name).indexOf(_ciTS(name))>=0;});if(!rec&&typeof ghToken==='function'&&ghToken()){try{var list=await ghGet(GH.resultsDir,false);var files=(Array.isArray(list)?list:[]).filter(function(f){return f.type==='file'&&/\.json$/i.test(f.name);});for(var i=0;i<files.length;i++){var fn=files[i].name.replace(/\.json$/i,''),fs=_ciTS(fn).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');if(want&&(fs===want||fs.indexOf(want+'-')===0)){var one=await ghGet(GH.resultsDir+'/'+files[i].name,true);if(one){ingest(one);rec=COHORT[COHORT.length-1];}break;}}}catch(e){}}if(rec){openReport(rec);}else{showNoResultTS(name);}}catch(e){showNoResultTS(name);}}
-function showNoResultTS(name){try{var rb=document.getElementById('resultBody');if(!rb){var a=document.querySelector('[data-go="assess"]');if(a)a.click();return;}rb.innerHTML='<div style="max-width:620px;margin:0 auto;text-align:center;padding:26px 16px"><h2 style="margin:0 0 6px">No result on file yet</h2><p class="muted" style="margin:0 0 16px">There’s no saved Thinking Styles result for <b>'+_escTS(name||'this learner')+'</b> in the repo yet.</p><button class="btn" data-go="assess">Take the assessment →</button></div>';var nr=document.getElementById('nav-result');if(nr)nr.disabled=false;go('result');rb.querySelectorAll('[data-go]').forEach(function(b){b.addEventListener('click',function(){var nm=document.getElementById('f-name');if(nm&&name)nm.value=name;go(b.dataset.go);});});}catch(e){}}
 </script>
 </body>
 </html>

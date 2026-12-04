@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="2.0.0">
+<meta name="version" content="2.1.0">
 <meta name="mw-asset" content="true">
 <title>PDMMA Viewer</title>
 <style>
@@ -152,7 +152,7 @@
   <div id="msg"></div>
   <main id="team"></main>
   <main id="person" hidden></main>
-  <footer><span id="appVersion"></span> · built 2026-12-04 08:37 SAST · reads <code>pdmma-collect/1.0.0</code> results from the private repo · fits <code>data-management-tools</code> standard</footer>
+  <footer><span id="appVersion"></span> · built 2026-12-04 08:46 SAST · reads <code>pdmma-collect/1.0.0</code> results from the private repo · fits <code>data-management-tools</code> standard</footer>
 </div>
 <script>
 {
@@ -160,6 +160,12 @@ document.getElementById('appVersion').textContent='v'+document.querySelector('me
 const GH={owner:'modelwaresystems-dama',repo:'modelware_app_storage',ref:'main'};
 const P={results:'Data_And_AI_Literacy/pdmma-viewer/results',meta:'Data_And_AI_Literacy/pdmma-viewer/ka-meta.json',tenants:'Data_And_AI_Literacy/Ontology/tenants/tenants.json',people:t=>'Data_And_AI_Literacy/Ontology/tenants/'+t+'/people.json'};
 const TK='mdaReadiness.ghpat';
+/* v2.1.0: staff without a GitHub token open their organisation's team view with an access code, through the Modelware Worker */
+const WORKER='https://modelware-submit.howard-217.workers.dev',CK='mw.teamAccessCode';
+const code=()=>{try{return sessionStorage.getItem(CK)||''}catch(e){return ''}};
+let BUNDLE=null;
+async function wk(path){const r=await fetch(WORKER+path,{headers:{'X-Access-Code':code()},cache:'no-store'});let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok||j.ok===false)throw new Error(r.status===401?'That access code was not recognised.':(j.error||('HTTP '+r.status)));return j;}
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const url=p=>'https://api.github.com/repos/'+GH.owner+'/'+GH.repo+'/contents/'+p.split('/').map(encodeURIComponent).join('/')+'?ref='+GH.ref;
@@ -171,9 +177,12 @@ const S={meta:null,tenants:[],tenant:'',reg:null,files:[],cache:{},team:'',perso
 const $=id=>document.getElementById(id);
 function tab(which){$('tabTeam').classList.toggle('on',which==='team');$('tabPerson').classList.toggle('on',which==='person');$('team').hidden=which!=='team';$('person').hidden=which!=='person';}
 $('tabTeam').onclick=()=>tab('team');$('tabPerson').onclick=()=>{tab('person');if(!S.person)renderPerson(null);};
-function fail(m){$('msg').innerHTML='<div class="err"><b>Cannot load PDMMA results.</b> '+esc(m)+'<p class="note">This app reads results from Modelware\'s private repo. Paste a GitHub token with read access (stored only in this browser, shared with the other Modelware apps).</p><input id="tokIn" type="password" placeholder="github_pat_…" autocomplete="off"> <button id="tokBtn">Save token and reload</button></div>';
-  $('tokBtn').onclick=()=>{try{localStorage.setItem(TK,$('tokIn').value.trim())}catch(e){}location.reload();};$('team').innerHTML='';}
-async function loadFile(f){if(!S.cache[f])S.cache[f]=gh(P.results+'/'+f,true);return S.cache[f];}
+function fail(m){$('msg').innerHTML='<div class="err"><b>Cannot load PDMMA results.</b> '+esc(m)+
+  '<p class="note"><b>Staff:</b> enter the access code your organisation was given (kept for this browser session only).</p><input id="codeIn" type="password" placeholder="Access code" autocomplete="off"> <button id="codeBtn">Open team view</button>'+
+  '<p class="note"><b>Modelware:</b> paste a GitHub token with read access to the private repo (stored only in this browser, shared with the other Modelware apps).</p><input id="tokIn" type="password" placeholder="github_pat_…" autocomplete="off"> <button id="tokBtn">Save token and reload</button></div>';
+  $('tokBtn').onclick=()=>{try{localStorage.setItem(TK,$('tokIn').value.trim())}catch(e){}location.reload();};
+  $('codeBtn').onclick=()=>{try{sessionStorage.setItem(CK,$('codeIn').value.trim())}catch(e){}location.reload();};$('team').innerHTML='';}
+async function loadFile(f){if(BUNDLE){if(!BUNDLE.results[f])throw new Error(f+' not available');return BUNDLE.results[f];}if(!S.cache[f])S.cache[f]=gh(P.results+'/'+f,true);return S.cache[f];}
 function kaOrder(){const g=S.meta.groups;return S.meta.knowledgeAreas.slice().sort((a,b)=>(g.indexOf(a.group)-g.indexOf(b.group))||(a.areaId-b.areaId));}
 function rollup(res){const m={};(res.maturityRollup||[]).forEach(k=>{m[k.oid]=k.currentMastery});return m;}
 function rosterRows(){return (S.reg.people||[]).filter(p=>!S.team||p.team===S.team);}
@@ -236,13 +245,15 @@ function renderPerson(p,r){
   $('person').innerHTML=h;$('selP').onchange=e=>openPerson(e.target.value);
 }
 async function loadTenant(){$('team').innerHTML='<p class="note">Loading '+esc(S.tenant)+'…</p>';
-  try{S.reg=await gh(P.people(S.tenant),true);}catch(e){fail('No people registry for '+S.tenant+' ('+e.message+').');return;}
+  if(BUNDLE)S.reg=BUNDLE.registry;else try{S.reg=await gh(P.people(S.tenant),true);}catch(e){fail('No people registry for '+S.tenant+' ('+e.message+').');return;}
   S.person=null;try{const u=new URL(location.href);u.searchParams.set('tenant',S.tenant);history.replaceState(null,'',u);}catch(e){}
   await renderTeam();
   const want=new URLSearchParams(location.search).get('learner');if(want){const p=S.reg.people.find(x=>x.name.toLowerCase()===want.toLowerCase()||x.id===want);if(p&&(p.results.pdmma||[]).length)openPerson(p.id);}
 }
 async function boot(){
-  if(!tok()){fail('No GitHub token in this browser.');return;}
+  if(!tok()&&code()){try{BUNDLE=await wk('/team/pdmma');S.meta=await wk('/read/pdmma-ka-meta');}catch(e){try{sessionStorage.removeItem(CK)}catch(x){}fail(e.message);return;}
+    S.tenants=[{id:BUNDLE.tenant,name:(BUNDLE.registry.organisation||{}).name||BUNDLE.tenant}];S.tenant=BUNDLE.tenant;await loadTenant();return;}
+  if(!tok()){fail('This browser has no access yet.');return;}
   try{S.meta=await gh(P.meta,true);const t=await gh(P.tenants,true);S.tenants=(t.tenants||[]).map(x=>({id:x.id,name:x.name}));}catch(e){fail(e.message);return;}
   const q=new URLSearchParams(location.search).get('tenant');S.tenant=(S.tenants.find(t=>t.id===q)||S.tenants[0]||{}).id;
   if(!S.tenant){fail('No tenants listed in tenants.json.');return;}

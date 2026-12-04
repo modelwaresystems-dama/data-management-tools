@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="1.8.0">
-<meta name="build" content="2026-12-04 08:48 SAST">
+<meta name="version" content="1.9.0">
+<meta name="build" content="2026-12-04 16:25 SAST">
 <meta name="mw-asset" content="true">
 <meta name="description" content="Modelware Thinking Styles Engine — Gregorc assessment, scoring, individual report and team/cohort dashboard.">
 <title>Thinking Styles Engine</title>
@@ -269,14 +269,20 @@
     <p class="lead" style="margin-top:8px">Pulls the historical responses and saved results from your private repo. Compare people, see a team's style composition, and find its blind spots.</p>
 
     <div class="card" style="margin:14px 0">
-      <strong>Staff: your team's profile</strong>
-      <p style="font-size:.85rem;color:var(--ink-2);margin:4px 0 8px">Enter the access code your organisation was given (kept for this browser session only).</p>
-      <div class="btnrow"><input class="txt" id="teamCodeIn" type="password" autocomplete="off" placeholder="Access code" style="max-width:260px"><button class="btn" id="teamCodeBtn">Open team view</button></div>
+      <strong>Team view</strong>
+      <div id="tvPick" class="btnrow" style="margin-top:8px" hidden>
+        <label style="font-size:.85rem">Organisation <select id="tvOrg" class="txt" style="width:auto;display:inline-block"></select></label>
+        <label style="font-size:.85rem">Team <select id="tvTeam" class="txt" style="width:auto;display:inline-block"><option value="">All teams</option></select></label>
+      </div>
+      <div id="tvCode">
+        <p style="font-size:.85rem;color:var(--ink-2);margin:4px 0 8px">Staff: enter the access code your organisation was given (kept for this browser session only). Modelware: set the GitHub token below.</p>
+        <div class="btnrow"><input class="txt" id="teamCodeIn" type="password" autocomplete="off" placeholder="Access code" style="max-width:260px"><button class="btn" id="teamCodeBtn">Open team view</button></div>
+      </div>
       <p id="teamCodeMsg" class="mono" style="font-size:.74rem;color:var(--ink-2);margin:8px 0 0"></p>
     </div>
     <div class="card" style="margin:14px 0">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <div><strong>Private repo (Modelware)</strong><br><span class="mono" style="font-size:.72rem;color:var(--ink-2)">modelwaresystems-dama / modelware_app_storage · Data_And_AI_Literacy/thinking-styles-engine</span></div>
+        <div><strong>Modelware data (GitHub token)</strong><br><span class="mono" style="font-size:.72rem;color:var(--ink-2)">modelwaresystems-dama / modelware_app_storage · Data_And_AI_Literacy/thinking-styles-engine</span></div>
         <button class="btn ghost" id="ghTokBtn">GitHub token · <span class="tokState mono"></span></button>
       </div>
       <div class="btnrow" style="margin-top:12px">
@@ -383,7 +389,7 @@ function go(v){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===v));
   window.scrollTo(0,0);
   // auto-load the historical data from the repo the first time the dashboard opens with a token set
-  if(v==='dashboard' && ghToken() && COHORT.length===0 && !dashAutoLoaded){ dashAutoLoaded=true; loadRepoHistory(true); }
+  if(v==='dashboard' && ghToken() && COHORT.length===0 && !dashAutoLoaded){ dashAutoLoaded=true; tvInit(); }   // v1.9.0: open on an organisation's team view, like the other apps
   else if(v==='dashboard' && !ghToken() && COHORT.length===0 && !dashAutoLoaded){ let c="";try{c=sessionStorage.getItem("mw.teamAccessCode")||"";}catch(e){} if(c){ dashAutoLoaded=true; loadTeamByCode(); } }
 }
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
@@ -624,6 +630,26 @@ async function loadRegistries(){ const map={}; try{
   }catch(e){} } }catch(e){} return map; }
 /* v1.8.0: staff without a GitHub token load their organisation's team through the Modelware Worker with an access code */
 const CK="mw.teamAccessCode";
+/* v1.9.0: one team view for both routes. Token (Modelware): pick any organisation. Code (staff): the code decides the organisation. */
+const TV={reg:null,org:""};
+function tvApply(reg,tenant,getResult){const tn={};(reg.teams||[]).forEach(z=>tn[z.id]=z.name);const org=(reg.organisation||{}).name||tenant;
+  COHORT=[];SELECTED=null;dashAutoLoaded=true;let n=0;
+  (reg.people||[]).forEach(p=>(((p.results||{})["thinking-styles"])||[]).forEach(f=>{const o=getResult(f);if(!o)return;o.name_as_entered=o.name;o.name=p.name;if(tn[p.team])o.team=tn[p.team];o.organisation=org;ingest(o);n++;}));
+  TV.reg=reg;TV.org=org;const ts=document.getElementById('tvTeam');ts.innerHTML='<option value="">All teams</option>'+(reg.teams||[]).map(t=>'<option>'+escH(t.name)+'</option>').join('');
+  document.getElementById('tvPick').hidden=false;FILT.org=org;FILT.team="";return {n,org};}
+function escH(x){return String(x==null?"":x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+async function tvInit(){const m=document.getElementById('teamCodeMsg');
+  if(!ghToken()){document.getElementById('tvCode').hidden=false;return;}
+  document.getElementById('tvCode').hidden=true;
+  try{const t=await ghGet("Data_And_AI_Literacy/Ontology/tenants/tenants.json",true);const sel=document.getElementById('tvOrg');
+    sel.innerHTML=(t.tenants||[]).map(x=>'<option value="'+escH(x.id)+'">'+escH(x.name)+'</option>').join('');
+    if(sel.options.length)await tvLoadToken(sel.value);}catch(e){m.textContent="Couldn’t read the organisations: "+e.message;}}
+async function tvLoadToken(tenant){const m=document.getElementById('teamCodeMsg');m.textContent="Loading "+tenant+"…";
+  try{const reg=await ghGet("Data_And_AI_Literacy/Ontology/tenants/"+tenant+"/people.json",true);const R={};
+    const files=(reg.people||[]).flatMap(p=>((p.results||{})["thinking-styles"])||[]);
+    await Promise.all(files.map(async f=>{try{R[f]=await ghGet(GH.resultsDir+"/"+f,true);}catch(e){}}));
+    const r=tvApply(reg,tenant,f=>R[f]);m.textContent="Loaded "+r.n+" Thinking Styles result"+(r.n===1?"":"s")+" for "+r.org+".";renderDash();
+  }catch(e){m.textContent="Couldn’t load "+tenant+": "+e.message;}}
 async function loadTeamByCode(){
   const m=document.getElementById('teamCodeMsg'),inp=document.getElementById('teamCodeIn');
   let code=(inp.value||"").trim(); if(!code){try{code=sessionStorage.getItem(CK)||"";}catch(e){}} if(!code){m.textContent="Enter your access code.";return;}
@@ -631,11 +657,10 @@ async function loadTeamByCode(){
   try{const r=await fetch(SUBMIT_URL+"/team/thinking-styles",{headers:{"X-Access-Code":code},cache:"no-store"});const j=await r.json().catch(()=>({}));
     if(!r.ok||!j.ok)throw new Error(r.status===401?"That access code was not recognised.":(j.error||("HTTP "+r.status)));
     try{sessionStorage.setItem(CK,code);}catch(e){}
-    const reg=j.registry,tn={};(reg.teams||[]).forEach(z=>tn[z.id]=z.name);const org=(reg.organisation||{}).name||j.tenant;
-    COHORT=[];SELECTED=null;dashAutoLoaded=true;let n=0;
-    (reg.people||[]).forEach(p=>(p.results["thinking-styles"]||[]).forEach(f=>{const o=j.results[f];if(!o)return;o.name_as_entered=o.name;o.name=p.name;if(tn[p.team])o.team=tn[p.team];o.organisation=org;ingest(o);n++;}));
-    FILT.org=org;m.textContent="Loaded "+n+" Thinking Styles result"+(n===1?"":"s")+" for "+org+".";renderDash();
-  }catch(e){try{sessionStorage.removeItem(CK);}catch(x){}m.textContent=e.message;}
+    const res=tvApply(j.registry,j.tenant,f=>j.results[f]);
+    document.getElementById('tvOrg').innerHTML='<option value="'+escH(j.tenant)+'">'+escH(res.org)+'</option>';document.getElementById('tvCode').hidden=true;
+    m.textContent="Loaded "+res.n+" Thinking Styles result"+(res.n===1?"":"s")+" for "+res.org+".";renderDash();
+  }catch(e){try{sessionStorage.removeItem(CK);}catch(x){}document.getElementById('tvCode').hidden=false;m.textContent=e.message;}
 }
 async function loadRepoResults(){
   const m=document.getElementById('repoMsg');
@@ -681,6 +706,8 @@ document.getElementById('ghTokBtn').addEventListener('click',setToken);
 document.getElementById('loadHistoryBtn').addEventListener('click',()=>loadRepoHistory(false));
 document.getElementById('loadResultsBtn').addEventListener('click',loadRepoResults);
 document.getElementById('teamCodeBtn').addEventListener('click',loadTeamByCode);
+document.getElementById('tvOrg').addEventListener('change',e=>{if(ghToken())tvLoadToken(e.target.value);});
+document.getElementById('tvTeam').addEventListener('change',e=>{FILT.team=e.target.value;SELECTED=null;renderDash();});
 document.getElementById('loadNormingBtn').addEventListener('click',loadRepoNorming);
 function scoreAnswers(ans){const m={CS:0,AS:0,AR:0,CR:0};Object.values(ans||{}).forEach(ws=>(ws||[]).forEach(w=>{const s=WORD2STYLE[norm(w)];if(s)m[s]++;}));return scoreMarks(m);}
 function ingest(obj){

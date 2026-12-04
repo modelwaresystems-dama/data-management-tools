@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.50.2">
+<meta name="version" content="1.51.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -790,6 +790,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     }
     await loadClasses();
     await loadCertificates();
+    await loadCertTpl();
     await loadCohortStatus();
     await loadStudentNotes();
     await loadNameAliases();
@@ -1881,32 +1882,145 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       setStatus('✓ Saved.', true); setTimeout(function(){ setStatus('', false); },1800);
     }catch(e){ setStatus('Could not save: '+esc((e&&e.message)||e), true); }
   }
+  // ---- Certificate email templates (editable, repo-persisted) ----
+  var CERT_TPL_DEFAULT = {
+    student: { subject: "Your {{course}} certificate",
+      body: "Dear {{student}},\n\nCongratulations on completing {{course}}. You can download your certificate ({{level}}) here:\n{{link}}\n\nKind regards,\n{{trainer}}" },
+    ld: { subject: "Training certificate - {{student}} ({{course}})",
+      body: "Dear Learning & Development Manager,\n\n{{student}} has completed {{course}} at the {{level}} level. The certificate is attached, and can also be downloaded here:\n{{link}}\n\nKind regards,\n{{trainer}}" },
+    ldbulk: { subject: "Training certificates - {{company}} ({{course}})",
+      body: "Dear Learning & Development Manager,\n\nPlease find attached the {{course}} certificates for your {{count}} delegate(s) from {{company}}:\n{{list}}\n\nKind regards,\n{{trainer}}" }
+  };
+  function certTpl(){ return state.certTpl || CERT_TPL_DEFAULT; }
+  async function loadCertTpl(){
+    var j=null;
+    if(ASSET){ try{ j=await fetchJSON(ASSET+"?path=certificates/email-templates.json"); }catch(e){} }
+    if(!j){ try{ var r=await ghGet(DATA_PREFIX+"certificates/email-templates.json"); j=r&&r.json; }catch(e){} }
+    var t={}; Object.keys(CERT_TPL_DEFAULT).forEach(function(k){ var d=CERT_TPL_DEFAULT[k], g=(j&&j[k])||{}; t[k]={ subject:(g.subject||d.subject), body:(g.body||d.body) }; });
+    state.certTpl=t;
+  }
+  function tplSubject(key, ctx){ var t=certTpl()[key]||CERT_TPL_DEFAULT[key]; var out=t.subject||""; Object.keys(ctx).forEach(function(k){ out=out.split("{{"+k+"}}").join(ctx[k]==null?"":String(ctx[k])); }); return out; }
+  function tplBodyHtml(key, ctx, htmlCtx){
+    var t=certTpl()[key]||CERT_TPL_DEFAULT[key];
+    var out=esc(t.body||"");
+    Object.keys(ctx).forEach(function(k){ out=out.split("{{"+k+"}}").join(esc(ctx[k]==null?"":String(ctx[k]))); });
+    if(htmlCtx) Object.keys(htmlCtx).forEach(function(k){ out=out.split("{{"+k+"}}").join(htmlCtx[k]||""); });
+    return out.replace(/\n/g,"<br>");
+  }
+  function certLinkHtml(c){ var u=certPdfUrl(c)||""; if(!u) return "(no download link yet)"; return '<a href="'+esc(u)+'">'+esc((c.course||"")+" certificate")+'</a>'; }
+  async function certSendBundle(certs, to, cc, subject, bodyHtml){
+    if(!confirm("Email "+certs.length+" certificate(s) to "+to+(cc&&cc.length?(" (Cc "+cc.join(", ")+")"):"")+"? Sent from your Modelware mailbox with the PDFs attached.")) return "cancel";
+    setStatus("Sending "+certs.length+" certificate(s) to "+esc(to)+"...", true);
+    try{
+      var _p={ tokens:certs.map(function(c){return c.token;}), to:to, who:"ld", subject:subject, bodyHtml:bodyHtml }; if(cc&&cc.length) _p.cc=cc;
+      var r=await fetch(SEND_API,{ method:"POST", headers:{ "Content-Type":"application/json", "X-GH-Token":ghCfg().token }, body:JSON.stringify(_p) });
+      var j=await r.json().catch(function(){ return {}; });
+      if(r.ok && j.ok){ setStatus("Emailed "+esc(to)+" - "+certs.length+" PDF(s) attached.", true); setTimeout(function(){ setStatus("",false); },7000); return true; }
+      if(r.status===501 || (j&&j.error==="graph_not_configured")){ setStatus("Certificate email service not configured.", true); return "config"; }
+      setStatus("Could not send: "+esc((j&&j.error)||r.status)+(j&&j.detail?(" - "+esc(String(j.detail).slice(0,220))):""), true);
+      return "fail";
+    }catch(e){ setStatus("Could not reach the send service - try again.", true); return "fail"; }
+  }
+  async function recordCertEmailedBatch(certs, who){
+    var now=new Date().toISOString(), field=(who==="ld")?"emailedLdAt":"emailedStudentAt";
+    certs.forEach(function(c){ c[field]=now; }); render();
+    if(!ghCfg().token) return;
+    try{
+      var cur=await ghGet(DATA_PREFIX+"certificates/certificates.json"); var reg=cur&&cur.json; if(!reg||!Array.isArray(reg.certs)) return;
+      certs.forEach(function(c){ for(var i=0;i<reg.certs.length;i++){ if(c.token&&reg.certs[i].token===c.token){ reg.certs[i][field]=now; break; } } });
+      await ghPut(DATA_PREFIX+"certificates/certificates.json", reg, cur.sha, "Certificates: record "+(who==="ld"?"L&D":"student")+" email - "+certs.length+" certs");
+    }catch(e){}
+  }
+  async function saveCertField(c, patch){
+    Object.keys(patch).forEach(function(k){ if(patch[k]===null) delete c[k]; else c[k]=patch[k]; }); render();
+    if(!ghCfg().token){ setStatus("Set for this session - add your repo token (Moodle gear) to save it.", true); return; }
+    try{
+      var cur=await ghGet(DATA_PREFIX+"certificates/certificates.json"); var reg=cur&&cur.json; if(!reg||!Array.isArray(reg.certs)) return;
+      for(var i=0;i<reg.certs.length;i++){ if(c.token&&reg.certs[i].token===c.token){ Object.keys(patch).forEach(function(k){ if(patch[k]===null) delete reg.certs[i][k]; else reg.certs[i][k]=patch[k]; }); break; } }
+      await ghPut(DATA_PREFIX+"certificates/certificates.json", reg, cur.sha, "Certificates: set recipient - "+(c.student||""));
+      setStatus("Saved.", true); setTimeout(function(){ setStatus("",false); },1500);
+    }catch(e){ setStatus("Could not save: "+esc((e&&e.message)||e), true); }
+  }
+  async function emailCompanyLd(company){
+    var _selCoh=(document.getElementById("fCohort")||{}).value||"";
+    var list=(state.certs||[]).filter(function(c){ return (!_selCoh||c.cohort===_selCoh) && (c.company||"")===company && (c.sendTo==null||c.sendTo==="ld"); });
+    if(!list.length){ setStatus("No default-to-L&D certificates for "+esc(company)+" (overridden ones are sent from their own row).", true); return; }
+    if(!ghCfg().token){ setStatus("Add your repo token (Moodle gear) to send.", true); return; }
+    setStatus("Looking up the L&D address for "+esc(company)+"...", true);
+    var to=await resolveSponsorFor(company, list[0].cohort); setStatus("",false);
+    if(!to){ setStatus("No L&D email for "+esc(company)+" - add it in Contacts.", true); return; }
+    var cc=await getCcList();
+    var listHtml="<ul>"+list.map(function(c){ return "<li>"+esc(c.student||"")+" ("+esc(c.level||"")+") - "+certLinkHtml(c)+"</li>"; }).join("")+"</ul>";
+    var ctx={ company:company, course:(list[0].course||"the course"), count:list.length, trainer:(list[0].trainer||"Howard Diesel") };
+    var subject=tplSubject("ldbulk", ctx);
+    var bodyHtml=tplBodyHtml("ldbulk", ctx, { list:listHtml });
+    var res=await certSendBundle(list, to, cc, subject, bodyHtml);
+    if(res===true){ await recordCertEmailedBatch(list, "ld"); }
+  }
+  function openCertTpl(){
+    var t=certTpl();
+    var dlg=document.getElementById("certTplDlg");
+    if(!dlg){ dlg=document.createElement("dialog"); dlg.id="certTplDlg"; dlg.style.cssText="max-width:680px;width:92vw;border:none;border-radius:14px;padding:0;background:transparent"; document.body.appendChild(dlg); }
+    function blk(k,label,ph){ var x=t[k]||CERT_TPL_DEFAULT[k]; return '<div style="margin-bottom:14px"><div style="font-weight:600;font-size:13px;margin-bottom:4px">'+label+'</div><label style="font-size:12px;color:var(--muted)">Subject<input id="ct_'+k+'_subj" value="'+esc(x.subject)+'" style="width:100%;margin-top:3px"></label><label style="font-size:12px;color:var(--muted);display:block;margin-top:6px">Body <span class="muted">('+ph+')</span><textarea id="ct_'+k+'_body" style="width:100%;min-height:120px;margin-top:3px;font:inherit;font-size:13px">'+esc(x.body)+'</textarea></label></div>'; }
+    dlg.innerHTML='<div style="padding:18px 20px;background:var(--surface);color:var(--ink);border-radius:14px;max-height:86vh;overflow:auto">'+
+      '<h3 style="margin:0 0 10px;font-family:\'Sora\'">Certificate email templates</h3>'+
+      '<p class="muted" style="font-size:12.5px;margin:0 0 12px">Edit the wording sent from your Modelware mailbox. Placeholders in double braces are filled per send. Saved to <code class="k">certificates/email-templates.json</code>.</p>'+
+      blk("student","To the student","{{student}} {{course}} {{level}} {{link}} {{trainer}}")+
+      blk("ld","To L&amp;D - one student","{{student}} {{course}} {{level}} {{company}} {{link}} {{trainer}}")+
+      blk("ldbulk","To L&amp;D - all of a company","{{company}} {{course}} {{count}} {{list}} {{trainer}}")+
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="btn" id="ctCancel">Close</button><button class="btn primary" id="ctSave">Save templates</button></div></div>';
+    if(dlg.showModal) dlg.showModal(); else dlg.setAttribute("open","");
+    document.getElementById("ctCancel").onclick=function(){ dlg.close(); };
+    document.getElementById("ctSave").onclick=async function(){
+      function v(id){ var el=document.getElementById(id); return el?el.value:""; }
+      var nt={ student:{subject:v("ct_student_subj"),body:v("ct_student_body")}, ld:{subject:v("ct_ld_subj"),body:v("ct_ld_body")}, ldbulk:{subject:v("ct_ldbulk_subj"),body:v("ct_ldbulk_body")} };
+      state.certTpl=nt; dlg.close();
+      if(!ghCfg().token){ setStatus("Templates set for this session - add your repo token (Moodle gear) to save them.", true); return; }
+      try{ var cur=await ghGet(DATA_PREFIX+"certificates/email-templates.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/email-templates.json", nt, cur&&cur.sha, "Certificates: update email templates"); setStatus("Templates saved.", true); setTimeout(function(){ setStatus("",false); },2500); }
+      catch(e){ setStatus("Could not save templates: "+esc((e&&e.message)||e), true); }
+    };
+  }
   function viewCertificates(){
     var _selCoh=(document.getElementById("fCohort")||{}).value||"";
     var _allCerts=state.certs||[];
     var certs=_selCoh? _allCerts.filter(function(c){ return c.cohort===_selCoh; }) : _allCerts;
+    var _tb='<div class="toolbar" style="margin-bottom:10px"><button class="btn" id="btnCertTpl" title="Edit the certificate email wording">&#9998; Email templates</button></div>';
     if(!certs.length){
-      if(_allCerts.length && _selCoh) return '<div class="panel"><h2>Certificates</h2><p class="hint">No certificates recorded for <b>'+esc(_selCoh)+'</b>. Switch the <b>Cohort</b> filter (top) to <b>All cohorts</b> to see the others.</p></div>';
-      return '<div class="panel"><h2>Certificates</h2><p class="hint">Certificates produced for your cohorts appear here. The registry lives at <code class="k">data/certificates/certificates.json</code> in the storage repo and is written when certificates are generated. None recorded yet.</p></div>';
+      if(_allCerts.length && _selCoh) return '<div class="panel"><h2>Certificates</h2>'+_tb+'<p class="hint">No certificates recorded for <b>'+esc(_selCoh)+'</b>. Switch the <b>Cohort</b> filter (top) to <b>All cohorts</b>.</p></div>';
+      return '<div class="panel"><h2>Certificates</h2>'+_tb+'<p class="hint">Certificates produced for your cohorts appear here. None recorded yet.</p></div>';
     }
     var _tot=certs.length, _sS=certs.filter(function(c){return c.emailedStudentAt;}).length, _sL=certs.filter(function(c){return c.emailedLdAt;}).length;
-    var _summary='<p class="hint" style="margin-top:0"><b>Sent:</b> students '+_sS+'/'+_tot+' · L&amp;D '+_sL+'/'+_tot+((_sS<_tot||_sL<_tot)?' — outstanding ones show a grey <b>–</b> in the Emailed column':' — all sent ✓')+'</p>';
-    var byCohort={};
-    certs.forEach(function(c){ var k=c.cohort||'—'; (byCohort[k]=byCohort[k]||[]).push(c); });
-    var blocks=Object.keys(byCohort).sort().map(function(k){
-      var list=byCohort[k];
-      var rows=list.map(function(c){
-        var _pu=certPdfUrl(c);
-        var dl=_pu?'<a class="btn primary" style="padding:3px 9px;font-size:12px" href="'+esc(_pu)+'" target="_blank" rel="noopener">Open PDF</a> ':'';
-        var open=_pu?'':'<span class="faint" title="No certificate PDF stored in the repo yet">No PDF yet</span>';
-        var emS='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||'')+'" data-who="student">Email student</button>';
-        var emL='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||'')+'" data-who="ld">Email L&amp;D</button>';
-        return '<tr><td class="name">'+esc(c.student||'—')+'</td><td>'+esc(c.level||'—')+'</td><td class="num">'+esc(c.grade||'–')+'</td><td class="num faint">'+esc(c.issuedAt||'–')+'</td><td class="faint">'+esc(c.trainer||'–')+'</td><td>'+emailedCell(c)+'</td><td style="white-space:nowrap">'+dl+open+' '+emS+' '+emL+'</td></tr>';
-      }).join("");
-      return '<h3 style="font-family:\'Sora\';font-size:15px;margin:18px 0 4px">'+esc(deEntity(k))+' <span class="muted" style="font-weight:400">· '+list.length+' certificate'+(list.length===1?'':'s')+'</span></h3><div class="scroll"><table><thead><tr><th>Student</th><th>Level</th><th class="num">Grade</th><th class="num">Issued</th><th>Trainer</th><th>Emailed</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
-    }).join("");
-    return '<div class="panel"><h2>Certificates</h2>'+_summary+'<p class="hint"><b>Open PDF</b> opens the certificate PDF stored in the private repo (served via the Worker). A certificate with no stored PDF shows <b>No PDF yet</b> until it is generated. <b>Email student</b> looks the student’s address up in Moodle; <b>Email L&amp;D</b> resolves the sponsor’s L&amp;D address from <code class="k">certificates/sponsors.json</code> (company → email). Both open a pre-filled draft with a download link to the PDF — a draft cannot carry an attachment, so send the link or attach the PDF yourself.</p>'+blocks+'</div>';
+    var _summary='<p class="hint" style="margin-top:0"><b>Sent:</b> students '+_sS+'/'+_tot+' &middot; L&amp;D '+_sL+'/'+_tot+'</p>';
+    function isIndiv(c){ var comp=(c.company||"").trim(); return c.sendTo==="self" || !comp || comp.toLowerCase()==="private"; }
+    var groups={}, indiv=[];
+    certs.forEach(function(c){ if(isIndiv(c)) indiv.push(c); else { (groups[c.company]=groups[c.company]||[]).push(c); } });
+    function sendToSel(c){
+      var v=c.sendTo||"ld";
+      var out='<select class="cert-sendto" data-token="'+esc(c.token||"")+'" style="font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)">'+
+        '<option value="ld"'+(v==="ld"?" selected":"")+'>Company L&amp;D</option>'+
+        '<option value="self"'+(v==="self"?" selected":"")+'>Themselves</option>'+
+        '<option value="custom"'+(v==="custom"?" selected":"")+'>Custom L&amp;D</option></select>';
+      if(v==="custom"){ out+=' <input class="cert-ldcustom" data-token="'+esc(c.token||"")+'" value="'+esc(c.ldEmailOverride||"")+'" placeholder="l&amp;d@company.com" style="font:inherit;font-size:12px;padding:2px 5px;width:150px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)">'; }
+      return out;
+    }
+    function row(c, showLd){
+      var _pu=certPdfUrl(c);
+      var dl=_pu?'<a class="btn primary" style="padding:3px 9px;font-size:12px" href="'+esc(_pu)+'" target="_blank" rel="noopener">Open PDF</a> ':'<span class="faint">No PDF yet</span> ';
+      var emS='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||"")+'" data-who="student">Email student</button>';
+      var emL=(showLd||c.sendTo==="custom")?' <button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||"")+'" data-who="ld">Email L&amp;D</button>':"";
+      return '<tr><td class="name">'+esc(c.student||"-")+'</td><td class="faint">'+esc(c.cohort||"")+'</td><td>'+esc(c.level||"-")+'</td><td class="num">'+esc(c.grade||"-")+'</td><td>'+sendToSel(c)+'</td><td>'+emailedCell(c)+'</td><td style="white-space:nowrap">'+dl+emS+emL+'</td></tr>';
+    }
+    function tbl(list, showLd){ return '<div class="scroll"><table><thead><tr><th>Student</th><th>Cohort</th><th>Level</th><th class="num">Grade</th><th>Send to</th><th>Emailed</th><th>Actions</th></tr></thead><tbody>'+list.map(function(c){return row(c,showLd);}).join("")+'</tbody></table></div>'; }
+    var blocks="";
+    Object.keys(groups).sort().forEach(function(co){
+      var list=groups[co], defaults=list.filter(function(c){ return c.sendTo==null||c.sendTo==="ld"; });
+      blocks+='<div style="margin:18px 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="font-family:\'Sora\';font-size:15px;margin:0">'+esc(deEntity(co))+' <span class="muted" style="font-weight:400">&middot; '+list.length+' cert'+(list.length===1?"":"s")+'</span></h3>'+
+        '<button class="btn primary cert-bulkld" data-company="'+esc(co)+'" style="padding:3px 10px;font-size:12px"'+(defaults.length?"":" disabled")+' title="Email all default-to-L&D certificates for this company in one email">&#9993; Email all to L&amp;D ('+defaults.length+')</button></div>'+tbl(list,true);
+    });
+    if(indiv.length){ blocks+='<div style="margin:18px 0 4px"><h3 style="font-family:\'Sora\';font-size:15px;margin:0">Individuals / Public <span class="muted" style="font-weight:400">&middot; '+indiv.length+'</span></h3></div>'+tbl(indiv,false); }
+    return '<div class="panel"><h2>Certificates</h2>'+_tb+_summary+'<p class="hint">Grouped by <b>L&amp;D / company</b> within the selected cohort; self-pay or overridden students sit under <b>Individuals</b>. <b>Email all to L&amp;D</b> sends a company default certificates in one email with the PDFs attached; overridden students are sent from their own row. Edit wording with <b>Email templates</b>.</p>'+blocks+'</div>';
   }
+
   async function resolveMoodleEmail(cohort, student){
     try{
       state.certEmails=state.certEmails||{};
@@ -1951,11 +2065,11 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     }catch(e){}
     return to||"";
   }
-  async function certSend(c, to, who, cc){
+  async function certSend(c, to, who, cc, subject, bodyHtml){
     if(!confirm("Send the "+(c.level||"")+" certificate for "+(c.student||"")+" to "+to+(cc&&cc.length?("\nCc: "+cc.join(", ")):"")+"?\n\nIt will be sent from your Modelware mailbox with the PDF attached.")) return "cancel";
     setStatus("Sending certificate to "+esc(to)+"…", true);
     try{
-      var _p={ token:c.token, to:to, who:who }; if(cc&&cc.length) _p.cc=cc;
+      var _p={ token:c.token, to:to, who:who }; if(cc&&cc.length) _p.cc=cc; if(subject) _p.subject=subject; if(bodyHtml) _p.bodyHtml=bodyHtml;
       var r=await fetch(SEND_API,{ method:"POST", headers:{ "Content-Type":"application/json", "X-GH-Token":ghCfg().token }, body:JSON.stringify(_p) });
       var j=await r.json().catch(function(){ return {}; });
       if(r.ok && j.ok){ setStatus("✓ Emailed "+esc(to)+(j.from?(" from "+esc(j.from)):"")+" — PDF attached.", true); setTimeout(function(){ setStatus("",false); },7000); return true; }
@@ -1969,7 +2083,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var _mc=state.certs||[], c=null, _ci;
     for(_ci=0;_ci<_mc.length;_ci++){ if(_mc[_ci].token===token){ c=_mc[_ci]; break; } }
     if(!c) return;
-    var to=(who==='ld'?(c.ldEmail||''):(c.studentEmail||''));
+    var to=(who==='ld'?((c.sendTo==='custom'&&c.ldEmailOverride)?c.ldEmailOverride:(c.ldEmail||'')):(c.studentEmail||''));
     if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorFor(c.company, c.cohort); setStatus('', false); }
     if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); }
     var course=c.course||'your course';
@@ -1977,7 +2091,10 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(SEND_API && c.token){
       if(!to){ setStatus("No email address found — add it first.", true); return; }
       if(!ghCfg().token){ setStatus("Add your repo token in the Moodle ⚙ dialog to send directly and flag it.", true); return; }
-      var _sent=await certSend(c, to, who, ccArr);
+      var _ctx={ student:c.student||'', course:course, level:c.level||'', company:c.company||'', trainer:c.trainer||'Howard Diesel' };
+      var _tk=(who==='ld')?'ld':'student';
+      var _subject=tplSubject(_tk,_ctx), _bodyHtml=tplBodyHtml(_tk,_ctx,{ link:certLinkHtml(c) });
+      var _sent=await certSend(c, to, who, ccArr, _subject, _bodyHtml);
       if(_sent===true){ await recordCertEmailed(c, who); return; }
       if(_sent==="cancel") return;
       if(_sent==="fail") return;
@@ -2511,6 +2628,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(e.target.closest && e.target.closest('#dailyEmail')){ emailDailyLD(); return; }
     var _ip=e.target.closest && e.target.closest('.individual-pick'); if(_ip){ var _dl2=document.getElementById('individualDlg'); if(_dl2) _dl2.close(); produceIndividualReport(_ip.getAttribute('data-name')); return; }
     var _cm=e.target.closest && e.target.closest('.cert-mail'); if(_cm){ certMailto(_cm.getAttribute('data-token'), _cm.getAttribute('data-who')); return; }
+    var _cb=e.target.closest && e.target.closest('.cert-bulkld'); if(_cb){ emailCompanyLd(_cb.getAttribute('data-company')); return; }
+    var _ctpl=e.target.closest && e.target.closest('#btnCertTpl'); if(_ctpl){ openCertTpl(); return; }
   });
   document.addEventListener("change", function(e){
     if(e.target.id==="cohortSel"){ selectCohort(e.target.value); }
@@ -2519,6 +2638,10 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   });
   document.addEventListener("input", function(e){
     if(e.target && e.target.classList && e.target.classList.contains("stu-note")){ updateStudentNote(e.target.getAttribute("data-k"), e.target.getAttribute("data-field"), e.target.value); }
+  });
+  document.addEventListener("change", function(e){ var t=e.target; if(!t||!t.classList) return;
+    if(t.classList.contains("cert-sendto")){ var tok=t.getAttribute("data-token"); var c=(state.certs||[]).find(function(x){return x.token===tok;}); if(c){ var v=t.value; saveCertField(c,{ sendTo:(v==="ld"?null:v), ldEmailOverride:(v==="custom"?(c.ldEmailOverride||""):null) }); } return; }
+    if(t.classList.contains("cert-ldcustom")){ var tok2=t.getAttribute("data-token"); var c2=(state.certs||[]).find(function(x){return x.token===tok2;}); if(c2){ saveCertField(c2,{ ldEmailOverride:t.value.trim() }); } return; }
   });
   document.getElementById("btnReload").addEventListener("click", refreshAll);
   document.getElementById("fCourse").addEventListener("change", function(e){ saveFilter("course", e.target.value); render(); });

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="2.1.0">
+<meta name="version" content="2.2.0">
 <meta name="mw-asset" content="true">
 <title>PDMMA Viewer</title>
 <style>
@@ -96,6 +96,15 @@
   .rlegend .sw{width:24px;flex:0 0 auto;border-top-width:3px;border-top-style:solid}
   .rlegend .swA{border-color:var(--accent)}.rlegend .swR{border-color:var(--gap)}.rlegend .swD{border-color:var(--muted);border-top-style:dashed}
   .rlegend .hint{color:var(--muted);font-size:11.5px;line-height:1.4}
+  /* ---- team radar (v2.2.0) ---- */
+  .radar polygon.pT{fill:color-mix(in srgb,var(--accent) 18%,transparent);stroke:var(--accent);stroke-width:2.6;stroke-linejoin:round}
+  .radar polygon.pP{fill:none;stroke-width:1.5;stroke-linejoin:round;opacity:.9}
+  .radar polygon.pP.off{display:none}
+  #teamRadar text.sp{font-size:11px}
+  .rlegend label.ri{cursor:pointer;user-select:none}
+  .rlegend label.ri input{margin:0}
+  .rlegend .rbtns{display:flex;gap:6px;flex-wrap:wrap}
+  .rlegend .rbtns button{font:inherit;font-size:11.5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;cursor:pointer}
 
   .gauges{display:flex;flex-direction:column;gap:11px}
   .grow{display:grid;grid-template-columns:172px 1fr 44px;gap:13px;align-items:center}
@@ -198,6 +207,8 @@ async function renderTeam(){
   let h='<div class="bar2"><label>Organisation <select id="selT">'+S.tenants.map(t=>'<option value="'+esc(t.id)+'"'+(t.id===S.tenant?' selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></label>'+
     '<label>Team <select id="selTeam"><option value="">All teams</option>'+teams.map(t=>'<option value="'+esc(t.id)+'"'+(t.id===S.team?' selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></label></div>';
   h+='<section><div class="summ">'+stat(ok.length+' / '+rows.length,'people with a PDMMA')+stat(total?Math.round(rated/total*100)+'%':'—','deliverables rated')+stat(all.length?'M'+mean(all).toFixed(1):'—','team mean, current')+stat(kas.length,'Knowledge Areas rated')+'</div></section>';
+  const teamMean=kas.map(k=>mean(ok.map(d=>d.roll[k.oid]).filter(x=>x!=null)));
+  h+='<section><h2>Team profile across the Knowledge Areas</h2><div class="vizcard">'+teamRadar(kas,ok,teamMean)+'</div></section>';
   h+='<section><h2>Current mastery by person and Knowledge Area</h2><div class="vizcard scroll"><table class="heat"><thead><tr><th class="l">Person</th><th class="l">Team</th>'+kas.map(k=>'<th title="'+esc(k.name)+'">'+esc(k.abbr)+'</th>').join('')+'<th>Mean</th></tr></thead><tbody>'+
     ok.map(d=>{const v=kas.map(k=>d.roll[k.oid]),m=mean(v.filter(x=>x!=null));const tn=(teams.find(t=>t.id===d.p.team)||{}).name||'';
       return '<tr><td class="l"><a data-p="'+esc(d.p.id)+'">'+esc(d.p.name)+'</a></td><td class="l">'+esc(tn)+'</td>'+v.map(x=>x==null?'<td class="na">—</td>':'<td class="c" style="background:'+col(x)+'">'+x.toFixed(1)+'</td>').join('')+'<td class="c" style="background:'+col(m)+'">'+(m==null?'—':m.toFixed(1))+'</td></tr>';}).join('')+
@@ -213,9 +224,26 @@ async function renderTeam(){
   $('selT').onchange=async e=>{S.tenant=e.target.value;S.team='';await loadTenant();};
   $('selTeam').onchange=e=>{S.team=e.target.value;renderTeam();};
   $('team').querySelectorAll('a[data-p]').forEach(a=>a.onclick=()=>openPerson(a.dataset.p));
+  wireTeamRadar();
 }
 async function openPerson(pid){const p=S.reg.people.find(x=>x.id===pid);tab('person');$('person').innerHTML='<p class="note">Loading…</p>';
   try{const r=await loadFile(p.results.pdmma[0]);S.person=p;renderPerson(p,r);}catch(e){$('person').innerHTML='<div class="err">'+esc(e.message)+'</div>';}}
+const PCOL=['#e4572e','#17bebb','#76b041','#ffc914','#9c51b6','#2e86de','#d81159','#8f5b3a','#3d9970','#f39237','#5c6bc0','#c2185b'];
+function teamRadar(kas,ok,teamMean){const N=kas.length;if(N<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
+  const W=460,cx=230,cy=230,R=170,ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v||0)/5*R*Math.cos(ang(i)),cy+Math.max(0,v||0)/5*R*Math.sin(ang(i))];
+  let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+kas.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
+  kas.forEach((k,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+14)*ca)+'" y="'+(cy+(R+14)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'"><title>'+esc(k.name)+'</title>'+esc(k.abbr)+'</text>';});
+  ok.forEach((d,j)=>{g+='<polygon class="pP off" data-r="'+j+'" style="stroke:'+PCOL[j%PCOL.length]+'" points="'+kas.map((k,i)=>pt(i,d.roll[k.oid]).join(',')).join(' ')+'"><title>'+esc(d.p.name)+'</title></polygon>';});
+  g+='<polygon class="pT" points="'+kas.map((k,i)=>pt(i,teamMean[i]).join(',')).join(' ')+'"><title>Team mean</title></polygon>';
+  const svg='<svg class="radar" id="teamRadar" viewBox="0 0 '+W+' '+W+'" width="'+W+'" height="'+W+'" role="img" aria-label="Team mastery radar by Knowledge Area">'+g+'</svg>';
+  const leg='<div class="rlegend"><div class="ri"><span class="sw swA"></span><span><b>Team mean</b> (current)</span></div>'+
+    ok.map((d,j)=>'<label class="ri"><input type="checkbox" data-r="'+j+'"><span class="sw" style="border-color:'+PCOL[j%PCOL.length]+'"></span>'+esc(d.p.name)+'</label>').join('')+
+    '<div class="rbtns"><button type="button" data-all="1">Show all</button><button type="button" data-all="0">Hide all</button></div>'+
+    '<div class="hint">Centre = M0, rim = M5. Tick a name to overlay that person. Hover an axis code for the Knowledge Area name. Required levels will be drawn here once agreed with the managers.</div></div>';
+  return '<div class="radarwrap">'+svg+leg+'</div>';}
+function wireTeamRadar(){const root=$('team');const set=(j,on)=>{const p=root.querySelector('#teamRadar polygon.pP[data-r="'+j+'"]');if(p)p.classList.toggle('off',!on);};
+  root.querySelectorAll('.rlegend input[data-r]').forEach(cb=>cb.onchange=()=>set(cb.dataset.r,cb.checked));
+  root.querySelectorAll('.rlegend button[data-all]').forEach(b=>b.onclick=()=>root.querySelectorAll('.rlegend input[data-r]').forEach(cb=>{cb.checked=b.dataset.all==='1';set(cb.dataset.r,cb.checked);}));}
 function radar(S2){const N=S2.length;if(N<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';const size=380,cx=190,cy=190,R=136,ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v)/5*R*Math.cos(ang(i)),cy+Math.max(0,v)/5*R*Math.sin(ang(i))];
   let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+S2.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
   S2.forEach((s,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+16)*ca)+'" y="'+(cy+(R+16)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'">'+esc(s.abbr)+'</text>';});

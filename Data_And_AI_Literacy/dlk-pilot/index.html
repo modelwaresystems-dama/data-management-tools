@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.24.0">
-<meta name="build-timestamp" content="2026-12-04 08:38 SAST">
+<meta name="version" content="3.25.0">
+<meta name="build-timestamp" content="2026-12-04 17:05 SAST">
 <title>Capability Pilot — CA&amp;I</title>
 <style>
 :root{
@@ -533,7 +533,7 @@ hr.sep{border:none;border-top:1px solid var(--line2);margin:14px 0}
       <div id="ciBody"></div>
     </div>
     <div class="panel">
-      <div class="toprow"><h3 style="margin:0">Team Strengths <span class="muted small">— Gallup baselines · Top&#8209;10 themes weighted (35&minus;rank) by domain, with the <b>Omni</b> balanced benchmark</span></h3>
+      <div class="toprow"><h3 style="margin:0">Team Strengths <span class="muted small">— Gallup baselines, or the Strengths Engine where there is none · Top&#8209;10 themes weighted (35&minus;rank) by domain, with the <b>Omni</b> balanced benchmark</span></h3>
         <details id="teamPickWrap" style="margin-left:auto"><summary class="btn ghost sm" style="list-style:none;cursor:pointer">Choose team ▾</summary>
           <div id="teamPick" style="position:absolute;z-index:20;margin-top:4px;max-height:320px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:var(--shadow);min-width:240px"></div></details></div>
       <div id="teamStrBody" style="margin-top:8px"><div class="muted small">Open this tab to load the Gallup baselines…</div></div>
@@ -1174,7 +1174,7 @@ function tsTable(people){ // people: real only (no omni). rows=domains, cols=peo
   return h+'</tbody></table></div><div class="muted small" style="margin-top:6px">Mean &amp; StdDev are across the '+people.length+' selected people (Omni excluded). <b>Team</b> ranks the domains by mean: Strongest → Weakest.</div>'; }
 function tsBuildPicker(){ const host=document.getElementById('teamPick'); if(!host||!GALLUP)return;
   const names=GALLUP.map(p=>p.name).sort((a,b)=>a.localeCompare(b));
-  host.innerHTML='<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><button class="btn ghost sm" data-tall="cohort">My cohort</button><button class="btn ghost sm" data-tall="1">All 59</button><button class="btn ghost sm" data-tall="0">None</button></div>'+
+  host.innerHTML='<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap"><button class="btn ghost sm" data-tall="cohort">My cohort</button><button class="btn ghost sm" data-tall="1">All '+names.length+'</button><button class="btn ghost sm" data-tall="0">None</button></div>'+
     names.map(n=>'<label style="display:block;font-size:12px;padding:1px 0;cursor:pointer"><input type="checkbox" data-tname="'+esc(n)+'"'+(TEAM_SEL.has(n)?' checked':'')+'> '+esc(n)+'</label>').join('');
   host.querySelectorAll('[data-tname]').forEach(c=>c.onchange=()=>{ if(c.checked)TEAM_SEL.add(c.dataset.tname); else TEAM_SEL.delete(c.dataset.tname); renderTeamStrengths(true); });
   host.querySelectorAll('[data-tall]').forEach(b=>b.onclick=()=>{ const m=b.dataset.tall; TEAM_SEL = m==='1'?new Set(names) : m==='cohort'?cohortTeam() : new Set(); renderTeamStrengths(true); });
@@ -1182,7 +1182,14 @@ function tsBuildPicker(){ const host=document.getElementById('teamPick'); if(!ho
 /* Gallup is the uniform strengths source for the cohort views: fill each cohort person's strengths from their Gallup baseline */
 function enrichStrengthsFromGallup(){ if(!GALLUP)return; const byNz={}; GALLUP.forEach(p=>byNz[tsNz(p.name)]=p);
   (ENTERED.people||[]).forEach(p=>{ const g=byNz[tsNz(p.alias)]; if(g&&g.ranking&&g.ranking.length){ p.strengths=g.ranking.map((t,i)=>({rank:i+1,theme:t,domain:THEME_DOMAIN[t]||''})); p.assessments=p.assessments||{}; p.assessments.SF='complete'; } }); }
-async function openInsights(){ await loadGallup(); enrichStrengthsFromGallup(); renderCohortInsights(); renderTeamStrengths(); }
+/* v3.25.0: cohort members who took the Strengths Engine but have no Gallup baseline (e.g. DLK) join Team Strengths with their Engine ranking */
+let TEAM_SEL_TENANT=null;
+function addEngineToTeam(){ if(!GALLUP)GALLUP=[]; const have=new Set(GALLUP.map(p=>tsNz(p.name)));
+  (ENTERED.people||[]).forEach(p=>{ if(!p.alias||have.has(tsNz(p.alias))||!Array.isArray(p.strengths)||!p.strengths.length)return;
+    GALLUP.push({name:p.alias,engine:true,ranking:p.strengths.slice().sort((a,b)=>a.rank-b.rank).map(x=>x.theme)}); have.add(tsNz(p.alias)); }); }
+async function openInsights(){ await loadGallup(); enrichStrengthsFromGallup(); addEngineToTeam();
+  if(TEAM_SEL_TENANT!==activeTenantId()){ TEAM_SEL=null; TEAM_SEL_TENANT=activeTenantId(); }
+  renderCohortInsights(); renderTeamStrengths(); }
 async function renderTeamStrengths(keepPicker){ const body=document.getElementById('teamStrBody'); if(!body)return;
   if(!GALLUP){ await loadGallup(); if(!GALLUP){ body.innerHTML='<div class="empty">Couldn’t load the Gallup baselines (needs the GitHub token).</div>'; return; } }
   if(!TEAM_SEL){ TEAM_SEL=cohortTeam(); }

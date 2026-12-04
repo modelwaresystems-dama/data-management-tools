@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="2.2.1">
+<meta name="version" content="2.3.0">
 <meta name="mw-asset" content="true">
 <title>PDMMA Viewer</title>
 <style>
@@ -106,6 +106,16 @@
   .rlegend .rbtns{display:flex;gap:6px;flex-wrap:wrap}
   .rlegend .rbtns button{font:inherit;font-size:11.5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;color:inherit;cursor:pointer}
 
+  /* ---- required + desired (v2.3.0) ---- */
+  .radar circle.dotpR{fill:var(--gap)}.radar circle.dotpD,.radar circle.dotpTD{fill:none;stroke:var(--muted);stroke-width:1.6}
+  .radar polygon.pTD{fill:none;stroke:var(--muted);stroke-width:1.6;stroke-dasharray:5 3;stroke-linejoin:round}
+  .kbar .rq{position:absolute;top:-3px;height:22px;width:0;border-left:2px solid var(--gap)}
+  .kbar .ds{position:absolute;top:-3px;height:22px;width:0;border-left:2px dashed var(--ink)}
+  table.req{border-collapse:collapse;font-size:13px;width:100%}
+  table.req td{padding:5px 8px;border-bottom:1px solid var(--line2)}
+  table.req td.a{font:700 11px var(--mono);color:var(--muted);width:64px}
+  table.req select{font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)}
+  .reqbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
   .gauges{display:flex;flex-direction:column;gap:11px}
   .grow{display:grid;grid-template-columns:172px 1fr 44px;gap:13px;align-items:center}
   .grow .gk{min-width:0;font-size:13px;font-weight:600;line-height:1.25}
@@ -155,19 +165,19 @@
   <header class="mast">
     <div class="eyebrow">Modelware · Know Your Value · CA&amp;I</div>
     <h1>Professional Data Management Maturity Assessment</h1>
-    <p class="lede">Each learner self-rates their <b>current</b> mastery (M0–M5) on the deliverables of every DMBOK Knowledge Area. <b>Team</b> shows everyone in a cohort side by side; <b>Person</b> shows one learner in full. Required levels are agreed with each manager and are not shown until they are set.</p>
+    <p class="lede">Each learner self-rates their <b>current</b> mastery (M0–M5) on the deliverables of every DMBOK Knowledge Area. <b>Team</b> shows everyone in a cohort side by side; <b>Person</b> shows one learner in full. Each learner also sets the <b>desired</b> level they want to reach in each area. <b>Required</b> levels are agreed by Modelware with each manager, for the whole organisation or per team.</p>
     <div class="tabs"><button id="tabTeam" class="on">Team</button><button id="tabPerson">Person</button></div>
   </header>
   <div id="msg"></div>
   <main id="team"></main>
   <main id="person" hidden></main>
-  <footer><span id="appVersion"></span> · built 2026-12-04 08:46 SAST · reads <code>pdmma-collect/1.0.0</code> results from the private repo · fits <code>data-management-tools</code> standard</footer>
+  <footer><span id="appVersion"></span> · built 2026-12-04 16:10 SAST · reads <code>pdmma-collect/1.0.0</code> results from the private repo · fits <code>data-management-tools</code> standard</footer>
 </div>
 <script>
 {
 document.getElementById('appVersion').textContent='v'+document.querySelector('meta[name="version"]').content;
 const GH={owner:'modelwaresystems-dama',repo:'modelware_app_storage',ref:'main'};
-const P={results:'Data_And_AI_Literacy/pdmma-viewer/results',meta:'Data_And_AI_Literacy/pdmma-viewer/ka-meta.json',tenants:'Data_And_AI_Literacy/Ontology/tenants/tenants.json',people:t=>'Data_And_AI_Literacy/Ontology/tenants/'+t+'/people.json'};
+const P={results:'Data_And_AI_Literacy/pdmma-viewer/results',meta:'Data_And_AI_Literacy/pdmma-viewer/ka-meta.json',tenants:'Data_And_AI_Literacy/Ontology/tenants/tenants.json',people:t=>'Data_And_AI_Literacy/Ontology/tenants/'+t+'/people.json',required:t=>'Data_And_AI_Literacy/Ontology/tenants/'+t+'/pdmma-required.json'};
 const TK='mdaReadiness.ghpat';
 /* v2.1.0: staff without a GitHub token open their organisation's team view with an access code, through the Modelware Worker */
 const WORKER='https://modelware-submit.howard-217.workers.dev',CK='mw.teamAccessCode';
@@ -182,7 +192,12 @@ async function gh(p,raw){const r=await fetch(url(p),{headers:{Accept:raw?'applic
 const COL={'-1':'#c0c7d0','0':'#d98b84','1':'#e0a35c','2':'#e3c45c','3':'#b2c76a','4':'#5fae86','5':'#2f9e6a'};
 const col=v=>v==null?COL['-1']:COL[String(Math.max(0,Math.min(5,Math.floor(v))))];
 const NAMES=['Unaware','Aware','Knowledgeable','Resource','Translator','Influencer'];
-const S={meta:null,tenants:[],tenant:'',reg:null,files:[],cache:{},team:'',person:null};
+const S={meta:null,tenants:[],tenant:'',reg:null,req:null,reqSha:null,files:[],cache:{},team:'',person:null};
+/* v2.3.0: Required = agreed per organisation (default) or per team (override), held in the tenant's pdmma-required.json.
+   Desired = each learner's own ambition per Knowledge Area, captured in pdmma-collect 1.4.0 (maturityRollup[].desired). */
+function reqFor(teamId,oid){const R=S.req||{};const t=teamId&&(R.teams||{})[teamId];if(t&&t[oid]!=null)return t[oid];const o=R.organisation||{};return o[oid]!=null?o[oid]:null;}
+function desired(res){const m={};(res.maturityRollup||[]).forEach(k=>{if(k.desired!=null)m[k.oid]=k.desired});return m;}
+const fm=v=>v==null?'—':'M'+(Math.round(v*10)/10);
 const $=id=>document.getElementById(id);
 function tab(which){$('tabTeam').classList.toggle('on',which==='team');$('tabPerson').classList.toggle('on',which==='person');$('team').hidden=which!=='team';$('person').hidden=which!=='person';}
 $('tabTeam').onclick=()=>tab('team');$('tabPerson').onclick=()=>{tab('person');if(!S.person)renderPerson(null);};
@@ -198,7 +213,7 @@ function rosterRows(){return (S.reg.people||[]).filter(p=>!S.team||p.team===S.te
 async function renderTeam(){
   const reg=S.reg,teams=reg.teams||[];
   const rows=rosterRows(),withPD=rows.filter(p=>(p.results.pdmma||[]).length);
-  const data=await Promise.all(withPD.map(async p=>{try{const r=await loadFile(p.results.pdmma[0]);if(r.schema!=='pdmma-collect/1.0.0')return {p,err:'not pdmma-collect/1.0.0'};return {p,r,roll:rollup(r)};}catch(e){return {p,err:e.message}}}));
+  const data=await Promise.all(withPD.map(async p=>{try{const r=await loadFile(p.results.pdmma[0]);if(r.schema!=='pdmma-collect/1.0.0')return {p,err:'not pdmma-collect/1.0.0'};return {p,r,roll:rollup(r),des:desired(r)};}catch(e){return {p,err:e.message}}}));
   const ok=data.filter(d=>d.r),kas=kaOrder().filter(k=>ok.some(d=>d.roll[k.oid]!=null));
   const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
   const rated=ok.reduce((n,d)=>n+(d.r.assessment||[]).filter(a=>a.currentLevel!=null).length,0),total=ok.reduce((n,d)=>n+(d.r.assessment||[]).length,0);
@@ -208,19 +223,26 @@ async function renderTeam(){
     '<label>Team <select id="selTeam"><option value="">All teams</option>'+teams.map(t=>'<option value="'+esc(t.id)+'"'+(t.id===S.team?' selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></label></div>';
   h+='<section><div class="summ">'+stat(ok.length+' / '+rows.length,'people with a PDMMA')+stat(total?Math.round(rated/total*100)+'%':'—','deliverables rated')+stat(all.length?'M'+mean(all).toFixed(1):'—','team mean, current')+stat(kas.length,'Knowledge Areas rated')+'</div></section>';
   const teamMean=kas.map(k=>mean(ok.map(d=>d.roll[k.oid]).filter(x=>x!=null)));
-  h+='<section><h2>Team profile across the Knowledge Areas</h2><div class="vizcard">'+teamRadar(kas,ok,teamMean)+'</div></section>';
+  const desMean=kas.map(k=>mean(ok.map(d=>d.des[k.oid]).filter(x=>x!=null)));
+  const reqV=kas.map(k=>reqFor(S.team,k.oid));
+  h+='<section><h2>Team profile across the Knowledge Areas</h2><div class="vizcard">'+teamRadar(kas,ok,teamMean,reqV,desMean)+'</div></section>';
   h+='<section><h2>Current mastery by person and Knowledge Area</h2><div class="vizcard scroll"><table class="heat"><thead><tr><th class="l">Person</th><th class="l">Team</th>'+kas.map(k=>'<th title="'+esc(k.name)+'">'+esc(k.abbr)+'</th>').join('')+'<th>Mean</th></tr></thead><tbody>'+
     ok.map(d=>{const v=kas.map(k=>d.roll[k.oid]),m=mean(v.filter(x=>x!=null));const tn=(teams.find(t=>t.id===d.p.team)||{}).name||'';
       return '<tr><td class="l"><a data-p="'+esc(d.p.id)+'">'+esc(d.p.name)+'</a></td><td class="l">'+esc(tn)+'</td>'+v.map(x=>x==null?'<td class="na">—</td>':'<td class="c" style="background:'+col(x)+'">'+x.toFixed(1)+'</td>').join('')+'<td class="c" style="background:'+col(m)+'">'+(m==null?'—':m.toFixed(1))+'</td></tr>';}).join('')+
     '<tr class="avg"><td class="l">Team mean</td><td class="l"></td>'+kas.map(k=>{const m=mean(ok.map(d=>d.roll[k.oid]).filter(x=>x!=null));return m==null?'<td class="na">—</td>':'<td class="c" style="background:'+col(m)+'">'+m.toFixed(1)+'</td>'}).join('')+'<td></td></tr></tbody></table></div>'+
     '<p class="note">Cell = mean of the deliverables the person rated in that area (M0 Unaware … M5 Influencer). Click a name for the full profile.</p></section>';
-  const ka2=kas.map(k=>{const v=ok.map(d=>d.roll[k.oid]).filter(x=>x!=null);return {k,m:mean(v),lo:Math.min(...v),hi:Math.max(...v)}}).sort((a,b)=>b.m-a.m);
-  h+='<section><h2>Where the team is strongest and weakest</h2><div class="vizcard">'+ka2.map(x=>'<div class="kbar"><span title="'+esc(x.k.name)+'">'+esc(x.k.name)+'</span><div class="tr"><div class="rg" style="left:'+(x.lo/5*100)+'%;width:'+((x.hi-x.lo)/5*100)+'%"></div><div class="mn" style="left:calc('+(x.m/5*100)+'% - 2px)"></div></div><b>M'+x.m.toFixed(1)+'</b></div>').join('')+
-    '<p class="note">Blue mark = team mean; grey band = lowest to highest person.</p></div></section>';
+  const ka2=kas.map((k,i)=>{const v=ok.map(d=>d.roll[k.oid]).filter(x=>x!=null);return {k,m:mean(v),lo:Math.min(...v),hi:Math.max(...v),rq:reqV[i],ds:desMean[i]}}).sort((a,b)=>b.m-a.m);
+  h+='<section><h2>Where the team is strongest and weakest</h2><div class="vizcard">'+ka2.map(x=>'<div class="kbar"><span title="'+esc(x.k.name)+'">'+esc(x.k.name)+'</span><div class="tr"><div class="rg" style="left:'+(x.lo/5*100)+'%;width:'+((x.hi-x.lo)/5*100)+'%"></div>'+
+      (x.rq!=null?'<div class="rq" style="left:'+(x.rq/5*100)+'%" title="Required M'+x.rq+'"></div>':'')+(x.ds!=null?'<div class="ds" style="left:'+(x.ds/5*100)+'%" title="Desired, team mean '+fm(x.ds)+'"></div>':'')+
+      '<div class="mn" style="left:calc('+(x.m/5*100)+'% - 2px)"></div></div><b>M'+x.m.toFixed(1)+'</b></div>').join('')+
+    '<p class="note">Blue mark = team mean (current); grey band = lowest to highest person; red line = Required; dashed line = team mean of Desired.</p></div></section>';
   const missing=rows.filter(p=>!(p.results.pdmma||[]).length),bad=data.filter(d=>d.err);
   h+='<section><h2>Not in this view</h2><div class="vizcard"><p class="note"><b>No PDMMA yet:</b> '+(missing.length?missing.map(p=>esc(p.name)).join(', '):'none')+'</p>'+(bad.length?'<p class="note"><b>Could not read:</b> '+bad.map(d=>esc(d.p.name)+' ('+esc(d.err)+')').join(', ')+'</p>':'')+
-    '<p class="note"><b>Required:</b> not set yet. Modelware agrees required levels with each manager.</p></div></section>';
+    '<p class="note"><b>Required:</b> '+(reqV.some(v=>v!=null)?'set for '+reqV.filter(v=>v!=null).length+' of '+kas.length+' areas'+(S.team?' (this team, or the organisation default)':' (organisation default)')+'.':'not set yet for '+(S.team?'this team or ':'')+'the organisation.')+
+    ' <b>Desired:</b> '+(ok.filter(d=>Object.keys(d.des).length).length)+' of '+ok.length+' people have set theirs (pdmma-collect 1.4.0 or later).</p></div></section>';
+  if(!BUNDLE&&tok())h+=reqEditor();
   $('team').innerHTML=h;
+  if(!BUNDLE&&tok())wireReqEditor();
   $('selT').onchange=async e=>{S.tenant=e.target.value;S.team='';await loadTenant();};
   $('selTeam').onchange=e=>{S.team=e.target.value;renderTeam();};
   $('team').querySelectorAll('a[data-p]').forEach(a=>a.onclick=()=>openPerson(a.dataset.p));
@@ -229,14 +251,18 @@ async function renderTeam(){
 async function openPerson(pid){const p=S.reg.people.find(x=>x.id===pid);tab('person');$('person').innerHTML='<p class="note">Loading…</p>';
   try{const r=await loadFile(p.results.pdmma[0]);S.person=p;renderPerson(p,r);}catch(e){$('person').innerHTML='<div class="err">'+esc(e.message)+'</div>';}}
 const PCOL=['#e4572e','#17bebb','#76b041','#ffc914','#9c51b6','#2e86de','#d81159','#8f5b3a','#3d9970','#f39237','#5c6bc0','#c2185b'];
-function teamRadar(kas,ok,teamMean){if(kas.length<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
+function teamRadar(kas,ok,teamMean,reqV,desMean){if(kas.length<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
   const series=ok.map((d,j)=>({cls:'pP off',attrs:'data-r="'+j+'" style="stroke:'+PCOL[j%PCOL.length]+'"',title:d.p.name,vals:kas.map(k=>d.roll[k.oid])}));
   series.push({cls:'pT',title:'Team mean',vals:teamMean});
+  const hasR=reqV.some(v=>v!=null),hasD=desMean.some(v=>v!=null);
+  if(hasD)series.push({cls:'pTD',title:'Desired, team mean',vals:desMean});
+  if(hasR)series.push({cls:'pR',title:'Required',vals:reqV});
   const svg=radarSvg(kas,series,{size:460,id:'teamRadar',label:'Team mastery radar by Knowledge Area'});
   const leg='<div class="rlegend"><div class="ri"><span class="sw swA"></span><span><b>Team mean</b> (current)</span></div>'+
+    (hasR?'<div class="ri"><span class="sw swR"></span><span><b>Required</b></span></div>':'')+(hasD?'<div class="ri"><span class="sw swD"></span><span><b>Desired</b> (team mean)</span></div>':'')+
     ok.map((d,j)=>'<label class="ri"><input type="checkbox" data-r="'+j+'"><span class="sw" style="border-color:'+PCOL[j%PCOL.length]+'"></span>'+esc(d.p.name)+'</label>').join('')+
     '<div class="rbtns"><button type="button" data-all="1">Show all</button><button type="button" data-all="0">Hide all</button></div>'+
-    '<div class="hint">Centre = M0, rim = M5. Tick a name to overlay that person. Hover an axis code for the Knowledge Area name. Required levels will be drawn here once agreed with the managers.</div></div>';
+    '<div class="hint">Centre = M0, rim = M5. Tick a name to overlay that person. Hover an axis code for the Knowledge Area name.'+(hasR?'':' Required is drawn once it is set.')+(hasD?'':' Desired is drawn once people set it in pdmma-collect.')+'</div></div>';
   return '<div class="radarwrap">'+svg+leg+'</div>';}
 function wireTeamRadar(){const root=$('team');const set=(j,on)=>{const p=root.querySelector('#teamRadar polygon.pP[data-r="'+j+'"]');if(p)p.classList.toggle('off',!on);};
   root.querySelectorAll('.rlegend input[data-r]').forEach(cb=>cb.onchange=()=>set(cb.dataset.r,cb.checked));
@@ -245,25 +271,36 @@ function wireTeamRadar(){const root=$('team');const set=(j,on)=>{const p=root.qu
 function radarSvg(axes,series,o){const N=axes.length,W=o.size||380,cx=W/2,cy=W/2,R=Math.round(W*.36),ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v||0)/5*R*Math.cos(ang(i)),cy+Math.max(0,v||0)/5*R*Math.sin(ang(i))];
   let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+axes.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
   axes.forEach((a,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+16)*ca)+'" y="'+(cy+(R+16)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'">'+(a.name?'<title>'+esc(a.name)+'</title>':'')+esc(a.abbr)+'</text>';});
-  series.forEach(s=>{g+='<polygon class="'+s.cls+'" '+(s.attrs||'')+' points="'+s.vals.map((v,i)=>pt(i,v).join(',')).join(' ')+'">'+(s.title?'<title>'+esc(s.title)+'</title>':'')+'</polygon>';});
+  series.forEach(s=>{if(/\bp(R|D|TD)\b/.test(s.cls)&&s.vals.some(v=>v==null)){s.vals.forEach((v,i)=>{if(v!=null){const q=pt(i,v);g+='<circle class="dot'+s.cls+'" cx="'+q[0]+'" cy="'+q[1]+'" r="4"><title>'+esc((s.title||'')+' '+axes[i].abbr+' M'+(Math.round(v*10)/10))+'</title></circle>';}});return;}
+    g+='<polygon class="'+s.cls+'" '+(s.attrs||'')+' points="'+s.vals.map((v,i)=>pt(i,v).join(',')).join(' ')+'">'+(s.title?'<title>'+esc(s.title)+'</title>':'')+'</polygon>';});
   return '<svg class="radar"'+(o.id?' id="'+o.id+'"':'')+' viewBox="0 0 '+W+' '+W+'" width="'+W+'" height="'+W+'" role="img" aria-label="'+esc(o.label||'Mastery radar')+'">'+g+'</svg>';}
 function radar(S2){if(S2.length<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
-  return radarSvg(S2,[{cls:'pA',vals:S2.map(s=>s.v)}],{size:380,label:'Current mastery radar'});}
+  const ser=[{cls:'pA',title:'Current',vals:S2.map(s=>s.v)}];
+  if(S2.some(s=>s.d!=null))ser.push({cls:'pD',title:'Desired',vals:S2.map(s=>s.d)});
+  if(S2.some(s=>s.r!=null))ser.push({cls:'pR',title:'Required',vals:S2.map(s=>s.r)});
+  return radarSvg(S2,ser,{size:380,label:'Current, desired and required mastery radar'});}
 function renderPerson(p,r){
   if(!p){const opts=(S.reg?.people||[]).filter(x=>(x.results.pdmma||[]).length);$('person').innerHTML='<div class="bar2"><label>Person <select id="selP"><option value="">Choose…</option>'+opts.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></label></div>';
     const s=$('selP');if(s)s.onchange=()=>s.value&&openPerson(s.value);return;}
   const L=r.learner||{},roll=rollup(r),kas=kaOrder();
   const opts=S.reg.people.filter(x=>(x.results.pdmma||[]).length);
   const items=(r.assessment||[]),rated=items.filter(a=>a.currentLevel!=null);
-  const st=kas.filter(k=>roll[k.oid]!=null).map(k=>({abbr:k.abbr,name:k.name,v:roll[k.oid],k}));
+  const des=desired(r);
+  const st=kas.filter(k=>roll[k.oid]!=null).map(k=>({abbr:k.abbr,name:k.name,v:roll[k.oid],d:des[k.oid]??null,r:reqFor(p.team,k.oid),k}));
+  const hasR=st.some(s=>s.r!=null),hasD=st.some(s=>s.d!=null);
+  const gp=(t,x)=>x==null?'':x>0?t+' <b>+'+(Math.round(x*10)/10)+'</b>':t+' met';
   const mean=st.length?st.reduce((a,b)=>a+b.v,0)/st.length:null;
   const team=(S.reg.teams.find(t=>t.id===p.team)||{}).name;
   let h='<div class="bar2"><label>Person <select id="selP">'+opts.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===p.id?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label></div>';
   h+='<div class="learner"><span class="nm">'+esc(p.name)+'</span>'+[['Role',L.role],['Team',team||L.businessUnit],['Organisation',L.org],['Manager',L.manager],['Target persona',L.targetPersona],['Years in data',L.yearsInData],['Career goal',L.careerGoal]].filter(x=>x[1]).map(x=>'<span class="bit"><b>'+x[0]+':</b> '+esc(x[1])+'</span>').join('')+'</div>';
   const ev=[['Conference talks',(r.knowledge||{}).conferencePresentations],['Webinars',(r.knowledge||{}).webinars],['Qualifications',(r.skills||{}).qualifications],['Work experience',(r.competency||{}).workingExperience],['Institution roles',(r.competency||{}).institutionRoles],['Assets',r.assets]];
   h+='<section><h2>At a glance</h2><div class="summ">'+[[rated.length+' / '+items.length,'deliverables rated'],[st.length+' / '+kas.length,'Knowledge Areas rated'],[mean==null?'—':'M'+mean.toFixed(1),'mean current mastery'],[ev.reduce((n,x)=>n+((x[1]||[]).length),0),'KSCA evidence records']].map(s=>'<div class="scard"><div class="big">'+s[0]+'</div><div class="cap">'+s[1]+'</div></div>').join('')+'</div></section>';
-  h+='<section><h2>Current mastery across the Knowledge Areas</h2><div class="vizcard"><div class="radarwrap">'+radar(st)+'<div class="rlegend"><div class="ri"><span class="sw swA"></span> Current, self-assessed</div><div class="hint">Centre = M0, rim = M5. Required levels are agreed with the manager and will be drawn here once set.</div></div></div></div></section>';
-  h+='<section><h2>Per Knowledge Area</h2><div class="vizcard"><div class="gauges">'+st.slice().sort((a,b)=>b.v-a.v).map(s=>'<div class="grow"><div class="gk"><span class="ga">'+esc(s.abbr)+'</span>'+esc(s.name)+'</div><div class="gtrack"><div class="gfill" style="width:'+(s.v/5*100)+'%;background:'+col(s.v)+'"></div></div><div class="gcur">M'+s.v.toFixed(1)+'</div></div>').join('')+'</div></div></section>';
+  h+='<section><h2>Current mastery across the Knowledge Areas</h2><div class="vizcard"><div class="radarwrap">'+radar(st)+'<div class="rlegend"><div class="ri"><span class="sw swA"></span> Current, self-assessed</div>'+(hasD?'<div class="ri"><span class="sw swD"></span> Desired (own ambition)</div>':'')+(hasR?'<div class="ri"><span class="sw swR"></span> Required (agreed with manager)</div>':'')+
+    '<div class="hint">Centre = M0, rim = M5.'+(hasR?'':' Required is drawn once Modelware sets it.')+(hasD?'':' Desired is drawn once this person sets it in pdmma-collect.')+'</div></div></div></div></section>';
+  h+='<section><h2>Per Knowledge Area</h2><div class="vizcard"><div class="gauges">'+st.slice().sort((a,b)=>((b.r??b.v)-b.v)-((a.r??a.v)-a.v)||b.v-a.v).map(s=>{const sub=[gp('to Required',s.r==null?null:s.r-s.v),gp('to Desired',s.d==null?null:s.d-s.v)].filter(Boolean).join(' · ');
+      return '<div class="grow"><div class="gk"><span class="ga">'+esc(s.abbr)+'</span>'+esc(s.name)+(sub?'<div class="gsub">'+sub+'</div>':'')+'</div><div class="gtrack"><div class="gfill" style="width:'+(s.v/5*100)+'%;background:'+col(s.v)+'"></div>'+
+        (s.r!=null?'<div class="gmk req" style="left:'+(s.r/5*100)+'%" title="Required M'+s.r+'"></div>':'')+(s.d!=null?'<div class="gmk des" style="left:'+(s.d/5*100)+'%" title="Desired M'+s.d+'"></div>':'')+'</div><div class="gcur">M'+s.v.toFixed(1)+'</div></div>';}).join('')+'</div>'+
+      ((hasR||hasD)?'<div class="glegend"><span><i class="req"></i>Required</span><span><i class="des"></i>Desired</span><span>Sorted by distance to Required</span></div>':'')+'</div></section>';
   h+='<section><h2>The mastery scale</h2><div class="scale">'+S.meta.scale.filter(s=>s.rank>=0).map(s=>'<div class="lvl" style="background:'+COL[s.rank]+'"><div class="mn">M'+s.rank+' · <span class="nm2">'+esc(s.name)+'</span></div><div class="ch">'+esc(s.char)+'</div></div>').join('')+'</div></section>';
   const byKa={};items.forEach(a=>{(byKa[a.ka]=byKa[a.ka]||[]).push(a)});
   h+='<section><h2>Deliverables by Knowledge Area</h2>'+S.meta.groups.map(g=>{const ks=kas.filter(k=>k.group===g);const parts=ks.map(k=>{const l=(r.maturityRollup||[]).find(x=>x.oid===k.oid);const list=l?byKa[l.ka]||[]:[];if(!list.length)return '';const v=roll[k.oid];
@@ -272,8 +309,33 @@ function renderPerson(p,r){
       return parts?'<div class="levelgrp"><div class="lh">'+esc(g)+' level</div>'+parts+'</div>':'';}).join('')+'</section>';
   $('person').innerHTML=h;$('selP').onchange=e=>openPerson(e.target.value);
 }
+/* v2.3.0: Required editor, Modelware only (needs a GitHub token that can write the private repo) */
+function reqEditor(){const kas=kaOrder(),scope=S.team,tn=scope?((S.reg.teams||[]).find(t=>t.id===scope)||{}).name:'';
+  const own=scope?(((S.req||{}).teams||{})[scope]||{}):((S.req||{}).organisation||{});
+  const opt=(v,inh)=>'<option value="">'+(scope?'— use organisation'+(inh!=null?' (M'+inh+')':'')+' —':'— not set —')+'</option>'+[0,1,2,3,4,5].map(l=>'<option value="'+l+'"'+(v===l?' selected':'')+'>M'+l+' '+NAMES[l]+'</option>').join('');
+  return '<section><h2>Set Required levels · Modelware only</h2><div class="vizcard"><p class="note">Editing <b>'+esc(scope?tn+' team':'the organisation default')+'</b> for '+esc((S.tenants.find(t=>t.id===S.tenant)||{}).name||S.tenant)+'. '+
+    (scope?'Blank uses the organisation default. ':'Teams use these unless they have their own; pick a team above to set a team override. ')+'Staff see the result; they cannot edit it.</p>'+
+    '<table class="req"><tbody>'+kas.map(k=>'<tr><td class="a">'+esc(k.abbr)+'</td><td>'+esc(k.name)+'</td><td><select data-req="'+esc(k.oid)+'">'+opt(own[k.oid]??null,scope?(((S.req||{}).organisation||{})[k.oid]??null):null)+'</select></td></tr>').join('')+'</tbody></table>'+
+    '<div class="reqbar"><label>Set all to <select id="reqAll"><option value="">—</option>'+[0,1,2,3,4,5].map(l=>'<option value="'+l+'">M'+l+' '+NAMES[l]+'</option>').join('')+'</select></label>'+
+    '<label style="flex:1;min-width:200px">Note <input id="reqNote" style="width:100%" placeholder="e.g. agreed with the manager on 4 Dec"></label><button class="btn" id="reqSave">Save Required</button><span class="note" id="reqStat">'+
+    (S.req&&S.req.updatedAt?'Last saved '+esc(new Date(S.req.updatedAt).toLocaleString())+(S.req.note?' · '+esc(S.req.note):''):'Nothing saved yet.')+'</span></div></div></section>';}
+function wireReqEditor(){const root=$('team');
+  $('reqAll').onchange=e=>{if(e.target.value==='')return;root.querySelectorAll('select[data-req]').forEach(s=>s.value=e.target.value);};
+  $('reqSave').onclick=async()=>{const b=$('reqSave'),st=$('reqStat');b.disabled=true;st.textContent='Saving…';
+    const vals={};root.querySelectorAll('select[data-req]').forEach(s=>{if(s.value!=='')vals[s.dataset.req]=+s.value;});
+    const doc=Object.assign({schema:'pdmma-required/1.0.0',tenant:S.tenant,note:'',organisation:{},teams:{}},S.req||{});
+    doc.organisation=Object.assign({},doc.organisation);doc.teams=Object.assign({},doc.teams);
+    if(S.team){if(Object.keys(vals).length)doc.teams[S.team]=vals;else delete doc.teams[S.team];}else doc.organisation=vals;
+    doc.updatedAt=new Date().toISOString();doc.note=$('reqNote').value.trim()||doc.note||'';doc.writtenBy='pdmma-viewer v'+document.querySelector('meta[name="version"]').content;
+    const body={message:'PDMMA Required levels for '+S.tenant+(S.team?' / '+S.team:' (organisation)'),content:btoa(unescape(encodeURIComponent(JSON.stringify(doc,null,2)+'\n'))),branch:GH.ref};if(S.reqSha)body.sha=S.reqSha;
+    try{const r=await fetch(url(P.required(S.tenant)).split('?')[0],{method:'PUT',headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+tok(),'X-GitHub-Api-Version':'2022-11-28'},body:JSON.stringify(body)});
+      const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(r.status===409?'someone else saved first; reload and try again':r.status===403||r.status===404?'this token cannot write to the private repo':(j.message||('HTTP '+r.status)));
+      S.req=doc;S.reqSha=(j.content||{}).sha||null;await renderTeam();$('reqStat').textContent='Saved.';}
+    catch(e){st.textContent='Not saved: '+e.message;b.disabled=false;}};}
 async function loadTenant(){$('team').innerHTML='<p class="note">Loading '+esc(S.tenant)+'…</p>';
   if(BUNDLE)S.reg=BUNDLE.registry;else try{S.reg=await gh(P.people(S.tenant),true);}catch(e){fail('No people registry for '+S.tenant+' ('+e.message+').');return;}
+  S.req=null;S.reqSha=null;
+  if(BUNDLE)S.req=BUNDLE.required||null;else try{const f=await gh(P.required(S.tenant));S.reqSha=f.sha;S.req=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));}catch(e){/* none set yet */}
   S.person=null;try{const u=new URL(location.href);u.searchParams.set('tenant',S.tenant);history.replaceState(null,'',u);}catch(e){}
   await renderTeam();
   const want=new URLSearchParams(location.search).get('learner');if(want){const p=S.reg.people.find(x=>x.name.toLowerCase()===want.toLowerCase()||x.id===want);if(p&&(p.results.pdmma||[]).length)openPerson(p.id);}

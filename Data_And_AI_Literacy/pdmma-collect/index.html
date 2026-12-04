@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.3.2">
+<meta name="version" content="1.4.0">
 <meta name="mw-asset" content="true">
 <meta name="description" content="PDMMA Learner Intake — capture a learner's Knowledge, Skills, Competency and Assets against the DMBOK Knowledge Areas, self-assess the full 137 activity-deliverables, and export a per-learner profile.">
 <title>PDMMA Learner Intake</title>
@@ -98,6 +98,10 @@ textarea{resize:vertical;min-height:44px}
 .kagroup.open .kahead .caret{transform:rotate(90deg)}
 .caret{transition:.15s;color:var(--muted)}
 .phase{font-family:var(--f-head);font-size:.64rem;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);padding:9px 14px 3px}
+.desrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--accent-soft,rgba(47,91,208,.08));border-top:1px solid var(--line)}
+.desrow b{font-size:.84rem}.desrow .h{font-size:.74rem;color:var(--muted);flex:1;min-width:180px}
+.desrow select{min-width:150px}
+.bar .des{position:absolute;top:-2px;bottom:-2px;width:0;border-left:2px dashed var(--ink)}
 .deliv{display:grid;grid-template-columns:1fr 150px;gap:10px;padding:8px 14px;border-top:1px solid var(--line);align-items:center}
 .deliv .meta .d{font-weight:600;font-size:.86rem}
 .deliv .meta .a{font-size:.74rem;color:var(--muted)}
@@ -215,7 +219,7 @@ dialog::backdrop{background:rgba(10,20,28,.55)}
   </section>
 
   <section class="page" data-page="assessment">
-    <div class="pagehd"><h2>Assessment</h2><p>The full DMMA backbone — <b id="delivCount">137</b> activity-deliverables across the 17 Knowledge Areas. For each, set the learner's <b>current</b> competency against its <b>target</b> and <b>required</b> level. Groups collapse; your entries save as you go.</p></div>
+    <div class="pagehd"><h2>Assessment</h2><p>The full DMMA backbone — <b id="delivCount">137</b> activity-deliverables across the 17 Knowledge Areas. For each, set the learner's <b>current</b> competency. In every Knowledge Area, also set the <b>desired</b> level the learner wants to reach; the required level is agreed with the manager. Groups collapse; your entries save as you go.</p></div>
     <div class="callout" id="asmProgress">0 of 137 deliverables rated.</div>
     <div id="asmTree"></div>
   </section>
@@ -1988,11 +1992,12 @@ function newLearner(){
   return {schema:'pdmma-collect/1.0.0', id:'L-'+Date.now().toString(36),
     createdAt:new Date().toISOString(), updatedAt:null, appVersion:VERSION,
     name:'',email:'',role:'',org:'',bu:'',manager:'',persona:'',years:'',cohort:'',overall:'',goal:'',
-    conf:[],web:[],qual:[],exp:[],inst:[],asset:[], assess:{} };
+    conf:[],web:[],qual:[],exp:[],inst:[],asset:[], assess:{}, desired:{} };
 }
 let L=null;
 try{const d=localStorage.getItem(DRAFT_KEY); if(d) L=JSON.parse(d);}catch(e){}
 if(!L||!L.schema) L=newLearner();
+if(!L.desired) L.desired={};
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -2091,7 +2096,10 @@ function buildAssessment(){
     if(!items.length)return;
     const phases=[...new Set(items.map(d=>d.phase))];
     const g=document.createElement('div');g.className='kagroup';g.dataset.ka=ka.id;
-    let body='';
+    const dv=L.desired[ka.id];
+    let body=`<div class="desrow"><b>Desired level</b><span class="h">Where do you want to be in ${esc(ka.name)}? This is your own ambition.</span>
+      <select class="lvlsel" data-des="${ka.id}"><option value="">— desired —</option>
+      ${MLEVELS.map(m=>`<option value="${m.level}"${dv!=null&&dv!==''&&dv==m.level?' selected':''}>M${m.level} ${m.name}</option>`).join('')}</select></div>`;
     phases.forEach(ph=>{
       body+=`<div class="phase">${esc(ph||'')}</div>`;
       items.filter(d=>d.phase===ph).forEach(d=>{
@@ -2117,6 +2125,11 @@ function buildAssessment(){
     const id=sel.dataset.asm;
     if(sel.value==='')delete L.assess[id]; else L.assess[id]=+sel.value;
     kaProgress();refreshCounts();stamp();renderMaturitySoft();
+  }));
+  $$('[data-des]').forEach(sel=>sel.addEventListener('change',()=>{
+    const id=sel.dataset.des;
+    if(sel.value==='')delete L.desired[id]; else L.desired[id]=+sel.value;
+    stamp();renderMaturitySoft();
   }));
   kaProgress();
 }
@@ -2161,7 +2174,7 @@ function kaRequired(kaId){
 function renderMaturity(){
   let totYears=0, ratedKAs=0, gaps=0;
   const cards=KAS.map(ka=>{
-    const y=kaYears(ka.id), cur=kaCurrentMastery(ka.id), req=kaRequired(ka.id);
+    const y=kaYears(ka.id), cur=kaCurrentMastery(ka.id), req=kaRequired(ka.id), des=L.desired[ka.id]??null;
     totYears+=y; if(cur!=null)ratedKAs++;
     const gap=(cur!=null&&req!=null&&cur<req);
     if(gap)gaps++;
@@ -2172,8 +2185,9 @@ function renderMaturity(){
       <div class="nm" style="margin-top:6px">${esc(ka.name)}</div>
       <div class="mrow"><span>Experience</span><b>${y.toFixed(1)} yrs</b></div>
       <div class="mrow"><span>Current mastery</span><b>${cur!=null?('M'+cur.toFixed(1)):'—'}</b></div>
+      <div class="mrow"><span>Desired (yours)</span><b>${des!=null?('M'+des):'—'}</b></div>
       <div class="mrow"><span>Required</span><b>${req!=null?('M'+req):'—'}</b></div>
-      <div class="bar"><i style="width:${curPct}%"></i>${req!=null?`<span class="req" style="left:${reqPct}%"></span>`:''}</div>
+      <div class="bar"><i style="width:${curPct}%"></i>${req!=null?`<span class="req" style="left:${reqPct}%"></span>`:''}${des!=null?`<span class="des" style="left:${des/5*100}%"></span>`:''}</div>
     </div>`;
   }).join('');
   $('#matGrid').innerHTML=cards;
@@ -2191,7 +2205,7 @@ function renderMaturitySoft(){clearTimeout(matSoftT);matSoftT=setTimeout(()=>{if
 /* ---------- export / payload ---------- */
 function buildPayload(){
   const roll=KAS.map(ka=>({kaId:ka.id,oid:ka.oid,ka:ka.name,years:+kaYears(ka.id).toFixed(3),
-     currentMastery:kaCurrentMastery(ka.id),required:kaRequired(ka.id)}));
+     currentMastery:kaCurrentMastery(ka.id),required:kaRequired(ka.id),desired:L.desired[ka.id]??null}));
   return {
     schema:'pdmma-collect/1.0.0', appVersion:VERSION, kaModel:'ontology-17',
     learner:{id:L.id,name:L.name,email:L.email,role:L.role,org:L.org,businessUnit:L.bu,manager:L.manager,
@@ -2290,6 +2304,7 @@ function loadFromPayload(data){
   if(data.competency){n.exp=data.competency.workingExperience||[];n.inst=data.competency.institutionRoles||[];}
   n.asset=data.assets||[];
   if(data.assessment)data.assessment.forEach(a=>{if(a.currentLevel!=null)n.assess[a.id]=a.currentLevel;});
+  (data.maturityRollup||[]).forEach(r=>{if(r.desired!=null&&r.kaId!=null)n.desired[r.kaId]=r.desired;});
   return n;
 }
 function readFileInput(inp){const f=inp.files[0];if(!f)return;const rd=new FileReader();
@@ -2340,7 +2355,7 @@ function boot(){
   buildAssessment();
   renderMaturity();
   stamp();
-  $('#footer').innerHTML='PDMMA Learner Intake · v'+VERSION+' · Modelware Systems · generated '+new Date().toLocaleDateString()+' · 17 Knowledge Areas · '+DELIVS.length+' deliverables';
+  $('#footer').innerHTML='PDMMA Learner Intake · v'+VERSION+' · built 2026-12-04 16:10 SAST · Modelware Systems · opened '+new Date().toLocaleDateString()+' · 17 Knowledge Areas · '+DELIVS.length+' deliverables';
   go($('.tab.active')?.dataset.tab||'learner');
 }
 boot();

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="2.2.0">
+<meta name="version" content="2.2.1">
 <meta name="mw-asset" content="true">
 <title>PDMMA Viewer</title>
 <style>
@@ -229,13 +229,10 @@ async function renderTeam(){
 async function openPerson(pid){const p=S.reg.people.find(x=>x.id===pid);tab('person');$('person').innerHTML='<p class="note">Loading…</p>';
   try{const r=await loadFile(p.results.pdmma[0]);S.person=p;renderPerson(p,r);}catch(e){$('person').innerHTML='<div class="err">'+esc(e.message)+'</div>';}}
 const PCOL=['#e4572e','#17bebb','#76b041','#ffc914','#9c51b6','#2e86de','#d81159','#8f5b3a','#3d9970','#f39237','#5c6bc0','#c2185b'];
-function teamRadar(kas,ok,teamMean){const N=kas.length;if(N<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
-  const W=460,cx=230,cy=230,R=170,ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v||0)/5*R*Math.cos(ang(i)),cy+Math.max(0,v||0)/5*R*Math.sin(ang(i))];
-  let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+kas.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
-  kas.forEach((k,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+14)*ca)+'" y="'+(cy+(R+14)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'"><title>'+esc(k.name)+'</title>'+esc(k.abbr)+'</text>';});
-  ok.forEach((d,j)=>{g+='<polygon class="pP off" data-r="'+j+'" style="stroke:'+PCOL[j%PCOL.length]+'" points="'+kas.map((k,i)=>pt(i,d.roll[k.oid]).join(',')).join(' ')+'"><title>'+esc(d.p.name)+'</title></polygon>';});
-  g+='<polygon class="pT" points="'+kas.map((k,i)=>pt(i,teamMean[i]).join(',')).join(' ')+'"><title>Team mean</title></polygon>';
-  const svg='<svg class="radar" id="teamRadar" viewBox="0 0 '+W+' '+W+'" width="'+W+'" height="'+W+'" role="img" aria-label="Team mastery radar by Knowledge Area">'+g+'</svg>';
+function teamRadar(kas,ok,teamMean){if(kas.length<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
+  const series=ok.map((d,j)=>({cls:'pP off',attrs:'data-r="'+j+'" style="stroke:'+PCOL[j%PCOL.length]+'"',title:d.p.name,vals:kas.map(k=>d.roll[k.oid])}));
+  series.push({cls:'pT',title:'Team mean',vals:teamMean});
+  const svg=radarSvg(kas,series,{size:460,id:'teamRadar',label:'Team mastery radar by Knowledge Area'});
   const leg='<div class="rlegend"><div class="ri"><span class="sw swA"></span><span><b>Team mean</b> (current)</span></div>'+
     ok.map((d,j)=>'<label class="ri"><input type="checkbox" data-r="'+j+'"><span class="sw" style="border-color:'+PCOL[j%PCOL.length]+'"></span>'+esc(d.p.name)+'</label>').join('')+
     '<div class="rbtns"><button type="button" data-all="1">Show all</button><button type="button" data-all="0">Hide all</button></div>'+
@@ -244,11 +241,14 @@ function teamRadar(kas,ok,teamMean){const N=kas.length;if(N<3)return '<div class
 function wireTeamRadar(){const root=$('team');const set=(j,on)=>{const p=root.querySelector('#teamRadar polygon.pP[data-r="'+j+'"]');if(p)p.classList.toggle('off',!on);};
   root.querySelectorAll('.rlegend input[data-r]').forEach(cb=>cb.onchange=()=>set(cb.dataset.r,cb.checked));
   root.querySelectorAll('.rlegend button[data-all]').forEach(b=>b.onclick=()=>root.querySelectorAll('.rlegend input[data-r]').forEach(cb=>{cb.checked=b.dataset.all==='1';set(cb.dataset.r,cb.checked);}));}
-function radar(S2){const N=S2.length;if(N<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';const size=380,cx=190,cy=190,R=136,ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v)/5*R*Math.cos(ang(i)),cy+Math.max(0,v)/5*R*Math.sin(ang(i))];
-  let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+S2.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
-  S2.forEach((s,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+16)*ca)+'" y="'+(cy+(R+16)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'">'+esc(s.abbr)+'</text>';});
-  g+='<polygon class="pA" points="'+S2.map((s,i)=>pt(i,s.v).join(',')).join(' ')+'"/>';
-  return '<svg class="radar" viewBox="0 0 380 380" width="380" height="380" role="img" aria-label="Current mastery radar">'+g+'</svg>';}
+// One radar renderer for the Person view (v1.3.0) and the Team view (v2.2.0): axes = Knowledge Areas (abbr + name), series = polygons.
+function radarSvg(axes,series,o){const N=axes.length,W=o.size||380,cx=W/2,cy=W/2,R=Math.round(W*.36),ang=i=>-Math.PI/2+i/N*2*Math.PI,pt=(i,v)=>[cx+Math.max(0,v||0)/5*R*Math.cos(ang(i)),cy+Math.max(0,v||0)/5*R*Math.sin(ang(i))];
+  let g='';for(let r=1;r<=5;r++)g+='<polygon class="grid" points="'+axes.map((_,i)=>pt(i,r).join(',')).join(' ')+'"/><text class="rg" x="'+(cx+4)+'" y="'+(pt(0,r)[1]+3)+'">M'+r+'</text>';
+  axes.forEach((a,i)=>{const p=pt(i,5),ca=Math.cos(ang(i));g+='<line class="axis" x1="'+cx+'" y1="'+cy+'" x2="'+p[0]+'" y2="'+p[1]+'"/><text class="sp" x="'+(cx+(R+16)*ca)+'" y="'+(cy+(R+16)*Math.sin(ang(i))+3)+'" text-anchor="'+(Math.abs(ca)<.3?'middle':ca>0?'start':'end')+'">'+(a.name?'<title>'+esc(a.name)+'</title>':'')+esc(a.abbr)+'</text>';});
+  series.forEach(s=>{g+='<polygon class="'+s.cls+'" '+(s.attrs||'')+' points="'+s.vals.map((v,i)=>pt(i,v).join(',')).join(' ')+'">'+(s.title?'<title>'+esc(s.title)+'</title>':'')+'</polygon>';});
+  return '<svg class="radar"'+(o.id?' id="'+o.id+'"':'')+' viewBox="0 0 '+W+' '+W+'" width="'+W+'" height="'+W+'" role="img" aria-label="'+esc(o.label||'Mastery radar')+'">'+g+'</svg>';}
+function radar(S2){if(S2.length<3)return '<div class="nogap">Not enough rated areas to plot a radar.</div>';
+  return radarSvg(S2,[{cls:'pA',vals:S2.map(s=>s.v)}],{size:380,label:'Current mastery radar'});}
 function renderPerson(p,r){
   if(!p){const opts=(S.reg?.people||[]).filter(x=>(x.results.pdmma||[]).length);$('person').innerHTML='<div class="bar2"><label>Person <select id="selP"><option value="">Choose…</option>'+opts.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></label></div>';
     const s=$('selP');if(s)s.onchange=()=>s.value&&openPerson(s.value);return;}

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.1.0">
-<meta name="build" content="2026-12-03">
+<meta name="version" content="2.2.0">
+<meta name="build" content="2026-12-04 05:33 SAST">
 <title>Course Readiness · Workbench</title>
 <style>
   :root{
@@ -142,7 +142,9 @@
 
 <script>
 "use strict";
-document.getElementById('verBadge').textContent = 'v' + document.querySelector('meta[name="version"]').content;
+document.getElementById('verBadge').textContent =
+  'v' + document.querySelector('meta[name="version"]').content +
+  ' · ' + document.querySelector('meta[name="build"]').content;
 
 /* ---------- config ---------- */
 var CFG_DEFAULT = {
@@ -349,7 +351,40 @@ async function sendMail(from,to,subject,body){ var r=await fetch(cfg().graphApi+
 function confirmModal(title,msg,go,onGo){ openModal(title, scopeLine()+'<p style="margin:0 0 6px">'+msg+'</p>'+(backendLive?'':'<div class="warnbar">Backend not live — this write can\'t run yet.</div>'),
   '<span></span><div style="display:flex;gap:8px"><button class="b-act" id="cNo">Cancel</button><button class="b-go" id="cGo" '+(backendLive?'':'disabled')+'>'+go+'</button></div>');
   document.getElementById('cNo').onclick=closeModal; var g=document.getElementById('cGo'); if(g) g.onclick=onGo; }
-async function addToMoodle(inv){ var r=await fetch(cfg().moodleApi+'?fn=enrol',{method:'POST',headers:authHeaders(true),body:JSON.stringify({email:inv.email,name:inv.name,courseid:CUR.courseid,groupid:CUR.groupid})}); if(!r.ok){var t=await r.text().catch(function(){return'';});throw new Error(r.status+' '+t.slice(0,140));} ENROLLED[norm(inv.email)]={name:inv.name,firstaccess:0}; render(); return true; }
+function uname(first,last){ return ((first||'')+(last||'')).toLowerCase().replace(/[^a-z0-9]/g,''); }
+function parseName(display){ var d=(display||'').trim();
+  if(!d || d.indexOf('@')>=0) return {first:'',last:''};              // email or blank -> unknown, don't guess
+  if(d.indexOf(',')>=0){ var p=d.split(','); var last=p[0].trim(); var rest=(p[1]||'').trim().split(/\s+/); return {first:(rest[0]||''),last:last}; } // "Last, First M"
+  var t=d.split(/\s+/); if(t.length<2) return {first:'',last:''};       // single token -> unknown
+  return {first:t[0],last:t.slice(1).join(' ')};
+}
+async function enrolPost(payload){ var r=await fetch(cfg().moodleApi+'?fn=enrol',{method:'POST',headers:authHeaders(true),body:JSON.stringify(payload)}); var j=await r.json().catch(function(){return {};}); return {status:r.status, ok:(r.ok&&j&&j.ok), body:(j||{})}; }
+async function addToMoodle(inv, first, last, username){
+  var res=await enrolPost({email:inv.email, firstname:first, lastname:last, username:username, courseid:CUR.courseid, groupid:CUR.groupid});
+  if(res.ok){ ENROLLED[norm(inv.email)]={name:((first||'')+' '+(last||'')).trim()||inv.name,firstaccess:0}; render(); return res; }
+  throw new Error((res.body.error||('HTTP '+res.status))+(res.body.detail?': '+res.body.detail:''));
+}
+// Dialog that captures the REAL first+last name before creating a Moodle account. Never fabricates.
+function enrolDialog(inv){
+  var pn=parseName(inv.name);
+  var body=scopeLine()+
+    '<p style="margin:0 0 8px;font-size:13.5px;color:var(--muted)">Enrol <b>'+esc(inv.email)+'</b> into <b>'+esc(CUR.course)+'</b>, group <b>'+esc(CUR.groupname)+'</b>. If they already have a Moodle account the name below is ignored and they\'re just added to the group; if not, a new account is created with exactly these fields.</p>'+
+    '<label>First name</label><input id="eF" value="'+esc(pn.first)+'" placeholder="e.g. Mlondi">'+
+    '<label>Last name</label><input id="eL" value="'+esc(pn.last)+'" placeholder="e.g. Sithole">'+
+    '<label>Username (auto — first+last, lowercase)</label><input id="eU" readonly>'+
+    '<label>Email</label><input value="'+esc(inv.email)+'" readonly>'+
+    (pn.first?'':'<div class="warnbar">The invite had no reliable name for this person — type their real first and last name. Don\'t guess.</div>');
+  openModal('Add to Moodle group', body,
+    '<span class="from">New accounts use these exact fields</span><div style="display:flex;gap:8px"><button class="b-act" id="eNo">Cancel</button><button class="b-go" id="eGo">Enrol</button></div>');
+  var F=document.getElementById('eF'),L=document.getElementById('eL'),U=document.getElementById('eU'),G=document.getElementById('eGo');
+  function sync(){ U.value=uname(F.value.trim(),L.value.trim()); G.disabled=!(F.value.trim()&&L.value.trim()); }
+  F.oninput=sync; L.oninput=sync; sync();
+  document.getElementById('eNo').onclick=closeModal;
+  G.onclick=function(){ G.disabled=true; G.textContent='Enrolling…';
+    addToMoodle(inv, F.value.trim(), L.value.trim(), U.value)
+      .then(function(){ log('Enrolled '+inv.email+' ('+F.value.trim()+' '+L.value.trim()+' · '+U.value+') into '+CUR.groupname+'.'); closeModal(); })
+      .catch(function(err){ G.disabled=false; G.textContent='Enrol'; alert('Enrol failed: '+err.message); }); };
+}
 async function addToInvite(email,name){ var r=await fetch(cfg().graphApi+'/invite-add',{method:'POST',headers:authHeaders(true),body:JSON.stringify({eventId:CUR.event,mailbox:cfg().mailbox,email:email,name:name})}); if(!r.ok){var t=await r.text().catch(function(){return'';});throw new Error(r.status+' '+t.slice(0,140));} return true; }
 
 document.getElementById('rows').addEventListener('click',function(e){
@@ -358,7 +393,7 @@ document.getElementById('rows').addEventListener('click',function(e){
   var act=b.getAttribute('data-act');
   if(act==='accept') draftEmail('accept',inv);
   else if(act==='enrol-mail') draftEmail('enrol',inv);
-  else if(act==='add-moodle') confirmModal('Add to group','Enrol <b>'+esc(inv.name)+'</b> ('+esc(inv.email)+') and add to group <b>'+esc(CUR.groupname)+'</b>?','Enrol + add to group',function(){this.disabled=true;this.textContent='Enrolling…';addToMoodle(inv).then(function(){log('Enrolled '+inv.email+' into group '+CUR.groupname+'.');closeModal();}).catch(function(err){alert('Enrol failed: '+err.message);closeModal();});});
+  else if(act==='add-moodle') enrolDialog(inv);
   else if(act==='add-invite') confirmModal('Add to Teams invite','Add <b>'+esc(inv.name||inv.email)+'</b> to the invite for '+esc(CUR.course)+'?','Add to invite',function(){this.disabled=true;this.textContent='Adding…';addToInvite(inv.email,inv.name).then(function(){log('Added '+inv.email+' to the Teams invite.');closeModal();}).catch(function(err){alert('Add failed: '+err.message);closeModal();});});
 });
 
@@ -376,7 +411,26 @@ document.getElementById('bulkAccept').onclick=function(){ if(!CUR)return; bulkMa
 document.getElementById('bulkEnrol').onclick=function(){ if(!CUR)return; if(!hasEnrol()){alert('Enrolment not loaded.');return;} bulkMail('enrol',function(i){return !ENROLLED[norm(i.email)];}); };
 document.getElementById('bulkAddMoodle').onclick=function(){ if(!CUR)return; if(!hasEnrol()){alert('Enrolment not loaded.');return;}
   var targets=learners().filter(function(i){return !ENROLLED[norm(i.email)];}); if(!targets.length){alert('Everyone invited is already in this group.');return;}
-  confirmModal('Add all to group','Enrol <b>'+targets.length+'</b> invited-but-not-enrolled learner(s) into group <b>'+esc(CUR.groupname)+'</b>?','Enrol all '+targets.length,function(){var g=this;g.disabled=true;g.textContent='Enrolling…';(async function(){var ok=0,fail=0;for(var i=0;i<targets.length;i++){try{await addToMoodle(targets[i]);ok++;}catch(e){fail++;log('enrol FAIL '+targets[i].email+': '+e.message);}}closeModal();alert('Enrolled '+ok+', failed '+fail+'.');})();}); };
+  openModal('Add all to group', scopeLine()+'<p style="margin:0 0 6px">This adds <b>'+targets.length+'</b> invited learner(s) who aren\'t in <b>'+esc(CUR.groupname)+'</b> yet.</p><p style="margin:0;font-size:13px;color:var(--muted)">It only enrols people who <b>already have a Moodle account</b>. Anyone without one is listed for you to add individually, so their real name is never guessed.</p>',
+    '<span></span><div style="display:flex;gap:8px"><button class="b-act" id="baNo">Cancel</button><button class="b-go" id="baGo">Enrol existing '+targets.length+'</button></div>');
+  document.getElementById('baNo').onclick=closeModal;
+  document.getElementById('baGo').onclick=function(){ var g=this; g.disabled=true; g.textContent='Enrolling…';
+    (async function(){ var done=0, needName=[], failed=0;
+      for(var i=0;i<targets.length;i++){ var t=targets[i];
+        try{ var res=await enrolPost({email:t.email, courseid:CUR.courseid, groupid:CUR.groupid});
+          if(res.ok){ done++; ENROLLED[norm(t.email)]={name:t.name,firstaccess:0}; }
+          else if(res.status===422 || res.body.error==='name_required'){ needName.push(t); }
+          else { failed++; log('enrol FAIL '+t.email+': '+(res.body.error||res.status)); }
+        }catch(e){ failed++; log('enrol FAIL '+t.email+': '+e.message); }
+      }
+      render(); closeModal();
+      var msg='Enrolled '+done+' existing account(s) into '+CUR.groupname+'.';
+      if(needName.length) msg+='\n\n'+needName.length+' have no Moodle account yet — add each from their row ("Add to group") so you can enter their real name:\n'+needName.map(function(t){return '• '+(t.name||t.email);}).join('\n');
+      if(failed) msg+='\n\n'+failed+' failed (see the Activity log).';
+      alert(msg);
+    })();
+  };
+};
 
 /* ---------- controls ---------- */
 document.getElementById('btnRefresh').onclick=function(){ if(CUR) selectCohort(CUR.className); else alert('Pick a cohort first.'); };

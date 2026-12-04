@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.29.0">
+<meta name="version" content="1.29.1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -410,7 +410,8 @@ function sessionSnapshot(){
   if(PLAN){
     const banked=vals.reduce((m,p)=>Math.max(m,(p.quizTotals||[]).length),0);
     base.kind="course"; base.planId=PLAN.id; base.planTitle=PLAN.title; base.course=PLAN.course||null; base.quizPaths=PLAN.items.map(i=>i.path);
-    base.hostMax=(H&&H.hostMax!=null?H.hostMax:(banked-1)); base.resumeIdx=Math.max(banked, base.hostMax+1); base.qi=H.qi;
+    { const _n=PLAN.items.length, _run=[]; for(let i=0;i<_n;i++){ _run[i]=vals.some(p=>{const z=(p.qStats||[])[i]; return z&&(z.n||0)>0;}); } let _fu=_run.indexOf(false); if(_fu<0)_fu=_n; base.completed=_run.map((r,i)=>r?i:-1).filter(i=>i>=0); base.hostMax=_run.lastIndexOf(true); base.resumeIdx=_fu; }   // progress = quizzes actually run (out-of-order safe), not a high-water mark
+    base.qi=H.qi;
     base.players=vals.map(p=>{ const qt=(p.quizTotals||[]).slice(0,banked); return {name:p.name, score:qt.reduce((a,b)=>a+(b||0),0), quizTotals:qt, qStats:(p.qStats||[]).slice(0,banked)}; });
   } else if(SOLO){
     base.kind="solo"; base.quizPath=SOLO.path; base.quizTitle=SOLO.title;
@@ -455,7 +456,7 @@ const REPO=(function(){
     (prior.players||[]).forEach(p=>fold(p.name, p.quizTotals, p.score, p.qStats));
     (snap.players||[]).forEach(p=>fold(p.name, p.quizTotals, p.score, p.qStats));
     out.players=Object.values(by).map(e=>{ if(snap.kind==="course"){ const qt=e.quizTotals.map(v=>v||0); return {name:e.name, score:qt.reduce((a,b)=>a+(b||0),0), quizTotals:qt, qStats:e.qStats}; } return {name:e.name, score:e.score||0}; });
-    if(snap.kind==="course"){ const hm=Math.max((snap.hostMax==null?-1:snap.hostMax),(prior.hostMax==null?-1:prior.hostMax)); let ri=Math.max(snap.resumeIdx||0, prior.resumeIdx||0, hm+1); out.players.forEach(p=>{ ri=Math.max(ri,(p.quizTotals||[]).length); }); out.resumeIdx=ri; out.hostMax=Math.max(hm, ri-1); }
+    if(snap.kind==="course"){ const _n=(snap.quizPaths||prior.quizPaths||[]).length || out.players.reduce((m,p)=>Math.max(m,(p.qStats||[]).length),0); const _run=[]; for(let i=0;i<_n;i++){ _run[i]=out.players.some(p=>{const z=(p.qStats||[])[i]; return z&&(z.n||0)>0;}); } let _fu=_run.indexOf(false); if(_fu<0)_fu=_n; out.resumeIdx=_fu; out.hostMax=_run.lastIndexOf(true); out.completed=_run.map((r,i)=>r?i:-1).filter(i=>i>=0); }   // recompute progress from quizzes actually run
     return out;
   }
   const lastBody={}; let flushTimer=null, pending=null, flushChain=Promise.resolve();
@@ -936,9 +937,11 @@ async function renderHostSetup(body){
     const note=document.getElementById("hnote"); if(note) note.textContent="Loading saved session\u2026";
     SESSION={ id:x.id, name:x.name||x.id }; hostClassId=x.classId||""; hostClassName=x.className||""; RESUME_SCORES={};
     if(x.kind==="course"){
-      const _len=(x.quizPaths||[]).length; const _hm=(x.hostMax!=null?x.hostMax:((x.resumeIdx!=null?x.resumeIdx:1)-1));
-      const _start=Math.max((x.resumeIdx||0), _hm+1);
-      if(_len>0 && _start>=_len){ return doReopenRepo(x); }   // every quiz already completed -> review Final, never restart one
+      const _len=(x.quizPaths||[]).length;
+      // Resume at the first quiz NOT actually run (out-of-order safe); recompute from answer data so old inflated docs self-heal.
+      const _run=[]; for(let i=0;i<_len;i++){ _run[i]=(x.players||[]).some(p=>{const z=(p.qStats||[])[i]; return z&&(z.n||0)>0;}); }
+      let _start=_run.indexOf(false); if(_start<0)_start=_len; const _hm=_run.lastIndexOf(true);
+      if(_len>0 && _start>=_len){ return doReopenRepo(x); }   // every quiz actually completed -> review Final, never restart one
       PLAN={ id:x.planId, title:x.planTitle, course:(x.course||null), items:(x.quizPaths||[]).map(p=>({path:p,title:(quizzes.find(q=>q.path===p)||{}).title||p,weight:1})), idx:Math.min(_start, Math.max(0,_len-1)) };
       SOLO=null; RESUME_QI=null; RESUME_HOSTMAX=_hm;
       COURSE_NAME=(x.course||""); COURSE_DAYS = x.course ? sessions.filter(z=>z.course===x.course) : [];
@@ -1190,7 +1193,8 @@ function saveProgress(){
       const vals=[...H.players.values()].filter(p=>p.name&&p.name!=="Guest");
       const banked=vals.reduce((m,p)=>Math.max(m,(p.quizTotals||[]).length),0);
       const players=vals.map(p=>{ const qt=(p.quizTotals||[]).slice(0,banked); return {name:p.name, score:qt.reduce((a,b)=>a+(b||0),0), quizTotals:qt}; });
-      const data={v:1, planId:PLAN.id, planTitle:PLAN.title, resumeIdx:banked, classId:hostClassId, className:hostClassName, savedAt:new Date().toISOString(), players};
+      let _fu=0; for(;_fu<PLAN.items.length;_fu++){ if(!vals.some(p=>{const z=(p.qStats||[])[_fu]; return z&&(z.n||0)>0;})) break; }
+      const data={v:1, planId:PLAN.id, planTitle:PLAN.title, resumeIdx:_fu, classId:hostClassId, className:hostClassName, savedAt:new Date().toISOString(), players};
       localStorage.setItem("ds_prog_"+PLAN.id, JSON.stringify(data)); LASTSAVE=data; return data;
     }
     if(SOLO&&SOLO.path){
@@ -1387,7 +1391,7 @@ function updateProgress(){
     const qt=PLAN.items.length, qi=PLAN.idx, qtitle=(PLAN.items[qi]&&PLAN.items[qi].title)||"";
     parts.push(`<span class="pg-c">Quiz</span> <b>${qi+1} / ${qt}</b>${qtitle?` · ${esc(qtitle)}`:""}`);
     if(typeof H!=="undefined"&&H&&H.phase==="question"&&QUIZ&&QUIZ.questions) parts.push(`<span class="pg-c">Question</span> <b>${H.qi+1} / ${QUIZ.questions.length}</b>`);
-    const dots=PLAN.items.map((it,i)=>`<i class="pg-dot ${i<qi?"done":(i===qi?"now":"")}"></i>`).join("");
+    const dots=PLAN.items.map((it,i)=>`<i class="pg-dot ${i===qi?"now":(quizWasRun(i)?"done":"")}"></i>`).join("");
     el.innerHTML=`<div class="pg-line">${parts.join('<span class="pg-sep">›</span>')}</div><div class="pg-dots">${dots}</div>`;
     el.hidden=false;
   } else if(QUIZ&&QUIZ.title){
@@ -1660,10 +1664,15 @@ function dayControl(){
   }).join("");
   return `<div style="margin-top:16px"><div class="mono" style="font-size:12px;color:var(--faint);opacity:.8;margin-bottom:8px">Days in this course \u2014 switch anytime, players stay in the room (\u25C9 now \u00b7 \u25D0 in progress \u00b7 \u25CF done \u00b7 \u25CB not started):</div><div style="display:flex;flex-wrap:wrap;gap:8px">${chips}</div></div>`;
 }
+function quizWasRun(i){   // a quiz counts as "run" only if it has real answered-question data (out-of-order safe)
+  if(typeof H!=="undefined"&&H&&H.players){ for(const p of H.players.values()){ const z=p.qStats&&p.qStats[i]; if(z&&(z.n||0)>0) return true; } }
+  if(typeof RESUME_SCORES==="object"&&RESUME_SCORES){ for(const k in RESUME_SCORES){ const r=RESUME_SCORES[k], z=r&&r.qStats&&r.qStats[i]; if(z&&(z.n||0)>0) return true; } }
+  return false;
+}
 function jumpControl(){
   if(!PLAN||!PLAN.items||PLAN.items.length<2) return "";
   const btns=PLAN.items.map((it,i)=>{
-    const done=(typeof H!=="undefined"&&H&&H.hostMax!=null&&i<=H.hostMax), cur=(i===PLAN.idx);
+    const done=quizWasRun(i), cur=(i===PLAN.idx);
     const bg=cur?"#19c3a6":(done?"rgba(255,255,255,.05)":"transparent");
     const bd=cur?"#19c3a6":"rgba(255,255,255,.20)";
     const col=cur?"#04211c":"inherit";

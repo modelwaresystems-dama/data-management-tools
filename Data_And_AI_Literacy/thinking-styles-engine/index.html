@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="1.7.0">
-<meta name="build" content="2026-12-04 08:40 SAST">
+<meta name="version" content="1.8.0">
+<meta name="build" content="2026-12-04 08:48 SAST">
 <meta name="mw-asset" content="true">
 <meta name="description" content="Modelware Thinking Styles Engine — Gregorc assessment, scoring, individual report and team/cohort dashboard.">
 <title>Thinking Styles Engine</title>
@@ -269,8 +269,14 @@
     <p class="lead" style="margin-top:8px">Pulls the historical responses and saved results from your private repo. Compare people, see a team's style composition, and find its blind spots.</p>
 
     <div class="card" style="margin:14px 0">
+      <strong>Staff: your team's profile</strong>
+      <p style="font-size:.85rem;color:var(--ink-2);margin:4px 0 8px">Enter the access code your organisation was given (kept for this browser session only).</p>
+      <div class="btnrow"><input class="txt" id="teamCodeIn" type="password" autocomplete="off" placeholder="Access code" style="max-width:260px"><button class="btn" id="teamCodeBtn">Open team view</button></div>
+      <p id="teamCodeMsg" class="mono" style="font-size:.74rem;color:var(--ink-2);margin:8px 0 0"></p>
+    </div>
+    <div class="card" style="margin:14px 0">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <div><strong>Private repo</strong><br><span class="mono" style="font-size:.72rem;color:var(--ink-2)">modelwaresystems-dama / modelware_app_storage · Data_And_AI_Literacy/thinking-styles-engine</span></div>
+        <div><strong>Private repo (Modelware)</strong><br><span class="mono" style="font-size:.72rem;color:var(--ink-2)">modelwaresystems-dama / modelware_app_storage · Data_And_AI_Literacy/thinking-styles-engine</span></div>
         <button class="btn ghost" id="ghTokBtn">GitHub token · <span class="tokState mono"></span></button>
       </div>
       <div class="btnrow" style="margin-top:12px">
@@ -378,6 +384,7 @@ function go(v){
   window.scrollTo(0,0);
   // auto-load the historical data from the repo the first time the dashboard opens with a token set
   if(v==='dashboard' && ghToken() && COHORT.length===0 && !dashAutoLoaded){ dashAutoLoaded=true; loadRepoHistory(true); }
+  else if(v==='dashboard' && !ghToken() && COHORT.length===0 && !dashAutoLoaded){ let c="";try{c=sessionStorage.getItem("mw.teamAccessCode")||"";}catch(e){} if(c){ dashAutoLoaded=true; loadTeamByCode(); } }
 }
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 
@@ -615,6 +622,21 @@ async function loadRegistries(){ const map={}; try{
     const tn={}; (r.teams||[]).forEach(z=>tn[z.id]=z.name);
     (r.people||[]).forEach(p=>((p.results||{})["thinking-styles"]||[]).forEach(f=>{ map[f]={name:p.name,team:tn[p.team]||"",org:(r.organisation||{}).name||x.name}; }));
   }catch(e){} } }catch(e){} return map; }
+/* v1.8.0: staff without a GitHub token load their organisation's team through the Modelware Worker with an access code */
+const CK="mw.teamAccessCode";
+async function loadTeamByCode(){
+  const m=document.getElementById('teamCodeMsg'),inp=document.getElementById('teamCodeIn');
+  let code=(inp.value||"").trim(); if(!code){try{code=sessionStorage.getItem(CK)||"";}catch(e){}} if(!code){m.textContent="Enter your access code.";return;}
+  m.textContent="Loading your team…";
+  try{const r=await fetch(SUBMIT_URL+"/team/thinking-styles",{headers:{"X-Access-Code":code},cache:"no-store"});const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.ok)throw new Error(r.status===401?"That access code was not recognised.":(j.error||("HTTP "+r.status)));
+    try{sessionStorage.setItem(CK,code);}catch(e){}
+    const reg=j.registry,tn={};(reg.teams||[]).forEach(z=>tn[z.id]=z.name);const org=(reg.organisation||{}).name||j.tenant;
+    COHORT=[];SELECTED=null;dashAutoLoaded=true;let n=0;
+    (reg.people||[]).forEach(p=>(p.results["thinking-styles"]||[]).forEach(f=>{const o=j.results[f];if(!o)return;o.name_as_entered=o.name;o.name=p.name;if(tn[p.team])o.team=tn[p.team];o.organisation=org;ingest(o);n++;}));
+    FILT.org=org;m.textContent="Loaded "+n+" Thinking Styles result"+(n===1?"":"s")+" for "+org+".";renderDash();
+  }catch(e){try{sessionStorage.removeItem(CK);}catch(x){}m.textContent=e.message;}
+}
 async function loadRepoResults(){
   const m=document.getElementById('repoMsg');
   if(!ghToken()){ setToken(); if(!ghToken()){m.textContent="No token set — click “GitHub token”.";return;} }
@@ -658,6 +680,7 @@ document.getElementById('clearCohort').addEventListener('click',()=>{COHORT=[];S
 document.getElementById('ghTokBtn').addEventListener('click',setToken);
 document.getElementById('loadHistoryBtn').addEventListener('click',()=>loadRepoHistory(false));
 document.getElementById('loadResultsBtn').addEventListener('click',loadRepoResults);
+document.getElementById('teamCodeBtn').addEventListener('click',loadTeamByCode);
 document.getElementById('loadNormingBtn').addEventListener('click',loadRepoNorming);
 function scoreAnswers(ans){const m={CS:0,AS:0,AR:0,CR:0};Object.values(ans||{}).forEach(ws=>(ws||[]).forEach(w=>{const s=WORD2STYLE[norm(w)];if(s)m[s]++;}));return scoreMarks(m);}
 function ingest(obj){

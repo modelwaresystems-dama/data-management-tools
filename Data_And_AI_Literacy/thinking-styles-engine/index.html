@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="version" content="1.6.1">
-<meta name="build" content="2026-12-02 13:17 SAST">
+<meta name="version" content="1.7.0">
+<meta name="build" content="2026-12-04 08:40 SAST">
 <meta name="mw-asset" content="true">
 <meta name="description" content="Modelware Thinking Styles Engine — Gregorc assessment, scoring, individual report and team/cohort dashboard.">
 <title>Thinking Styles Engine</title>
@@ -232,6 +232,7 @@
     <div class="card">
       <div class="grid2">
         <div class="field"><label class="fl" for="f-name">Your name</label><input class="txt" id="f-name" autocomplete="name" placeholder="Full name"></div>
+        <div class="field"><label class="fl" for="f-email">Work email <span style="font-weight:400;color:var(--ink-2)">(links your results across the Modelware assessments)</span></label><input class="txt" id="f-email" type="email" autocomplete="email" placeholder="name@company.com"></div>
         <div class="field"><label class="fl" for="f-age">Age group</label>
           <select class="txt" id="f-age"><option value="">Select…</option><option>Under 30</option><option>30 - 39</option><option>40 - 49</option><option>50 +</option></select></div>
         <div class="field"><label class="fl" for="f-role">Current data role</label>
@@ -242,7 +243,9 @@
             <option>A Specialist in one of the Knowledge Areas</option><option>Thought Leader</option></select></div>
         <div class="field"><label class="fl" for="f-team">Team <span style="font-weight:400;color:var(--ink-2)">(for team evaluation)</span></label><input class="txt" id="f-team" placeholder="Team name"></div>
         <div class="field"><label class="fl" for="f-org">Organisation <span style="font-weight:400;color:var(--ink-2)">(for team evaluation)</span></label><input class="txt" id="f-org" placeholder="Organisation"></div>
+        <div class="field"><label class="fl" for="f-cohort">Cohort code <span style="font-weight:400;color:var(--ink-2)">(from your facilitator, if you have one)</span></label><input class="txt" id="f-cohort" placeholder="e.g. DLK-2026-12"></div>
       </div>
+      <p style="font-size:.85rem;color:var(--ink-2);margin:10px 0 0">Your result is stored privately by Modelware Systems and shared with your team and organisation as part of a team thinking-styles profile.</p>
     </div>
 
     <h2 class="sec">The fifteen groups</h2>
@@ -442,7 +445,7 @@ document.getElementById('scoreBtn').addEventListener('click',()=>{
   const scores=scoreMarks(marks);
   const person={
     name:val('f-name')||"(unnamed)",age_group:val('f-age'),role:val('f-role'),
-    pinnacle:val('f-pinnacle'),team:val('f-team'),organisation:val('f-org'),
+    pinnacle:val('f-pinnacle'),team:val('f-team'),organisation:val('f-org'),email:val('f-email').toLowerCase(),cohort:val('f-cohort'),
     timestamp:new Date().toISOString(),scores,marks,total_marks:30,complete:true,
     dominant:STYLE_ORDER.reduce((a,b)=>scores[b]>scores[a]?b:a,"CS"),
     instrument:"Modelware Thinking Styles (Gregorc)",app_version:V
@@ -605,6 +608,13 @@ async function onSave(p){
   dl.addEventListener('click',()=>exportJSON(p));
   msg.appendChild(document.createElement('br')); msg.appendChild(dl);
 }
+/* v1.7.0: organisation registries (Ontology/tenants/<id>/people.json) give each result file its person's registered name, team and organisation */
+async function loadRegistries(){ const map={}; try{
+  const t=await ghGet("Data_And_AI_Literacy/Ontology/tenants/tenants.json",true);
+  for(const x of (t.tenants||[])){ try{ const r=await ghGet("Data_And_AI_Literacy/Ontology/tenants/"+x.id+"/people.json",true);
+    const tn={}; (r.teams||[]).forEach(z=>tn[z.id]=z.name);
+    (r.people||[]).forEach(p=>((p.results||{})["thinking-styles"]||[]).forEach(f=>{ map[f]={name:p.name,team:tn[p.team]||"",org:(r.organisation||{}).name||x.name}; }));
+  }catch(e){} } }catch(e){} return map; }
 async function loadRepoResults(){
   const m=document.getElementById('repoMsg');
   if(!ghToken()){ setToken(); if(!ghToken()){m.textContent="No token set — click “GitHub token”.";return;} }
@@ -613,8 +623,11 @@ async function loadRepoResults(){
     const list=await ghGet(GH.resultsDir,false);
     const files=(Array.isArray(list)?list:[]).filter(f=>f.type==="file"&&/\.json$/i.test(f.name));
     if(!files.length){ m.textContent="No saved results in the repo yet."; return; }
-    let n=0; for(const f of files){ try{ ingest(await ghGet(GH.resultsDir+"/"+f.name,true)); n++; }catch(e){} }
-    m.textContent="Loaded "+n+" saved result"+(n===1?"":"s")+" from the repo."; renderDash();
+    const canon=await loadRegistries();
+    let n=0,c=0; for(const f of files){ try{ const o=await ghGet(GH.resultsDir+"/"+f.name,true); const k=canon[f.name];
+      if(k&&o&&!Array.isArray(o)&&!o.records){ o.name_as_entered=o.name; o.name=k.name; if(k.team)o.team=k.team; o.organisation=k.org; c++; }
+      ingest(o); n++; }catch(e){} }
+    m.textContent="Loaded "+n+" saved result"+(n===1?"":"s")+" from the repo"+(c?" ("+c+" matched to an organisation registry: names, teams and organisations shown as registered)":"")+"."; renderDash();
   }catch(e){ m.textContent="Couldn’t read results: "+e.message; }
 }
 async function loadRepoFile(path,label,silent){

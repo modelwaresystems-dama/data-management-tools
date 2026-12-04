@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.23.1">
-<meta name="build-timestamp" content="2026-11-13 16:26 SAST">
+<meta name="version" content="3.24.0">
+<meta name="build-timestamp" content="2026-12-04 08:38 SAST">
 <title>Capability Pilot — CA&amp;I</title>
 <style>
 :root{
@@ -2060,20 +2060,17 @@ const ASSESS_ENGINES=[
   {dir:'Data_And_AI_Literacy/strengths-engine/results', kind:'strengths', flag:'SF'},
   {dir:'Data_And_AI_Literacy/pdmma-viewer/results', kind:'pdmma', flag:'PD'}
 ];
-/* ---- PDMMA: M-scale ranks + per-KA mode rollup + KA crosswalk to pilot caps (1:1 M-levels) ---- */
-const PDMMA_RANK={Incomplete:-1,Unaware:0,Aware:1,Knowledgeable:2,Resource:3,Translator:4,Influencer:5};
-const PDMMA_ABBR2CAP={DM:'MOD',DII:'DE',DWBI:'BI',BD:'AI'};  /* same DMBOK KA, different abbr in the two systems */
-function pdmmaMode(list,key){ const v=list.map(x=>PDMMA_RANK[x[key]]).filter(n=>n!=null&&n>=0); if(!v.length)return -1; const c={}; v.forEach(n=>c[n]=(c[n]||0)+1); return +Object.keys(c).sort((a,b)=>c[b]-c[a])[0]; }
-function pdmmaCapId(kaName,meta){ const m=(meta&&meta[kaName])||{}; const ab=m.abbr;
-  if(ab&&PDMMA_ABBR2CAP[ab]) return PDMMA_ABBR2CAP[ab];
-  if(ab&&CAPBY[ab]) return ab;
-  const nz=s=>String(s||'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,'');
-  const want=nz(kaName); const hit=(CAP_CATALOG||[]).find(c=>nz(c.name)===want); return hit?hit.id:null;
-}
 async function syncAssessmentResults(){
   if(!ghToken()) return {ok:false};
   const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
   const byKey={}; (ENTERED.people||[]).forEach(p=>{ if(p.alias)byKey[norm(p.alias)]=p; if(p.email)byKey[norm(p.email)]=p; });
+  /* v3.24.0: the tenant's people registry (tenants/<id>/people.json) ties each person's result files and name variants together */
+  try{ const rr=await fetch(ghPathUrl(GH.base+'/tenants/'+activeTenantId()+'/people.json',true),{headers:ghHeaders(true),cache:'no-store'});
+    if(rr.ok){ const reg=JSON.parse(await rr.text());
+      (reg.people||[]).forEach(r=>{ const keys=[r.name,r.email,...(r.aliases||[])].map(norm).filter(Boolean);
+        const p=(ENTERED.people||[]).find(x=>(r.pilotId&&x.id===r.pilotId))||keys.map(k=>byKey[k]).find(Boolean); if(!p) return;
+        keys.forEach(k=>{ byKey[k]=p; });
+        Object.values(r.results||{}).flat().forEach(f=>{ byKey[norm(String(f).replace(/\.json$/i,''))]=p; }); }); } }catch(e){}
   let ts=0,sf=0,pd=0; const unmatched=[];
   for(const eng of ASSESS_ENGINES){
     let list; try{ const r=await fetch(ghPathUrl(eng.dir,true),{headers:ghHeaders(false),cache:'no-store'}); if(!r.ok) continue; list=await r.json(); }catch(e){ continue; }
@@ -2082,18 +2079,21 @@ async function syncAssessmentResults(){
       if(f.type!=='file'||!/\.json$/i.test(f.name)) continue;
       let res; try{ const rr=await fetch(ghPathUrl(eng.dir+'/'+f.name,true),{headers:ghHeaders(true),cache:'no-store'}); res=JSON.parse(await rr.text()); }catch(e){ continue; }
       const fromName=f.name.replace(/\.json$/i,'').replace(/[_\s-]*\d{4}-\d{2}-\d{2}.*$/,'').replace(/[_-]+/g,' ');
-      const cand=[res.email,res.name,(res.learner&&res.learner.name),fromName].map(norm).filter(Boolean);
+      const cand=[norm(f.name.replace(/\.json$/i,'')),...[res.email,(res.learner&&res.learner.email),res.name,(res.learner&&res.learner.name),fromName].map(norm)].filter(Boolean);
       let person=null; for(const c of cand){ if(byKey[c]){ person=byKey[c]; break; } }
       if(!person){ unmatched.push(f.name); continue; }
       person.assessments=person.assessments||{};
       if(eng.kind==='thinking'&&res.scores){ person.thinking={CS:res.scores.CS,AS:res.scores.AS,AR:res.scores.AR,CR:res.scores.CR,dominant:res.dominant||''}; person.assessments.TS='complete'; ts++; }
       else if(eng.kind==='strengths'&&Array.isArray(res.ranking)){ person.strengths=res.ranking.map(x=>({rank:x.rank,theme:x.theme,domain:x.domain})); person.assessments.SF='complete'; sf++; }
-      else if(eng.kind==='pdmma'&&Array.isArray(res.rows)){
-        const meta=res.ka_meta||{}; const byKA={}; res.rows.forEach(x=>{ (byKA[x.ka]=byKA[x.ka]||[]).push(x); });
+      else if(eng.kind==='pdmma'&&res.schema==='pdmma-collect/1.0.0'&&Array.isArray(res.assessment)){
+        /* v3.24.0: PDMMA results are pdmma-collect/1.0.0 only. Acquired = mode of the rated deliverable levels per KA (matched by ontology oid).
+           Required/Desired are left unset (-1): required levels are agreed with each manager, not taken from the instrument's reference data. */
+        const oidByKa={}; (res.maturityRollup||[]).forEach(k=>{ oidByKa[k.kaId]=k.oid; });
+        const byOid={}; res.assessment.forEach(a=>{ const o=oidByKa[a.kaId]; if(o&&a.currentLevel!=null&&a.currentLevel>=0)(byOid[o]=byOid[o]||[]).push(a.currentLevel); });
         const byCap={}; const pdUnmatched=[];
-        Object.keys(byKA).forEach(kaName=>{ const lst=byKA[kaName]; const A=pdmmaMode(lst,'A'),R=pdmmaMode(lst,'R'),D=pdmmaMode(lst,'D');
-          const cid=pdmmaCapId(kaName,meta);
-          if(cid){ byCap[cid]={A,R,D}; } else if(A>=0||R>=0||D>=0){ pdUnmatched.push((meta[kaName]||{}).abbr||kaName); } });
+        Object.keys(byOid).forEach(oid=>{ const v=byOid[oid],c={}; v.forEach(n=>c[n]=(c[n]||0)+1); const A=+Object.keys(c).sort((a,b)=>c[b]-c[a]||b-a)[0];
+          const hit=(CAP_CATALOG||[]).find(x=>x.oid===oid);
+          if(hit){ byCap[hit.id]={A,R:-1,D:-1}; } else { pdUnmatched.push(oid); } });
         person.pdmma={byCap,unmatched:pdUnmatched}; person.assessments.DMMA='complete'; pd++;
         /* PDMMA is the self-assessment → fill the self-reported level (Acquired, 1:1 M-level, conf 3); always sync */
         person.caps=person.caps||{};
@@ -2112,8 +2112,8 @@ async function ghLoadCohort(silent){
     const d=JSON.parse(await r.text());
     if(d&&d.roles&&d.people){ ENTERED={caps:d.caps||DEFAULT_CAPS.slice(),roles:d.roles,people:d.people,strategy:d.strategy||defaultStrategy()}; rebuildCaps(); persist(); renderCohortEditor(); renderStrategy(); setSource('entered');
       let _sy=null; try{ _sy=await syncAssessmentResults(); }catch(e){}
-      if(_sy&&_sy.ok&&(_sy.ts||_sy.sf)){ persist(); renderCohortEditor(); renderStrategy(); if(typeof refreshAll==='function')refreshAll(); }
-      if(!silent){ let _m='Loaded '+activeTenantName()+' from the private repo.'; if(_sy&&_sy.ok&&(_sy.ts||_sy.sf))_m+=' · synced '+_sy.ts+' Thinking Styles + '+_sy.sf+' Strengths from the engines (“Save to GitHub” to persist)'; ghMsg(_m,'ok'); } return true; }
+      if(_sy&&_sy.ok&&(_sy.ts||_sy.sf||_sy.pd)){ persist(); renderCohortEditor(); renderStrategy(); if(typeof refreshAll==='function')refreshAll(); }
+      if(!silent){ let _m='Loaded '+activeTenantName()+' from the private repo.'; if(_sy&&_sy.ok&&(_sy.ts||_sy.sf||_sy.pd))_m+=' · synced '+_sy.ts+' Thinking Styles + '+_sy.sf+' Strengths + '+_sy.pd+' PDMMA from the engines (“Save to GitHub” to persist)'; ghMsg(_m,'ok'); } return true; }
     if(!silent) ghMsg('That file has no roles/people.','bad'); return false;
   }catch(e){ if(!silent) ghMsg('Load error: '+e.message,'bad'); return false; }
 }

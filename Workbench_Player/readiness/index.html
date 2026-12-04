@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.2.1">
-<meta name="build" content="2026-12-04 05:56 SAST">
+<meta name="version" content="2.3.0">
+<meta name="build" content="2026-12-04 06:08 SAST">
 <title>Course Readiness · Workbench</title>
 <style>
   :root{
@@ -169,6 +169,7 @@ var COHORTS = {};       // className -> {courseid, groupid, groupname}
 var COURSES = {};       // courseid -> fullname
 var CUR = null;         // {className, courseid, groupid, groupname, course, event, start, end}
 var ENROLLED = {};      // email(lower) -> {name, firstaccess}  (members of the selected group)
+var OVERRIDES = {};     // email(lower) -> {first,last}  manual name edits (local + repo)
 var INVITE = null;      // {eventId, subject, start, end, invitees[], counts}
 var EVENTS = [];        // candidate calendar events for the picker
 var backendLive = false;
@@ -192,6 +193,10 @@ async function init(){
     var cs = await getJSON(cfg().moodleApi+'?fn=courses');
     (Array.isArray(cs)?cs:(cs.courses||[])).forEach(function(c){ COURSES[String(c.id)]=(c.fullname||'').replace(/&amp;/g,'&'); });
   }catch(e){ log('Course names unavailable: '+e.message); }
+  // name overrides: repo (shared) merged with local edits (local wins)
+  OVERRIDES={};
+  try{ OVERRIDES = (await getJSON(assetUrl('readiness/name-overrides.json'))) || {}; }catch(e){ /* none yet */ }
+  var _lo=localNames(); Object.keys(_lo).forEach(function(k){ OVERRIDES[k]=_lo[k]; });
   // populate cohort dropdown, newest first
   var sel=document.getElementById('cohortSel');
   var keys=Object.keys(COHORTS).sort(function(a,b){ return cohortDate(b).localeCompare(cohortDate(a)); });
@@ -279,12 +284,53 @@ function renderTarget(){
 }
 function learners(){ return (INVITE?INVITE.invitees:[]).filter(function(i){ return !i.staff; }); }
 function hasEnrol(){ return Object.keys(ENROLLED).length>0; }
-// Prefer the real Moodle name (for people already in the group) over the Teams-invite name,
-// which is often just the email for external attendees.
-function dispName(inv){ var e=ENROLLED[norm(inv.email)]; return (e && e.name && e.name.trim()) ? e.name.trim() : (inv.name||inv.email); }
-function nameCell(dn){ return (dn.indexOf('@')>=0)
-  ? '<span style="color:var(--warn)" title="No real name on file yet — you’ll enter it when enrolling">'+esc(dn)+'</span> <span style="font-size:10px;color:var(--warn)">⚠ name needed</span>'
-  : esc(dn); }
+function localNames(){ try{ return JSON.parse(localStorage.getItem('ds_readiness_names')||'{}'); }catch(e){ return {}; } }
+// Best name: enrolled Moodle name > manual override > invite display name > email.
+function resolveName(inv){
+  var e=norm(inv.email), en=ENROLLED[e];
+  if(en && en.name && en.name.indexOf('@')<0 && en.name.trim()){ var t=en.name.trim().split(/\s+/); return {first:t[0]||'', last:t.slice(1).join(' '), full:en.name.trim(), src:'moodle'}; }
+  var ov=OVERRIDES[e];
+  if(ov && (ov.first||ov.last)){ return {first:ov.first||'', last:ov.last||'', full:((ov.first||'')+' '+(ov.last||'')).trim(), src:'override'}; }
+  var pn=parseName(inv.name||'');
+  if(pn.first) return {first:pn.first, last:pn.last, full:(pn.first+' '+pn.last).trim(), src:'invite'};
+  return {first:'', last:'', full:(inv.name||inv.email), src:'none'};
+}
+function dispName(inv){ return resolveName(inv).full; }
+function nameCell(inv){ var r=resolveName(inv);
+  var edit=' <span class="editname" data-email="'+esc(inv.email)+'" title="Edit name" style="cursor:pointer;color:var(--blue);margin-left:4px">✎</span>';
+  if(r.src==='none') return '<span style="color:var(--warn)">'+esc(r.full)+'</span> <span style="font-size:10px;color:var(--warn)">⚠ name needed</span>'+edit;
+  return esc(r.full)+edit;
+}
+async function ghWriteJSON(relPath, obj, message){
+  var g; try{ g=JSON.parse(localStorage.getItem('ds_gh_cfg')||'{}'); }catch(e){ g={}; }
+  var owner=g.owner||'modelwaresystems-dama', repo=g.repo||'modelware_app_storage', branch=g.branch||'main', token=g.token||ghToken();
+  if(!token) throw new Error('no GitHub token');
+  var api='https://api.github.com/repos/'+owner+'/'+repo+'/contents/Workbench_Player/data/'+relPath;
+  var hdr={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+  var sha=null; var gr=await fetch(api+'?ref='+encodeURIComponent(branch),{headers:hdr}); if(gr.ok){ var gj=await gr.json(); sha=gj.sha; }
+  var content=btoa(unescape(encodeURIComponent(JSON.stringify(obj,null,2))));
+  var body={message:message||'update',content:content,branch:branch}; if(sha) body.sha=sha;
+  var pr=await fetch(api,{method:'PUT',headers:Object.assign({'Content-Type':'application/json'},hdr),body:JSON.stringify(body)});
+  if(!pr.ok){ var t=await pr.text().catch(function(){return'';}); throw new Error('github '+pr.status+' '+t.slice(0,120)); }
+  return true;
+}
+async function saveOverridesRepo(){ try{ await ghWriteJSON('readiness/name-overrides.json', OVERRIDES, 'readiness: update name overrides'); return true; }catch(e){ log('Name repo-sync skipped: '+e.message); return false; } }
+function editNameDialog(inv){
+  var cur=OVERRIDES[norm(inv.email)]||parseName(inv.name||'');
+  openModal('Edit name',
+    '<p style="margin:0 0 8px;font-size:13.5px;color:var(--muted)">Set the real name for <b>'+esc(inv.email)+'</b>. Shown on the board, used in reminder emails, and pre-filled when you enrol them.</p>'+
+    '<label>First name</label><input id="nF" value="'+esc(cur.first||'')+'">'+
+    '<label>Last name</label><input id="nL" value="'+esc(cur.last||'')+'">',
+    '<span></span><div style="display:flex;gap:8px"><button class="b-act" id="nNo">Cancel</button><button class="b-go" id="nGo">Save name</button></div>');
+  document.getElementById('nNo').onclick=closeModal;
+  document.getElementById('nGo').onclick=function(){ var g=this; var f=document.getElementById('nF').value.trim(), l=document.getElementById('nL').value.trim();
+    if(!f||!l){ alert('Enter both first and last name.'); return; }
+    OVERRIDES[norm(inv.email)]={first:f,last:l};
+    var lo=localNames(); lo[norm(inv.email)]={first:f,last:l}; localStorage.setItem('ds_readiness_names',JSON.stringify(lo));
+    render(); g.disabled=true; g.textContent='Saving…';
+    saveOverridesRepo().then(function(ok){ log('Name set for '+inv.email+': '+f+' '+l+(ok?' (synced to repo)':' (saved locally)')+'.'); closeModal(); });
+  };
+}
 
 function render(){
   renderTarget();
@@ -318,7 +364,7 @@ function render(){
     if(hasEnrol()&&!en) acts.push('<button class="b-act b-sm" data-act="enrol-mail" data-email="'+esc(inv.email)+'">Remind: enrol</button>');
     if(hasEnrol()&&!en) acts.push('<button class="b-go b-sm" data-act="add-moodle" data-email="'+esc(inv.email)+'">Add to group</button>');
     var tr=document.createElement('tr');
-    tr.innerHTML='<td>'+nameCell(dispName(inv))+'<div style="font-size:11px;color:var(--muted)">'+esc(inv.email)+'</div></td>'+
+    tr.innerHTML='<td>'+nameCell(inv)+'<div style="font-size:11px;color:var(--muted)">'+esc(inv.email)+'</div></td>'+
       '<td>'+esc(inv.org||'—')+'</td><td>'+statusPill(inv)+'</td><td>'+groupPill(inv)+'</td><td>'+readyPill(inv)+'</td>'+
       '<td><div class="rowacts">'+(acts.join('')||'<span style="color:var(--muted);font-size:12px">—</span>')+'</div></td>';
     tb.appendChild(tr);
@@ -335,7 +381,8 @@ function render(){
 }
 
 /* ---------- drafts + writes ---------- */
-function fill(t,inv){ return t.replace(/{{name}}/g,(inv.name||'there').split(' ')[0]).replace(/{{course}}/g,(CUR&&CUR.course)||'the course').replace(/{{dates}}/g,datesLabel()).replace(/{{startdate}}/g,cohortDate(CUR&&CUR.className)||datesLabel()); }
+function fill(t,inv){ var r=resolveName(inv); var first=r.first||(r.full||'there').split(' ')[0]||'there';
+  return t.replace(/{{name}}/g,first).replace(/{{course}}/g,(CUR&&CUR.course)||'the course').replace(/{{dates}}/g,datesLabel()).replace(/{{startdate}}/g,cohortDate(CUR&&CUR.className)||datesLabel()); }
 function scopeLine(){ return '<div class="scope">Target: '+esc(CUR.course)+' · group <b>'+esc(CUR.groupname)+'</b> ('+esc(CUR.groupid)+')</div>'; }
 function openModal(t,b,f){ document.getElementById('mTitle').textContent=t; document.getElementById('mBody').innerHTML=b; document.getElementById('mFoot').innerHTML=f; document.getElementById('ov').classList.add('on'); }
 function closeModal(){ document.getElementById('ov').classList.remove('on'); }
@@ -372,7 +419,7 @@ async function addToMoodle(inv, first, last, username){
 }
 // Dialog that captures the REAL first+last name before creating a Moodle account. Never fabricates.
 function enrolDialog(inv){
-  var pn=parseName(inv.name);
+  var pn=OVERRIDES[norm(inv.email)]||parseName(inv.name);
   var body=scopeLine()+
     '<p style="margin:0 0 8px;font-size:13.5px;color:var(--muted)">Enrol <b>'+esc(inv.email)+'</b> into <b>'+esc(CUR.course)+'</b>, group <b>'+esc(CUR.groupname)+'</b>. If they already have a Moodle account the name below is ignored and they\'re just added to the group; if not, a new account is created with exactly these fields.</p>'+
     '<label>First name</label><input id="eF" value="'+esc(pn.first)+'" placeholder="e.g. Mlondi">'+
@@ -394,6 +441,7 @@ function enrolDialog(inv){
 async function addToInvite(email,name){ var r=await fetch(cfg().graphApi+'/invite-add',{method:'POST',headers:authHeaders(true),body:JSON.stringify({eventId:CUR.event,mailbox:cfg().mailbox,email:email,name:name})}); if(!r.ok){var t=await r.text().catch(function(){return'';});throw new Error(r.status+' '+t.slice(0,140));} return true; }
 
 document.getElementById('rows').addEventListener('click',function(e){
+  var en=e.target.closest('.editname'); if(en && CUR){ var em=en.getAttribute('data-email'); var invx=learners().find(function(i){return i.email===em;}); if(invx) editNameDialog(invx); return; }
   var b=e.target.closest('button[data-act]'); if(!b||!CUR) return;
   var email=b.getAttribute('data-email'); var inv=learners().find(function(i){return i.email===email;})||{email:email,name:b.getAttribute('data-name')||email};
   var act=b.getAttribute('data-act');

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.30.0">
+<meta name="version" content="1.30.2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -494,7 +494,8 @@ let H = null; // {phase,qi,players:Map,answers:Map,counts,startTs,endsAt,timer}
 let P = null; // last state object from host
 let pTimer=null, myPick=null, myAnsweredQi=-1, myLog={};
 let CONN_WAS_DOWN=false;   // participant connection-drop tracking for the reconnect banner
-let REJOIN_PENDING=false, REJOIN_QKEY=null, REJOIN_LOG=null;   // on rejoin, remember answers from the quiz we dropped from
+let CONN_DEBOUNCE=null, WAKE_LOCK=null;   // debounce brief blips; hold a screen wake lock so the quiz tab isn't suspended
+let REJOIN_PENDING=false, REJOIN_QKEY=null, REJOIN_LOG=null, CUR_QKEY=null;   // on rejoin, remember answers from the quiz we dropped from; CUR_QKEY = the live quiz, so answers aren't carried into the next one
 function quizKeyOf(s){ return s ? (s.plan ? ("plan"+s.plan.idx) : ("q:"+(s.title||""))) : ""; }   // identifies the quiz so restored answers aren't applied to a different quiz
 
 /* ---------- utils ---------- */
@@ -1765,17 +1766,30 @@ function wirePlayerConnection(){
       if(role!=="player") return;
       var s=st&&st.current;
       if(s==="connected"){
-        if(CONN_WAS_DOWN){ CONN_WAS_DOWN=false; showConnBanner("ok","✓ Reconnected", false); setTimeout(hideConnBanner,2500);
-          try{ chBase.presence.enter({name:myName}); }catch(e){}
-          try{ renderPlayer(); }catch(e){} }
+        var wasDown = CONN_WAS_DOWN || !!CONN_DEBOUNCE;
+        if(CONN_DEBOUNCE){ clearTimeout(CONN_DEBOUNCE); CONN_DEBOUNCE=null; }
+        if(CONN_WAS_DOWN){ CONN_WAS_DOWN=false; showConnBanner("ok","✓ Reconnected", false); setTimeout(hideConnBanner,2500); }
+        if(wasDown){ try{ chBase.presence.enter({name:myName}); }catch(e){} try{ renderPlayer(); }catch(e){} }   // resync the screen after any drop
       } else if(s==="disconnected"||s==="suspended"){
-        CONN_WAS_DOWN=true; showConnBanner("warn","⚠ Connection lost — reconnecting…", true);
+        // Ignore quick blips (phone screen lock / tab suspend) — only warn if it stays down ~2.5s.
+        if(!CONN_DEBOUNCE && !CONN_WAS_DOWN){ CONN_DEBOUNCE=setTimeout(function(){ CONN_DEBOUNCE=null; CONN_WAS_DOWN=true; showConnBanner("warn","⚠ Connection lost — reconnecting…", true); }, 2500); }
       } else if(s==="failed"||s==="closed"){
+        if(CONN_DEBOUNCE){ clearTimeout(CONN_DEBOUNCE); CONN_DEBOUNCE=null; }
         CONN_WAS_DOWN=true; showConnBanner("bad","✗ Connection lost — tap Rejoin", true);
       }
     });
   }catch(e){ dlog("wireConn err",(e&&e.message)||e); }
 }
+/* Keep the phone screen awake during the quiz so the tab isn't suspended (the main cause of mid-quiz drops on good wifi). */
+async function acquireWakeLock(){
+  try{
+    if(("wakeLock" in navigator) && document.visibilityState==="visible" && role==="player"){
+      WAKE_LOCK = await navigator.wakeLock.request("screen");
+      WAKE_LOCK.addEventListener("release", function(){ WAKE_LOCK=null; });
+    }
+  }catch(e){ dlog("wakelock",(e&&e.message)||e); }
+}
+document.addEventListener("visibilitychange", function(){ if(document.visibilityState==="visible" && role==="player"){ acquireWakeLock(); } });
 /* ---------- auto-update: reload a participant onto the newest deployed version (beats GitHub Pages / mobile caching) ---------- */
 let VERSION_WATCH=null;
 function startVersionWatch(){
@@ -1806,7 +1820,7 @@ function applyVersionReload(latest){
 function startPlayer(){
   if(liveUnconfigured()){ mount.innerHTML=`<div class="center"><div class="card"><h1>Not connected</h1><p class="sub">The realtime backend isn't configured yet (tokenUrl missing in app-config.js).</p></div></div>`; return; }
   connect();
-  wirePlayerConnection(); ensureRejoinFab(); startVersionWatch();
+  wirePlayerConnection(); ensureRejoinFab(); startVersionWatch(); acquireWakeLock();
   codePill.hidden=false; codePill.textContent="Room "+room;
   rolePill.hidden=false; rolePill.textContent="You · "+myName;
   chBase.presence.enter({name:myName});
@@ -1823,7 +1837,9 @@ function startPlayer(){
 }
 function onState(s){
  try{
-  if(REJOIN_PENDING){ if(quizKeyOf(s)===REJOIN_QKEY){ myLog=REJOIN_LOG||{}; } REJOIN_PENDING=false; REJOIN_QKEY=null; REJOIN_LOG=null; }   // adopt answers only if it's the same quiz we dropped from
+  var _qk=quizKeyOf(s);
+  if(REJOIN_PENDING){ if(_qk===REJOIN_QKEY){ myLog=REJOIN_LOG||{}; } REJOIN_PENDING=false; REJOIN_QKEY=null; REJOIN_LOG=null; CUR_QKEY=_qk; }   // adopt answers only if it's the same quiz we dropped from
+  else if(_qk && _qk!==CUR_QKEY){ CUR_QKEY=_qk; myLog={}; myPick=null; myAnsweredQi=-1; }   // moved to a DIFFERENT quiz -> drop the previous quiz's answers so its q1 (qi 0) doesn't make the new quiz's q1 show as already-locked
   dlog("STATE phase="+s.phase+" qi="+s.qi+(P?(" (was "+P.phase+"/"+P.qi+")"):" (first)"));
   const changedPhase = !P || P.phase!==s.phase || P.qi!==s.qi;
   P=s;

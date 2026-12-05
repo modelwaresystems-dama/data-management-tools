@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.0.0">
+<meta name="version" content="1.1.0">
 <meta name="build-date" content="2026-12-05">
 <title>Fluency Validator</title>
 <style>
@@ -45,7 +45,7 @@ document.getElementById('modelVer').textContent=MODEL.version;
 const KEY='fluency-validator-item';
 const blank=()=>({id:'FV-'+Date.now().toString(36).toUpperCase(),created:new Date().toISOString(),updated:null,
  brief:{title:'',author:'',content_type:'dmbok-chapter',scope:'',purpose:'',persona:'PRO',journey_stage:'',desired_outcome:'',channel:'',authority:'',risk:'medium',voice_context:'',voice_profile:false,reviewer:''},
- target:{E:3,M:4,F:4,rationale:''},achieved:{E:0,M:0,F:0},scores:{},gates:{},diag:{},notes:''});
+ target:{E:3,M:4,F:4,rationale:'',approved_by:'',approved_at:null},achieved:{E:0,M:0,F:0},scores:{},gates:{},diag:{},notes:''});
 let item=JSON.parse(localStorage.getItem(KEY)||'null')||blank(), tab='brief';
 const save=()=>{item.updated=new Date().toISOString();localStorage.setItem(KEY,JSON.stringify(item))};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -57,9 +57,9 @@ function suggest(){const b=item.brief;const ct=MODEL.default_targets.filter(d=>d
  let d=ct.find(x=>b.scope&&x.scope.toLowerCase().includes(b.scope.toLowerCase()))||ct[0];if(!d)return;
  const m=d.target.match(/E(\d)-M(\d)-F(\d)/);item.target.E=+m[1];item.target.M=+m[2];item.target.F=+m[3];
  if(b.risk==='high'&&item.target.M<4)item.target.M++;
- item.target.rationale=`Default for ${d.content_type} (${d.scope}), persona ${d.persona}`+(b.risk==='high'?'; Mastery raised one level for high risk':'')+'. Adjust each axis for this persona and outcome.';save();render()}
+ item.target.approved_by='';item.target.approved_at=null;item.target.rationale=`Default for ${d.content_type} (${d.scope}), persona ${d.persona}`+(b.risk==='high'?'; Mastery raised one level for high risk':'')+'. Adjust each axis for this persona and outcome.';save();render()}
 function axisCard(a){const n=MODEL.axes[a].name,l=LV[item.target[a]-1];return `<div class="ax"><small>${n}</small><div class="big">${a}${item.target[a]}</div>
- <select onchange="bind('target.${a}',+this.value);render()">${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.target[a])}</select>
+ <select onchange="bind('target.${a}',+this.value);bind('target.approved_by','');bind('target.approved_at',null);render()">${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.target[a])}</select>
  <div class="note" style="margin-top:6px">${esc(l[a])}</div><div class="note">Driven by: ${MODEL.axes[a].target_driven_by.join(', ')}</div></div>`}
 function vBrief(){const b=item.brief,types=[...new Set(MODEL.default_targets.map(d=>d.content_type))];
  const f=(k,l,inner)=>`<div><label>${l}</label>${inner}</div>`;
@@ -78,9 +78,17 @@ function vBrief(){const b=item.brief,types=[...new Set(MODEL.default_targets.map
  <section class="card"><h2>Target Fluency profile <span class="badge" style="font-size:14px">${prof(item.target)}</span></h2>
  <p class="note">Higher is not better. Choose the level the purpose needs; axes are never averaged.</p><button onclick="suggest()">Suggest from content type</button>
  <div class="profile" style="margin-top:10px">${['E','M','F'].map(axisCard).join('')}</div>
- <div style="margin-top:10px"><label>Rationale (one line per axis)</label><textarea oninput="bind('target.rationale',this.value)">${esc(item.target.rationale)}</textarea></div></section>`}
+ <div style="margin-top:10px"><label>Rationale (one line per axis)</label><textarea oninput="bind('target.rationale',this.value)">${esc(item.target.rationale)}</textarea></div>
+ <div class="grid" style="margin-top:10px"><div><label>Target approved by (accountable author)</label><input value="${esc(item.target.approved_by)}" oninput="bind('target.approved_by',this.value);bind('target.approved_at',this.value?new Date().toISOString():null)"></div>
+ <div><label>Approved at</label><input disabled value="${esc(item.target.approved_at||'')}"></div></div>
+ <p class="note">${missingPrereqs().length?'<span class="miss">Validation stays locked until: '+missingPrereqs().map(esc).join(', ')+'</span>':'<span class="met">Brief complete and target approved. Validation is unlocked.</span>'}</p></section>`}
 function scoreRow(c){const v=item.scores[c.id];return `<tr><td>${esc(c.text)}</td><td class="s sc">${[0,1,2,3,4].map(n=>`<button class="${v===n?'on':''}" onclick="bind('scores.${c.id}',${n});render()">${n}</button>`).join('')}</td></tr>`}
-function vScore(){const dims=MODEL.dimensions.filter(d=>d.id!=='V'||item.brief.voice_profile);
+function missingPrereqs(){const b=item.brief,t=item.target,m=[];
+ if(!b.title)m.push('Content title');if(!b.author)m.push('Author');if(!b.purpose)m.push('Purpose');if(!b.persona)m.push('Primary persona');
+ if(!b.journey_stage)m.push('Journey / learning stage');if(!(b.desired_outcome||'').trim())m.push('Desired outcome');
+ if(!(t.rationale||'').trim())m.push('Target rationale');if(!t.approved_by)m.push('Target approved by the accountable author');return m}
+function blocker(){const m=missingPrereqs();return m.length?`<section class="card" style="border-left:4px solid var(--bad)"><h2>Validation is blocked</h2><p>The Fluency Brief and an approved target come first. A reviewer must not infer the target from the finished content. Still missing:</p><ul>${m.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul><button class="pri" onclick="tab='brief';render()">Complete the brief</button></section>`:''}
+function vScore(){if(missingPrereqs().length)return blocker();const dims=MODEL.dimensions.filter(d=>d.id!=='V'||item.brief.voice_profile);
  return `<section class="card"><h2>Achieved level per axis</h2><p class="note">Quote the passage that sets the level. Target ${prof(item.target)}.</p><div class="profile">${['E','M','F'].map(a=>{const ok=item.achieved[a]==item.target[a];
  return `<div class="ax"><small>${MODEL.axes[a].name} · target ${a}${item.target[a]}</small><select onchange="bind('achieved.${a}',+this.value);render()"><option value="0">not assessed</option>${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.achieved[a])}</select>
  <div style="margin-top:6px">${item.achieved[a]?(ok?'<span class="met">Meets target</span>':`<span class="miss">${item.achieved[a]>item.target[a]?'Above target (over-complex for purpose)':'Below target'}</span>`):''}</div></div>`}).join('')}</div></section>
@@ -97,7 +105,7 @@ function compute(){const useV=item.brief.voice_profile;const dims=MODEL.dimensio
  const weak=(per.M&&per.M.pct<75)||(per.F&&per.F.pct<75);let decision;
  if(gateHit)decision='Escalate';else if(total>=85&&misses===0)decision='Pass';else if(total>=75&&misses<=1&&!weak)decision='Conditional';else decision='Rework';
  return {total,per,axes,misses,gateHit,decision,complete,useV}}
-function vResult(){const r=compute(),ach={E:item.achieved.E||'?',M:item.achieved.M||'?',F:item.achieved.F||'?'};
+function vResult(){if(missingPrereqs().length)return blocker();const r=compute(),ach={E:item.achieved.E||'?',M:item.achieved.M||'?',F:item.achieved.F||'?'};
  return `<section class="card"><h2>Decision <span class="pill ${r.decision}">${r.decision}</span></h2>
  ${r.complete?'':'<p class="miss">Some criteria are not yet scored; the result is provisional.</p>'}
  <table><tr><th></th><th>Target</th><th>Achieved</th><th></th></tr>${r.axes.map(x=>`<tr><td>${MODEL.axes[x.a].name}</td><td>${x.a}${item.target[x.a]}</td><td>${x.a}${ach[x.a]}</td><td>${x.done?(x.met?'<span class="met">met</span>':'<span class="miss">missed</span>'):'<span class="muted">not assessed</span>'}</td></tr>`).join('')}</table>
@@ -117,7 +125,7 @@ function dl(name,text,type){const a=document.createElement('a');a.href=URL.creat
 function exportJSON(){const r=compute();dl(`${item.id}.fluency.json`,JSON.stringify({...item,result:r,app_version:document.querySelector('meta[name="version"]').content,model_version:MODEL.version,exported:new Date().toISOString()},null,1),'application/json')}
 function exportMD(){const r=compute(),b=item.brief;let s=`# Fluency review: ${b.title||item.id}\n\nAuthor: ${b.author} · Reviewer: ${b.reviewer} · ${new Date().toISOString().slice(0,10)} · Fluency Validator v${document.querySelector('meta[name="version"]').content}\n\n`;
  s+=`Content type: ${b.content_type} (${b.scope}) · Persona: ${B.primary_persona[b.persona]} · Purpose: ${b.purpose} · Stage: ${b.journey_stage} · Risk: ${b.risk}\n\nDesired outcome: ${b.desired_outcome}\n\n`;
- s+=`**Target ${prof(item.target)}**, achieved E${item.achieved.E||'?'}-M${item.achieved.M||'?'}-F${item.achieved.F||'?'}\n\nRationale: ${item.target.rationale}\n\n**Decision: ${r.decision}** (weighted ${r.total}/100)\n\n`;
+ s+=`**Target ${prof(item.target)}**, achieved E${item.achieved.E||'?'}-M${item.achieved.M||'?'}-F${item.achieved.F||'?'}\n\nRationale: ${item.target.rationale}\n\nTarget approved by: ${item.target.approved_by||'NOT APPROVED'} ${item.target.approved_at||''}\n\n**Decision: ${r.decision}** (weighted ${r.total}/100)\n\n`;
  Object.entries(r.per).forEach(([k,v])=>s+=`- ${MODEL.dimensions.find(d=>d.id==k).name}: ${v.pct}% (weight ${v.weight}%)\n`);
  const g=MODEL.non_compensable.filter((x,i)=>item.gates[i]);s+=`\nNon-compensable gates hit: ${g.length?g.join('; '):'none'}\n`;
  const d=MODEL.responsible_ai_diagnostic.signals.map((x,i)=>[x,item.diag[i]]).filter(x=>x[1]&&x[1]!=='none');s+=`\nResponsible-AI diagnostic: ${d.length?d.map(x=>x[0]+' ('+x[1]+')').join('; '):'no concerns'}\n\nNotes: ${item.notes}\n`;

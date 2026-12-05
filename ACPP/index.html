@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="4.50.0">
+<meta name="version" content="4.51.0">
 <title>ACPP Pipeline Board</title>
 <style>
   :root{--bg:#f3efe7;--surface:#fbf8f2;--surface2:#f0ebe0;--ink:#1d2229;--soft:#4c535d;--line:#ddd5c6;
@@ -156,6 +156,12 @@
 .nbguards{font-size:.76rem;color:var(--soft,#64748b);margin:3px 0}
 .nbk{font:700 .64rem var(--mono,ui-monospace,monospace);text-transform:uppercase;letter-spacing:.03em;color:#94a3b8;margin-right:4px}
 .nbnote{font-size:.72rem;color:#94a3b8;font-style:italic;margin-top:4px}
+/* ---- G6.5 Prose Quality (fluency + voice) ---- */
+.q65btn{margin:6px 8px 2px 0;font:600 .8rem var(--sans,inherit);border:1px solid #0e7490;color:#0e7490;background:transparent;border-radius:7px;padding:4px 10px;cursor:pointer}
+.q65btn.done{border-color:var(--good,#2e7d57);color:var(--good,#2e7d57)} .q65btn.bad{border-color:var(--bad,#c2410c);color:var(--bad,#c2410c)} .q65btn.sel{background:#0e7490;color:#fff}
+.fltarget{display:inline-block;margin:6px 8px 2px 0;font:700 .74rem var(--mono,monospace);border:1px dashed #0e7490;color:#0e7490;border-radius:7px;padding:3px 9px}
+.pqroll{border:1px solid var(--line,#d8d8d8);border-left:4px solid #0e7490;border-radius:8px;padding:9px 12px;margin:8px 0}
+.pqroll table{margin-top:6px}.pqmet{color:var(--good,#2e7d57);font-weight:700}.pqmiss{color:var(--bad,#c2410c);font-weight:700}
 /* ---- G2.5 Proposition Quality scorecard ---- */
 .qbadge{display:inline-block;font:700 .72rem var(--mono,monospace);border-radius:11px;padding:1px 8px;white-space:nowrap;vertical-align:middle}
 .qbadge.qa{background:color-mix(in srgb,var(--good,#2e7d57) 15%,transparent);color:var(--good,#2e7d57);border:1px solid var(--good,#2e7d57)}
@@ -775,6 +781,7 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
   var IMAGES={};      // section_id -> images.<SID>.json (image placements; data chat owns the data)
   var QUALITY={};     // section_id -> proposition_quality.<SID>.json (G2.5 scorecard; read-only, data chat owns it)
   var AQUALITY={};    // section_id -> argument_quality.<SID>.json (G3.5 node-wiring scorecard; read-only, data chat owns it)
+  var PQUALITY={};    // section_id -> prose_quality.<SID>.json (G6.5 Prose Quality: fluency E-M-F vs target + voice; written by acpp-prose-review)
   var METAPHORS=null; // metaphors.<proj>.json (per-project metaphor track), or legacy metaphors.json
   var METAPHORSFILE='metaphors.json'; // the file the Metaphor Track commits back to (per-project when one exists)
   var PUBCTRL=null;   // publication_control.json (baselines)
@@ -909,7 +916,7 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
   function hydrateFromCache(){/* caching removed: nothing is hydrated from local storage; data loads fresh from the repo */}
   // Load EVERYTHING fresh from the repo. No seed, no cache. The section list itself comes from sections.json.
   function ghRehydrate(overwrite){if(!ghConfigured())return Promise.resolve(0);var proj=PROJECTS[sel.value];if(!proj)return Promise.resolve(0);
-    ramClear(); RENDERREG={}; PEERREG={}; PRRUBRIC=null; IMAGES={}; QUALITY={}; AQUALITY={}; METAPHORS=null; METAPHORSFILE='metaphors.'+sel.value+'.json'; OUTLINES={}; var P=('acpp.'+sel.value+'.');
+    ramClear(); RENDERREG={}; PEERREG={}; PRRUBRIC=null; IMAGES={}; QUALITY={}; AQUALITY={}; PQUALITY={}; METAPHORS=null; METAPHORSFILE='metaphors.'+sel.value+'.json'; OUTLINES={}; var P=('acpp.'+sel.value+'.');
     function get(fn){return ghGetJson(GH.dir()+'/'+fn);}  // cache-busted
     var pre=[
       get('sources.json').then(function(sj){if(sj)buildSrcIndex(sj);}),
@@ -948,7 +955,8 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
           jobs.push(get('ai_quarantine.'+sid+'.json').then(function(o){sec.aiq=buildAIQ(o);((o&&o.items)||[]).forEach(function(it){if(!it.aiq_id)return;var st=String(it.status||''),res=String(it.resolution||'');var d=(res==='accept'||/Approved|Promoted|Resolved/.test(st))?'accept':(res==='reject'||/Rejected/.test(st))?'reject':(res==='defer'||/Deferred/.test(st))?'defer':'pending';lsSet(P+sid+'.AIQ.'+it.aiq_id,{decision:d,comment:it.resolution||''});});}));
           jobs.push(get('images.'+sid+'.json').then(function(o){if(o&&o.images)IMAGES[sid]=o;}));  // image placements (absent = no images)
           jobs.push(get('proposition_quality.'+sid+'.json').then(function(o){if(o&&o.results){var byP={};o.results.forEach(function(r){if(r.p_id)byP[padId(r.p_id)]=r;});o._byP=byP;QUALITY[sid]=o;}}));  // G2.5 scorecard (absent = no quality view)
-          jobs.push(get('argument_quality.'+sid+'.json').then(function(o){if(o&&o.results){var byN={};o.results.forEach(function(r){if(r.an_id)byN[padId(r.an_id)]=r;});o._byN=byN;AQUALITY[sid]=o;}}));  // G3.5 node-wiring scorecard (absent = no view)
+          jobs.push(get('argument_quality.'+sid+'.json').then(function(o){if(o&&o.results){var byN={};o.results.forEach(function(r){if(r.an_id)byN[padId(r.an_id)]=r;});o._byN=byN;AQUALITY[sid]=o;}}));
+          jobs.push(get('prose_quality.'+sid+'.json').then(function(o){if(o&&o.renders)PQUALITY[sid]=o;}));  // G6.5 Prose Quality (absent = not yet reviewed)  // G3.5 node-wiring scorecard (absent = no view)
         });
         // G8 Peer Review is a CHAPTER-level register (one per chapter, e.g. peer_review.DM-01.json for DM-01-xx-xx sections,
         // peer_review.KYV-C01.json for KYV-C01). Load one per unique chapter among this project's sections; absent = not reviewed.
@@ -1563,6 +1571,29 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
       ' <span class="q25meta">'+(s.n_nodes!=null?s.n_nodes+' nodes · ':'')+'wiring scorecard v'+esc(q.scorecard_version||'1.0')+(q.reviewed?(' · '+esc(q.reviewed)):'')+'</span> '+qDispBar(s)+'</div>'+
       '<div class="q25lens">Wiring lens: '+lenses+'</div></div>';}
 
+  // ---- G6.5 Prose Quality (fluency E-M-F vs approved target + author voice; read-only, acpp-prose-review writes prose_quality.<SID>.json) ----
+  function flTarget(sec){var ol=OUTLINES[sec.sid]||{};var t=ol.fluency_target||(sec&&sec.fluency_target);return t?(typeof t==='string'?{profile:t}:t):null;}
+  function flTargetChip(sec){var t=flTarget(sec);return t&&t.profile?'<span class="fltarget" title="Approved fluency target (G1)'+(t.persona?' · persona '+esc(t.persona):'')+(t.rationale?' · '+esc(t.rationale):'')+'">Target '+esc(t.profile)+'</span>':'';}
+  function pqAch(r){var a=(r&&r.achieved)||{};return 'E'+(a.E||'?')+'-M'+(a.M||'?')+'-F'+(a.F||'?');}
+  function pqWorst(q){var order={Escalate:3,Rework:2,Conditional:1,Pass:0},w=null;Object.keys(q.renders||{}).forEach(function(k){var d=(q.renders[k]||{}).decision;if(d&&(w===null||order[d]>order[w]))w=d;});return w;}
+  function pqPassed(sec){var q=PQUALITY[sec.sid];if(!q)return false;var w=pqWorst(q);var acc=q.author_decision&&q.author_decision.accepted_conditional;return w==='Pass'||(w==='Conditional'&&!!acc);}
+  function pqCardChip(sec,si){var q=PQUALITY[sec.sid];if(!q)return '';var w=pqWorst(q)||'?';var a=(q.renders||{}).A_plain;
+    return '<button class="q65btn'+(pqPassed(sec)?' done':((w==='Rework'||w==='Escalate')?' bad':''))+'" data-si="'+si+'" title="Open G6.5 Prose Quality">G6.5 '+esc(w)+(a?' · '+pqAch(a)+(a.weighted_total!=null?' · '+a.weighted_total:''):'')+'</button>';}
+  function pqPanel(sec){var q=PQUALITY[sec.sid],t=flTarget(sec);
+    if(!q)return '<div class="pqroll"><b>G6.5 Prose Quality</b> · '+(t&&t.profile?'target '+esc(t.profile)+' · ':'<span class="pqmiss">no fluency target set (run acpp-fluency-brief)</span> · ')+'not yet reviewed. Run <code>acpp-prose-review</code>; G7 stays blocked until it passes.</div>';
+    var tp=(q.target&&q.target.profile)||(t&&t.profile)||'?';var tm=String(tp).match(/E(\d)-M(\d)-F(\d)/);
+    var rows=Object.keys(q.renders||{}).map(function(k){var r=q.renders[k]||{};if(!r.achieved)return '';
+      var ax=['E','M','F'].map(function(a,ix){var v=r.achieved[a],tv=tm?+tm[ix+1]:null,ok=(r.axis_met&&a in r.axis_met)?r.axis_met[a]:(tv!=null&&v==tv);return '<span class="'+(ok?'pqmet':'pqmiss')+'">'+a+(v||'?')+'</span>';}).join(' ');
+      var dims=r.dimensions?Object.keys(r.dimensions).map(function(d){var x=r.dimensions[d]||{};return esc(d)+' '+(x.pct!=null?x.pct+'%':(x.na?'N/A':'–'));}).join(' · '):'';
+      var v=r.voice||{};var gates=(r.non_compensable||[]).length?'<span class="pqmiss">'+(r.non_compensable||[]).map(esc).join('; ')+'</span>':'none';
+      var fx=(r.fixes||[]).map(function(f){return esc((f.route||'')+(f.bullet_id?' '+f.bullet_id:'')+(f.axis?' ['+f.axis+']':'')+': '+(f.note||''));}).join('<br>');
+      return '<tr><td><b>'+esc(k==='A_plain'?'Render A':(k==='B_illustrated'?'Render B':k))+'</b></td><td>'+ax+'</td><td>'+(r.weighted_total!=null?r.weighted_total:'–')+'</td><td>'+esc(r.decision||'')+'</td><td>'+dims+'</td><td>'+esc(v.decision||'–')+(v.advisory?' (advisory)':'')+'</td><td>'+gates+'</td><td>'+(fx||'')+'</td></tr>';}).join('');
+    var vp=q.voice_profile||{};
+    return '<div class="pqroll"><b>G6.5 Prose Quality</b> · target <b>'+esc(tp)+'</b>'+(q.target&&q.target.persona?' · persona '+esc(q.target.persona):'')+' · fluency model v'+esc(q.fluency_model_version||'?')+(vp.id?' · voice '+esc(vp.id)+' v'+esc(vp.version||'?')+(vp.status?' ('+esc(vp.status)+')':''):' · voice N/A')+(q.review_date?' · '+esc(q.review_date):'')+
+      ' · '+(pqPassed(sec)?'<span class="pqmet">passed</span>':'<span class="pqmiss">not passed</span>')+
+      '<table><thead><tr><th>Render</th><th>Achieved</th><th>Score</th><th>Decision</th><th>Dimensions</th><th>Voice</th><th>Gates</th><th>Routed fixes</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+      '<p class="note">Each axis must meet the target on its own; higher is not better. Pass needs 85+, every axis met and no non-compensable gate (pilot thresholds).</p></div>';}
+
   function propositionsSummary(sec){
     var proj=sel.value, ol=OUTLINES[sec.sid]||{}, g2=sec.art.G2, rows;
     if(g2.backfill){rows=g2.backfill.map(function(e){var s=lsGet('acpp.'+proj+'.'+sec.sid+'.G2.'+e[0])||{};return {id:e[0],bullet:e[1],type:e[2],text:(s.text!=null&&s.text!==''?s.text:e[3]),status:(s.decision==='rej'?'Rejected':(s.decision==='acc'?'Approved':'Pending')),deriv:e[6],cands:e[7]};});}
@@ -1752,7 +1783,7 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
     } else if(gk==="G5" && a && a.baseline){
       body='<div id="frzReview"></div>';
     } else if(gk==="G6"){
-      body=(a&&a.ref?'<p class="note"><b>Target manuscript:</b> '+esc(a.ref)+'</p>':'')+'<div id="renderReview"></div>';
+      body=(a&&a.ref?'<p class="note"><b>Target manuscript:</b> '+esc(a.ref)+'</p>':'')+pqPanel(sec)+'<div id="renderReview"></div>';
     } else if(gk==="G7"){
       body='<div id="assureReview"></div>';
     } else {
@@ -2282,6 +2313,7 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
     var checks=[
       ['Baseline frozen (G5)',frozen,''],
       ['Render complete (G6)',renderDone,''],
+      ['Prose Quality passed (G6.5: fluency vs target + voice)',pqPassed(sec),PQUALITY[sec.sid]?(pqWorst(PQUALITY[sec.sid])||''):'not reviewed'],
       ['Every evidence-needed claim has an accepted source',evMissing.length===0,evMissing.length+' missing'],
       ['Every accepted source carries a verbatim passage',passMissing.length===0,passMissing.length+' without passage'],
       ['All AIQ resolved (none quarantined)',aiqOpen===0,aiqOpen+' open'],
@@ -3173,10 +3205,11 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
       var aiq=aiqTot?'<button class="aiqbtn'+(aiqOpen>0?'':' done')+'" data-si="'+si+'">'+aiqLbl+'</button>':'';
       var q25=qCardChip(s,si);
       var q35=aqCardChip(s,si);
+      var q65=flTargetChip(s)+pqCardChip(s,si);
       var ghExp=[['propositions','propositions.'+s.sid+'.json'],['argument','argument_nodes.'+s.sid+'.json'],['evidence','evidence_links.'+s.sid+'.json'],['freeze','freeze.'+s.sid+'.json']];
       var ghLine=ghConfigured()?'<div class="ghline">private repo: '+ghExp.map(function(x){return (GHFILES[x[1]]?'✓ ':'· ')+x[0];}).join('   ')+'</div>':'';
       return '<div class="sec"><div class="top"><h2>'+esc(s.label)+'</h2><span class="prose">'+esc(s.prose)+'</span></div>'+
-        '<div class="strip">'+strip+'</div>'+reviewLine+flag+missFlag+orphFlag+'<div class="note">'+esc(s.note)+'</div>'+aiq+q25+q35+ghLine+
+        '<div class="strip">'+strip+'</div>'+reviewLine+flag+missFlag+orphFlag+'<div class="note">'+esc(s.note)+'</div>'+aiq+q25+q35+q65+ghLine+
         '<div class="detail" id="det-'+si+'" hidden></div></div>';
     }
     var h1coll=lsGet('acpp.board.h1coll')||{};
@@ -3258,6 +3291,12 @@ table.wc-t tr.wc-click.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
       document.querySelectorAll('.q35btn[data-si="'+si+'"]').forEach(function(b){b.classList.remove('sel');});
       if(open){det.hidden=true;return;}
       btn.classList.add('sel'); det.hidden=false; openGate(det, secs[si], 'G3');
+    });});
+    document.querySelectorAll('.q65btn').forEach(function(btn){btn.addEventListener('click',function(){
+      var si=+btn.dataset.si, det=document.getElementById('det-'+si), open=btn.classList.contains('sel');
+      document.querySelectorAll('.gate[data-si="'+si+'"],.aiqbtn[data-si="'+si+'"],.q25btn[data-si="'+si+'"],.q35btn[data-si="'+si+'"],.q65btn[data-si="'+si+'"]').forEach(function(b){b.classList.remove('sel');});
+      if(open){det.hidden=true;return;}
+      btn.classList.add('sel'); det.hidden=false; openGate(det, secs[si], 'G6');
     });});
     document.querySelectorAll('.h1head').forEach(function(head){head.addEventListener('click',function(){
       var hn=head.dataset.h1, body=head.nextElementSibling, car=head.querySelector('.h1caret');

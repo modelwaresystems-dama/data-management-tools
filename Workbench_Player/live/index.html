@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.29.5">
+<meta name="version" content="1.30.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -1776,12 +1776,37 @@ function wirePlayerConnection(){
     });
   }catch(e){ dlog("wireConn err",(e&&e.message)||e); }
 }
+/* ---------- auto-update: reload a participant onto the newest deployed version (beats GitHub Pages / mobile caching) ---------- */
+let VERSION_WATCH=null;
+function startVersionWatch(){
+  if(VERSION_WATCH) return;
+  var CUR=(document.querySelector('meta[name="version"]')||{}).content||"";
+  if(!CUR) return;
+  var reloading=false;
+  function chk(){
+    if(reloading || document.hidden || (navigator.onLine===false)) return;
+    fetch(location.pathname+"?_vc="+Date.now(), {cache:"no-store", headers:{"Range":"bytes=0-2047"}})
+      .then(function(r){ return (r.ok||r.status===206)?r.text():null; })
+      .then(function(t){ if(!t) return; var m=t.match(/name="version"\s+content="([^"]+)"/); var latest=m&&m[1];
+        if(latest && latest!==CUR){ reloading=true; applyVersionReload(latest); } })
+      .catch(function(){});
+  }
+  VERSION_WATCH=setInterval(chk, 90000);                     // check ~every 90s
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) chk(); });   // and whenever they return to the tab
+  setTimeout(chk, 12000);                                     // first check soon after load/join
+}
+function applyVersionReload(latest){
+  dlog("version update -> "+latest+", reloading");
+  try{ showConnBanner("ok","↻ Updating…", false); }catch(e){}
+  try{ if(role==="player"){ sessionStorage.setItem("ds_rejoin", JSON.stringify({room:room, name:myName, classId:(typeof hostClassId!=="undefined"?hostClassId:""), quizKey:quizKeyOf(P), log:myLog})); } }catch(e){}
+  setTimeout(function(){ try{ location.replace(location.pathname+"?_v="+Date.now()); }catch(e){ try{ location.reload(); }catch(_){} } }, 700);
+}
 
 /* ================= PLAYER ================= */
 function startPlayer(){
   if(liveUnconfigured()){ mount.innerHTML=`<div class="center"><div class="card"><h1>Not connected</h1><p class="sub">The realtime backend isn't configured yet (tokenUrl missing in app-config.js).</p></div></div>`; return; }
   connect();
-  wirePlayerConnection(); ensureRejoinFab();
+  wirePlayerConnection(); ensureRejoinFab(); startVersionWatch();
   codePill.hidden=false; codePill.textContent="Room "+room;
   rolePill.hidden=false; rolePill.textContent="You · "+myName;
   chBase.presence.enter({name:myName});

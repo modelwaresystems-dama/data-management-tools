@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.1.0">
+<meta name="version" content="2.2.0">
 <meta name="build-date" content="2026-12-06">
 <title>Fluency Validator</title>
 <style>
@@ -36,12 +36,12 @@ label.btn{display:inline-block;margin:0;font-size:14px;color:var(--ink);border:1
 td.s{width:220px;text-align:center}th.s{text-align:center}.sc{white-space:nowrap}
 textarea.grow{field-sizing:content;min-height:60px}
 @media (max-width:700px){main{padding:12px}.profile .ax{min-width:100%}}
-.rt{table-layout:fixed}.rt td.c,.rt th.c{text-align:center}.pill.Not{background:#8a94a3}
+button:disabled{opacity:.5;cursor:default}.rt{table-layout:fixed}.rt td.c,.rt th.c{text-align:center}.pill.Not{background:#8a94a3}
 </style>
 </head>
 <body>
 <header><div class="hrow"><h1>Fluency Validator</h1><span class="badge" id="appVersion"></span><span class="badge" id="buildDate"></span><span class="badge" id="ghState"></span><span class="sp"></span><button onclick="ghToggle()">⚙ GitHub</button></div>
-<div class="hrow"><label class="inl">Project</label><select id="projPick" onchange="setProject(this.value)"></select><label class="inl">Review</label><select id="itemPick" onchange="openItem(this.value)"></select><button onclick="newItem()">New</button><button class="pri" onclick="saveItem()">Save to repo</button><span class="badge" id="dirtyB"></span><span class="sp"></span><button onclick="exportJSON()">Export JSON</button><button onclick="exportMD()">Export report</button><label class="btn"><input type="file" accept=".json" style="display:none" onchange="importJSON(this)">Import JSON</label></div></header>
+<div class="hrow"><label class="inl">Project</label><select id="projPick" onchange="setProject(this.value)"></select><label class="inl">Review</label><select id="itemPick" onchange="openItem(this.value)"></select><button onclick="newItem()">New</button><button class="pri" onclick="saveItem()">Save to repo</button><span class="badge" id="dirtyB"></span><button class="pri" id="repBtn" onclick="downloadReport()" title="Word report for the selected project, built from the repo">Download report (Word)</button><span class="sp"></span><button onclick="exportJSON()">Export JSON</button><button onclick="exportMD()">Export review (MD)</button><label class="btn"><input type="file" accept=".json" style="display:none" onchange="importJSON(this)">Import JSON</label></div></header>
 <main>
 <div id="ghHost"></div>
 <nav class="tabs"><button data-t="brief" class="on">1 · Brief and target</button><button data-t="score">2 · Validate</button><button data-t="result">3 · Result</button><button data-t="levels">Levels guide</button></nav>
@@ -103,7 +103,7 @@ async function loadAll(){document.getElementById('ghHost').innerHTML=ghPanelHTML
 function projPick(){const el=document.getElementById('projPick');el.innerHTML='<option value="">All reviews</option>'+S.projects.map(p=>`<option value="${esc(p.project_id)}"${p.project_id===S.proj?' selected':''}>${esc(p.title)}</option>`).join('')}
 async function setProject(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Switch project?'))return projPick();S.proj=id;try{localStorage.setItem('fv.ui.project',id)}catch(e){}const first=S.items.filter(inProj)[0];item=first?Object.assign(blank(),((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||{}):newFromProject();S.dirty=false;pick();render()}
 function newFromProject(){const it=blank(),p=curProj();if(p){it.id=p.item_prefix+'NEW-'+Date.now().toString(36).toUpperCase();Object.assign(it.brief,JSON.parse(JSON.stringify(p.brief_defaults||{})));if(p.default_target){const m=p.default_target.match(/E(\d)-M(\d)-F(\d)/);if(m){it.target.E=+m[1];it.target.M=+m[2];it.target.F=+m[3]}}}return it}
-function projBar(){const p=curProj();if(!p)return '';return `<div class="pbar"><b>${esc(p.title)}</b> · author ${esc(p.author)} · reviewer ${esc(p.reviewer)} · book target <b>${esc(p.default_target)}</b>${p.default_target_approved_by?' (approved by '+esc(p.default_target_approved_by)+')':''} · ${S.items.filter(inProj).length} reviews${p.note?'<br><span class="note">'+esc(p.note)+'</span>':''}</div>`}
+function projBar(){const p=curProj();const rb=document.getElementById('repBtn');if(rb)rb.disabled=!p;if(!p)return '';return `<div class="pbar"><b>${esc(p.title)}</b> · author ${esc(p.author)} · reviewer ${esc(p.reviewer)} · book target <b>${esc(p.default_target)}</b>${p.default_target_approved_by?' (approved by '+esc(p.default_target_approved_by)+')':''} · ${S.items.filter(inProj).length} reviews${p.report_path?` · <a href="#" onclick="downloadPublished();return false">Published report ${esc(p.report_version||'')}</a>`:''}${p.note?'<br><span class="note">'+esc(p.note)+'</span>':''}</div>`}
 function pick(){projPick();const el=document.getElementById('itemPick');const ids=S.items.filter(inProj).map(n=>n.replace(/\.json$/,''));if(item&&!ids.includes(item.id))ids.unshift(item.id);
  el.innerHTML=ids.map(i=>`<option${item&&i===item.id?' selected':''}>${esc(i)}</option>`).join('')}
 async function openItem(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Open another item?'))return pick();const r=await ghGetPath(ITEM_DIR()+'/'+id+'.json');if(r){item=Object.assign(blank(),r.data);S.dirty=false;tab='brief';pick();render()}}
@@ -200,6 +200,66 @@ function exportMD(){const r=compute(),b=item.brief;let s=`# Fluency review: ${b.
  const d=MODEL.responsible_ai_diagnostic.signals.map((x,i)=>[x,item.diag[i]]).filter(x=>x[1]&&x[1]!=='none');s+=`\nResponsible-AI diagnostic: ${d.length?d.map(x=>x[0]+' ('+x[1]+')').join('; '):'no concerns'}\n\nNotes: ${item.notes}\n`;
  dl(`${item.id}.fluency.md`,s,'text/markdown')}
 function importJSON(el){const f=el.files[0];if(!f)return;f.text().then(t=>{const o=JSON.parse(t);delete o.result;item=Object.assign(blank(),o);S.dirty=true;pick();render()})}
+// ---- Word report for the selected project, built in the browser from the repo data (no data held in the app) ----
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}})();
+function zipStore(files){const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+ const u16=v=>[v&255,(v>>8)&255],u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>>24)&255];
+ for(const [name,str] of files){const nb=enc.encode(name),db=enc.encode(str),crc=CRC(db);
+  const lh=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(db.length),...u32(db.length),...u16(nb.length),...u16(0)]);
+  parts.push(lh,nb,db);cen.push(new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(db.length),...u32(db.length),...u16(nb.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),nb);off+=lh.length+nb.length+db.length}
+ const cs=cen.reduce((s,a)=>s+a.length,0);const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(cs),...u32(off),...u16(0)]);
+ return new Blob([...parts,...cen,end],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})}
+const xe=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const wr=(t,o={})=>`<w:r><w:rPr>${o.b?'<w:b/>':''}${o.i?'<w:i/>':''}${o.c?`<w:color w:val="${o.c}"/>`:''}<w:sz w:val="${o.sz||21}"/></w:rPr><w:t xml:space="preserve">${xe(t)}</w:t></w:r>`;
+const wp=(runs,o={})=>`<w:p><w:pPr><w:spacing w:before="${o.before||0}" w:after="${o.after??120}"/>${o.ind?'<w:ind w:left="360" w:hanging="220"/>':''}</w:pPr>${Array.isArray(runs)?runs.join(''):wr(runs,o)}</w:p>`;
+const wh=(t,lvl)=>wp(t,{b:true,sz:lvl===1?30:24,c:'1F3A5F',before:lvl===1?240:160,after:100});
+const wbul=t=>wp([wr('• '),wr(t)],{ind:true,after:60});
+function wtable(rows,widths,fills){const tw=widths.reduce((a,b)=>a+b,0);
+ return `<w:tbl><w:tblPr><w:tblW w:w="${tw}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>${['top','left','bottom','right','insideH','insideV'].map(b=>`<w:${b} w:val="single" w:sz="4" w:color="BFC7D2"/>`).join('')}</w:tblBorders></w:tblPr><w:tblGrid>${widths.map(w=>`<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`+
+ rows.map((r,i)=>`<w:tr>${r.map((c,j)=>{const f=i===0?'DCE6F2':(fills&&fills[i]&&fills[i][j])||'';return `<w:tc><w:tcPr><w:tcW w:w="${widths[j]}" w:type="dxa"/>${f?`<w:shd w:val="clear" w:color="auto" w:fill="${f}"/>`:''}</w:tcPr>${wp(String(c),{b:i===0,sz:18,after:20})}</w:tc>`}).join('')}</w:tr>`).join('')+'</w:tbl>'+wp('',{after:80})}
+async function downloadReport(){const p=curProj();if(!p){toast('Choose a project first');return}
+ toast('Building the report from the repo…');
+ const names=S.items.filter(inProj);const its=[];for(const n of names){const r=await ghGetPath(ITEM_DIR()+'/'+n);if(r&&r.data)its.push(r.data)}
+ if(!its.length){toast('No reviews in this project');return}
+ const ver=document.querySelector('meta[name="version"]').content,now=new Date(),stamp=now.toISOString().slice(0,16).replace('T',' ')+' UTC';
+ const res=it=>it.result||{};const ach=it=>`E${it.achieved.E}-M${it.achieved.M}-F${it.achieved.F}`;const col={Pass:'D7EFDF',Conditional:'FCEBC8',Rework:'F6D3D0',Escalate:'F6D3D0'};
+ const book=its.find(i=>/BOOK|WHOLE/i.test(i.id))||null,secs=its.filter(i=>i!==book);
+ const cnt=d=>secs.filter(i=>res(i).decision===d).length;
+ let b='';
+ b+=wp([wr('Fluency Review',{b:true,sz:44,c:'1F3A5F'})]);b+=wp([wr(p.title,{b:true,sz:28})]);
+ b+=wp(`Author: ${p.author}   ·   Reviewer: ${p.reviewer}`);
+ b+=wp([wr(`Generated ${stamp} from the private repo by Fluency Validator v${ver} · Adaptive Fluency Model v${MODEL.version} (pilot thresholds)`,{i:true,sz:18})]);
+ b+=wh('1. Summary',1);
+ if(book){const r=res(book);b+=wp(`Target ${p.default_target} (approved by ${p.default_target_approved_by||book.target.approved_by}). Whole work achieved ${ach(book)}: ${r.total}/100, ${r.decision}.`)}
+ b+=wp(`${secs.length} sections scored: ${cnt('Pass')} Pass, ${cnt('Conditional')} Conditional, ${cnt('Rework')} Rework${cnt('Escalate')?', '+cnt('Escalate')+' Escalate':''}. Voice ${its.some(i=>i.brief.voice_profile)?'scored':'N/A (no approved Voice Profile; weight redistributed)'}.`);
+ if(book&&(book.findings||[]).length){b+=wp([wr('Main changes across the work',{b:true})]);book.findings.forEach(f=>b+=wbul(`[${f.axis}] ${f.where} Suggestion: ${f.suggestion}`))}
+ b+=wp([wr('These are suggestions. The editorial decisions stay with the author.',{i:true})]);
+ const br=(book||its[0]).brief;
+ b+=wh('2. Fluency Brief',1)+wtable([['Field','Value'],['Primary persona',(B.primary_persona[br.persona]||br.persona)],['Purpose',br.purpose],['Journey stage',br.journey_stage],['Channel',br.channel],['Authority',br.authority],['Risk',br.risk],['Desired outcome',br.desired_outcome],['Target rationale',(book||its[0]).target.rationale]],[2600,6800]);
+ const props=secs.filter(i=>i.target.proposed);
+ if(props.length){b+=wh('3. Proposed section targets (for the author)',1)+wtable([['Section','Approved','Proposed','Under proposed'],...props.map(i=>[i.brief.title,prof(i.target),i.target.proposed.profile,`${res(i).total_under_proposed_target??''} ${res(i).decision_under_proposed_target||''}`])],[4200,1500,1500,2200])}
+ const rows=[['Section','Achieved','Score','Decision','Under proposed']],fills=[[]];
+ its.forEach(i=>{const r=res(i);rows.push([i.brief.title,ach(i),r.total,r.decision,i.target.proposed?`${i.target.proposed.profile}: ${r.total_under_proposed_target}, ${r.decision_under_proposed_target}`:'same']);fills.push([,,,col[r.decision]||''])});
+ b+=wh('4. Scorecard',1)+wtable(rows,[3900,1300,800,1400,2000],fills);
+ b+=wp([wr('Pass: 85+, every axis on target, no gate. Conditional: 75-84 or one remediable miss. Rework: below 75, or Mastery or Fit below 75%. Escalate: any non-compensable gate. Pilot thresholds.',{i:true,sz:18})]);
+ b+=wh('5. Section by section',1);
+ its.forEach(i=>{const r=res(i);b+=wh(i.brief.title,2);
+  b+=wp([wr(`Target ${prof(i.target)} · achieved ${ach(i)} · ${r.total}/100 · ${r.decision}`+(i.target.proposed?` (proposed ${i.target.proposed.profile}: ${r.total_under_proposed_target}, ${r.decision_under_proposed_target})`:''),{b:true})]);
+  ['E','M','F'].forEach(a=>{const e=(i.achieved_evidence||{})[a];if(e)b+=wp([wr(MODEL.axes[a].name+': ',{b:true}),wr(e)])});
+  const g=MODEL.non_compensable.filter((x,k)=>i.gates&&i.gates[k]);if(g.length)b+=wp([wr('Gates hit: ',{b:true}),wr(g.join('; '))]);
+  const dg=MODEL.responsible_ai_diagnostic.signals.map((x,k)=>[x,(i.diag||{})[k]]).filter(x=>x[1]&&x[1]!=='none');if(dg.length)b+=wp([wr('Responsible-AI diagnostic: ',{b:true}),wr(dg.map(x=>x[0]+' ('+x[1]+')').join('; '))]);
+  if((i.findings||[]).length){b+=wp([wr('Passages to change',{i:true})]);(i!==book?i.findings:[]).forEach(f=>b+=wbul(`[${f.axis}] ${f.where} Suggestion: ${f.suggestion}`));if(i===book)b+=wp([wr('See Summary.',{i:true})])}
+  if(i.notes)b+=wp([wr('Notes: ',{b:true}),wr(i.notes)])});
+ b+=wh('Audience test prompts',2);Object.entries(MODEL.audience_test_prompts).forEach(([k,v])=>b+=wbul(`${k}: ${v}`));
+ const doc=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${b}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1247" w:bottom="1134" w:left="1247" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+ const iso=now.toISOString().replace(/\.\d+Z$/,'Z'),who=xe(p.reviewer||'');
+ const core=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xe('Fluency Review: '+p.title)}</dc:title><dc:creator>${who}</dc:creator><cp:lastModifiedBy>${who}</cp:lastModifiedBy><cp:version>${xe(ver)}</cp:version><dcterms:created xsi:type="dcterms:W3CDTF">${iso}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${iso}</dcterms:modified></cp:coreProperties>`;
+ const ct=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`;
+ const rels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`;
+ const blob=zipStore([['[Content_Types].xml',ct],['_rels/.rels',rels],['word/document.xml',doc],['docProps/core.xml',core]]);
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Fluency_Review_${p.project_id}_${iso.slice(0,10)}.docx`;a.click();toast('Report downloaded')}
+async function downloadPublished(){const p=curProj();if(!p||!p.report_path)return;try{const r=await fetch(ghUrl(ghRoot()+'/'+p.report_path)+'?ref='+encodeURIComponent(GH.branch()),{headers:{...ghH(),'Accept':'application/vnd.github.raw'}});if(!r.ok)throw new Error(r.status);
+ const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=p.report_path.split('/').pop();a.click()}catch(e){toast('Published report not found: '+e.message)}}
 loadAll();
 </script>
 </body>

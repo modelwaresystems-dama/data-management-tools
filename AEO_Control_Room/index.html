@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.2.1">
+<meta name="version" content="1.3.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 10:48 SAST">
+<meta name="build-date" content="2026-12-06 12:10 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
 <meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
@@ -125,6 +125,8 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
       <select id="fLane"><option value="">All lanes</option></select>
       <input id="fText" placeholder="Search tasks" style="flex:1;min-width:160px">
       <button id="btnAddTask"><i class="fa-solid fa-plus"></i> Add task</button>
+      <button id="btnFdAll" title="Refer every open website task to the WordPress Fix Desk"><i class="fa-brands fa-wordpress"></i> Send website tasks to Fix Desk</button>
+      <a class="btn" href="../WordPress_Fix_Desk/" target="_blank" rel="noopener"><i class="fa-solid fa-screwdriver-wrench"></i> Open Fix Desk</a>
     </div>
     <div id="taskForm" style="display:none" class="card">
       <div class="grid g4">
@@ -226,6 +228,7 @@ async function ghLoad(){
     const files=(await ghList('ledger/snapshots')).filter(f=>f.type==='file'&&f.name.endsWith('.json')).map(f=>f.name).sort();
     S.snapshots=(await Promise.all(files.map(n=>ghJson('ledger/snapshots/'+n)))).filter(Boolean);
     for(const k of ['tasks','decisions','experiments'])S[k]=await ghJson(k+'.json');
+    S.wpplan=await ghJson('wpfix/plan.json');S.outbox=await ghJson('wpfix/outbox.json');
     S.readOnly=false;$('ledgerName').textContent=GH.owner()+'/'+GH.repo()+'@'+GH.branch()+' · '+GH.dir()+(S.who?' · signed in as '+S.who:'');
     S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
     afterLoad();ghStatus('loaded · '+S.snapshots.length+' snapshot'+(S.snapshots.length===1?'':'s')+' fresh from repo',true);ghPanel(false);
@@ -293,6 +296,7 @@ function drawTasks(){const T=S.tasks?.tasks||[];const o=$('fOwner').value,st=$('
   $('taskTable').querySelector('tbody').innerHTML=rows.map(t=>`<tr>
     <td><b>${esc(t.title)}</b><div class="small mut" style="margin-top:3px">${esc(t.notes)}</div>
       <div class="links">${(t.links||[]).map(k=>k.url?`<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.label)}</a>`:`<span class="small mut">${esc(k.label)}: ${esc(k.ref)}</span>`).join(' ')}</div>
+      ${fixDeskCell(t)}
       <div class="small mut">Updated ${esc((t.updatedAt||'').slice(0,16).replace('T',' '))}</div></td>
     <td>${esc(t.lane)}</td><td><span class="chip p-${t.priority}">${t.priority}</span></td>
     <td><input value="${esc(t.owner)}" data-id="${t.id}" data-f="owner" style="width:100px"></td>
@@ -301,6 +305,44 @@ function drawTasks(){const T=S.tasks?.tasks||[];const o=$('fOwner').value,st=$('
   $('taskTable').querySelectorAll('[data-f]').forEach(el=>el.onchange=()=>{const t=T.find(x=>x.id===el.dataset.id);const f=el.dataset.f;const old=t[f];t[f]=el.value;t.updatedAt=nowIso();
     (t.history=t.history||[]).push({at:t.updatedAt,by:S.who||'app',event:`${f}: ${old||'–'} → ${el.value||'–'}`});markDirty('tasks');$('tasksPill').textContent=T.filter(x=>x.status!=='done').length;});}
 ['fOwner','fStatus','fLane'].forEach(i=>$(i).onchange=drawTasks);$('fText').oninput=drawTasks;
+/* ---------- WordPress Fix Desk integration (v1.3.0) ---------- */
+const FIXDESK='https://modelwaresystems-dama.github.io/data-management-tools/WordPress_Fix_Desk/';
+function fdItems(t){return ((S.wpplan&&S.wpplan.items)||[]).filter(i=>(i.taskIds||[]).includes(t.id));}
+function fdSync(it){const o=((S.outbox&&S.outbox.items)||[]).filter(x=>x.itemId===it.id&&x.kind==='confirm_fix');const last=o[o.length-1];
+  return last?(last.status==='sent'?'ChatFeatured confirmed '+String(last.sentAt||'').slice(0,10):last.status==='failed'?'ChatFeatured sync failed':'queued for ChatFeatured'):'';}
+function fdReferable(t){if(t.status==='done')return false;const txt=(t.title+' '+(t.notes||'')+' '+t.lane).toLowerCase();
+  return /technical|404|redirect|meta|title|heading|answer|structure|category|thin|schema|structured|page/.test(txt)&&!/review article|canva|login|earned media/.test(txt);}
+function fdGuessType(t){const x=(t.title+' '+(t.notes||'')).toLowerCase();
+  if(/404|not returning 200|redirect|restore/.test(x))return 'verify_live';if(/title|meta description|duplicate/.test(x))return 'seo_meta';
+  if(/answer format|heading|structure/.test(x))return 'answer_block';if(/category|thin/.test(x))return 'term_description';return 'manual';}
+function fixDeskCell(t){const its=fdItems(t);
+  if(its.length)return '<div class="links" style="margin-top:4px"><i class="fa-brands fa-wordpress"></i> '+its.map(i=>`<a href="${FIXDESK}#${esc(i.id)}" target="_blank" rel="noopener">Fix Desk ${esc(i.id)}</a> <span class="chip s-${i.status==='applied'?'done':i.status==='referred'?'open':'in-progress'}">${esc(i.status)}</span> <span class="small mut">${esc(fdSync(i))}</span>`).join(' ')+'</div>';
+  return fdReferable(t)?`<div style="margin-top:4px"><button class="small" data-fd="${esc(t.id)}"><i class="fa-brands fa-wordpress"></i> Send to Fix Desk</button></div>`:'';}
+async function ghAppend(path,schema,entry){const cur=await ghJson(path)||{schema,items:[]};cur.items=cur.items||[];cur.items.push(entry);cur.updatedAt=nowIso();await ghPut(path,JSON.stringify(cur,null,1),'AEO Control Room: '+entry.kind+' '+(entry.itemId||''));return cur;}
+async function sendToFixDesk(ids){
+  if(!ghOK()){flash('Connect to GitHub first',true);return;}
+  const T=S.tasks.tasks;const plan=await ghJson('wpfix/plan.json')||{schema:'modelware.wpfix.plan/1',site:'https://www.modelwaresystems.com',items:[]};
+  const made=[];
+  for(const id of ids){const t=T.find(x=>x.id===id);if(!t||plan.items.some(i=>(i.taskIds||[]).includes(t.id)))continue;
+    const url=((t.links||[]).find(l=>l.url&&/modelwaresystems\.com/.test(l.url))||{}).url||'';
+    const issueIds=(t.links||[]).filter(l=>l.ref).map(l=>l.ref);const n=nowIso();
+    const it={id:'FX-R'+String(Date.now()).slice(-5)+made.length,type:fdGuessType(t),status:'referred',priority:t.priority,title:t.title,url,target:null,proposed:{},taskIds:[t.id],issueIds,
+      rationale:'Referred from AEO task '+t.id+'. Claude checks the live site and drafts the fix on the next ChatFeatured sync; you can also fill it in in the Fix Desk.',createdAt:n,createdBy:S.who||'AEO Control Room',referredBy:S.who||'',referredAt:n};
+    plan.items.unshift(it);made.push(it);
+    t.status='in-progress';t.updatedAt=n;(t.links=t.links||[]).push({label:'Fix Desk '+it.id,url:FIXDESK+'#'+it.id});
+    (t.history=t.history||[]).push({at:n,by:S.who||'app',event:'Sent to WordPress Fix Desk as '+it.id});}
+  if(!made.length){flash('Already in the Fix Desk');return;}
+  plan.updatedAt=nowIso();
+  try{await ghPut('wpfix/plan.json',JSON.stringify(plan,null,1),'AEO Control Room: refer '+made.map(i=>i.id).join(', ')+' to the Fix Desk');S.wpplan=plan;
+    for(const it of made)await ghAppend('wpfix/outbox.json','modelware.wpfix.outbox/1',{id:'CF-'+Date.now()+'-'+it.id,kind:'refer',itemId:it.id,taskIds:it.taskIds,issueIds:it.issueIds,url:it.url,at:nowIso(),by:S.who||'',status:'pending'});
+    S.outbox=await ghJson('wpfix/outbox.json');
+    markDirty('tasks');await $('btnSaveAll').onclick();
+    flash(made.length+' task'+(made.length>1?'s':'')+' sent to the WordPress Fix Desk');}
+  catch(e){flash('Sending to the Fix Desk failed: '+e.message,true);}
+  renderTasks();}
+$('taskTable').addEventListener('click',e=>{const b=e.target.closest('button[data-fd]');if(!b)return;b.disabled=true;sendToFixDesk([b.dataset.fd]);});
+$('btnFdAll').onclick=()=>{const ids=(S.tasks?.tasks||[]).filter(t=>fdReferable(t)&&!fdItems(t).length).map(t=>t.id);
+  if(!ids.length){flash('No open website tasks left to send');return;}if(confirm('Send '+ids.length+' open website tasks to the WordPress Fix Desk?'))sendToFixDesk(ids);};
 $('btnAddTask').onclick=()=>{$('taskForm').style.display='';};$('ntCancel').onclick=()=>{$('taskForm').style.display='none';};
 $('ntSave').onclick=()=>{if(!$('ntTitle').value.trim()){flash('Give the task a title',true);return;}
   S.tasks=S.tasks||{schema:'modelware.aeo.tasks/1',tasks:[]};const n=nowIso();

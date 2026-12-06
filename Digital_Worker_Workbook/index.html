@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="0.1.1">
+<meta name="version" content="0.2.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06T10:30:00Z">
+<meta name="build-date" content="2026-12-06T16:30:00Z">
 <title>Digital Worker Workbook</title>
 <style>
 :root{--ink:#1d2430;--muted:#5b6575;--line:#d9dee6;--bg:#f6f7f9;--card:#fff;--acc:#1f5fa8;--ok:#1d7a46;--warn:#a86a00;--bad:#b3261e;--mw:#6b3fa0}
@@ -32,6 +32,13 @@ textarea{resize:none;overflow:hidden;min-height:42px;line-height:1.45}
 .task>div{padding:4px 12px 12px}.pill{font-size:12px;font-weight:400;border-radius:10px;padding:1px 8px;background:var(--bg);border:1px solid var(--line)}
 .var{font-size:12px;color:var(--warn)}.mwband{border-left:4px solid var(--mw)}
 .status{font-size:13px}.status.err{color:var(--bad)}.status.ok{color:var(--ok)}
+.purpose{font-size:14px;background:var(--bg);border-left:4px solid var(--acc);border-radius:4px;padding:6px 10px;margin:0 0 12px}
+.step.here{outline:3px solid var(--acc);outline-offset:1px}.step .here-l{display:block;font-size:11px;color:var(--acc);font-weight:600}
+.helpp ul{margin:6px 0;padding-left:1.1em}.helpp li{margin:6px 0}
+#tourHi{position:absolute;z-index:50;border:3px solid var(--acc);border-radius:8px;box-shadow:0 0 0 9999px rgba(10,20,40,.45);pointer-events:none;transition:all .2s}
+#tourBox{position:absolute;z-index:51;max-width:min(360px,calc(100vw - 24px));background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+#tourBox h3{margin:0 0 6px}#tourBox p{margin:0 0 10px;font-size:14px}
+@media(prefers-reduced-motion:reduce){#tourHi{transition:none}}
 footer{max-width:1120px;margin:0 auto;padding:0 20px 30px;font-size:13px;color:var(--muted)}
 @media(max-width:700px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:10px 12px}main{padding:12px}}
 </style>
@@ -41,9 +48,11 @@ footer{max-width:1120px;margin:0 auto;padding:0 20px 30px;font-size:13px;color:v
  <h1>Digital Worker Workbook</h1><span class="badge" id="appVersion"></span><span class="badge" id="buildDate"></span>
  <span class="sp"></span><span class="note" id="ghState"></span>
  <label class="row" style="font-weight:400;margin:0"><input type="checkbox" id="mwToggle" style="width:auto"> Modelware layer</label>
+ <button id="helpBtn">Help</button>
  <button id="ghBtn">GitHub</button>
 </header>
 <main>
+ <div id="helpMount"></div>
  <div id="ghMount"></div>
  <div id="view"><div class="card"><p class="note">Loading…</p></div></div>
 </main>
@@ -75,6 +84,9 @@ async function ghGetPath(path){if(!ghOK())return null;
  const j=await r.json();if(Array.isArray(j))return {list:j};let txt;
  if(j.content)txt=decodeURIComponent(escape(atob(j.content.replace(/\s/g,''))));else{const rr=await fetch(j.git_url,{headers:ghH()});const g=await rr.json();txt=decodeURIComponent(escape(atob(g.content.replace(/\s/g,''))))}
  return {sha:j.sha,data:JSON.parse(txt)}}
+async function ghGetText(path){if(!ghOK())return null;
+ const r=await fetch(ghUrl(path)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:Object.assign(ghH(),{'Accept':'application/vnd.github.raw'}),cache:'no-store'});
+ if(r.status===404)return null;if(!r.ok)throw new Error('GitHub '+r.status+' reading '+path);return r.text()}
 async function ghPutPath(path,obj,msg){if(!ghOK())throw new Error('repo not connected');const cur=await ghGetPath(path);
  const body={message:msg,content:b64(JSON.stringify(obj,null,1)+'\n'),branch:GH.branch()};if(cur&&cur.sha)body.sha=cur.sha;
  const r=await fetch(ghUrl(path),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});if(!r.ok){let m=r.status;try{m=(await r.json()).message||m}catch(e){}throw new Error(m)}}
@@ -94,6 +106,42 @@ function ghOpen(){const m=$('ghMount');if(m.innerHTML){m.innerHTML='';return}m.i
  $('ghForget').onclick=()=>{try{localStorage.removeItem('acpp.gh.pat')}catch(e){}$('ghPat').value='';boot()}}
 $('ghBtn').onclick=ghOpen;
 
+// ---------- help panel, Method Guide and guided tour (v0.2.0, DR-02 H-05) ----------
+const GUIDE_URL='help/index.html';
+function helpOpen(){const m=$('helpMount');if(m.innerHTML){m.innerHTML='';return}
+ m.innerHTML=`<div class="card helpp" id="helpPanel"><h2>Help</h2><ul>
+ <li><a href="${GUIDE_URL}" target="_blank" rel="noopener">User guide</a>: connecting, workbooks, saving, troubleshooting. Printable.</li>
+ <li><button id="mgBtn">Open the Method Guide</button> <span class="note">The illustrated guide to all eleven tools, kept in your private repo${ghOK()?'':'. Connect first'}.</span></li>
+ <li><button id="tourBtn">Take the tour</button> <span class="note">A walk through the controls on this screen.</span></li></ul>
+ <p class="status" id="mgState"></p><p class="row"><button id="helpClose">Close</button></p></div>`;
+ $('helpClose').onclick=()=>{m.innerHTML=''};$('tourBtn').onclick=()=>{m.innerHTML='';tourStart()};$('mgBtn').onclick=openGuide}
+async function openGuide(){const st=$('mgState');if(!ghOK()){st.textContent='Connect to your private repository first (GitHub button).';st.className='status err';return}
+ const w=window.open('','_blank');st.textContent='Loading the Method Guide…';st.className='status';
+ try{const h=await ghGetText(P('docs/help/index.html'));if(!h)throw new Error('not found in '+GH.repo()+'/'+P('docs/help/'));
+  const url=URL.createObjectURL(new Blob([h],{type:'text/html'}));if(w){w.location.href=url}else{location.href=url}st.textContent='';setTimeout(()=>URL.revokeObjectURL(url),60000)}
+ catch(e){if(w)w.close();st.textContent='Method Guide is unavailable: '+e.message;st.className='status err'}}
+$('helpBtn').onclick=helpOpen;
+
+const TOUR={
+ none:[['#ghBtn','Connect first','Everything is stored in your own private GitHub repository. Press GitHub and enter the repository and a token.'],['#helpBtn','Help is here','The user guide, the Method Guide and this tour are always one click away.']],
+ home:[['#ghBtn','Your connection','Change the repository or token here. The state beside it shows which repository you are using.'],['#helpBtn','Help','User guide, Method Guide and this tour.'],['#mwToggle','Modelware layer','Off by default. Turn it on to see Modelware\'s proposed extensions; off shows the book\'s tools only.'],['.wb','Your workbooks','One workbook per real workflow. Open one to carry on where you left off.'],['#nwTitle','Start a workbook','Name a real workflow you know well, and its owner.'],['#nwGo','Create','The workbook is written to your repository straight away and opened.']],
+ wb:[['.map','Progress map','The eight management responsibilities, in order. The outlined step is where you are working; it turns green when every task is classified.'],['.purpose','What this step is for','A one-line reminder of what the tool produces. The heading above it gives the chapter and page to read.'],['#wbFields','Workflow fields','Answer these once for the whole workflow.'],['#addTask','Add tasks','Add one card per piece of work: a verb and a defined output.'],['details.task','Task cards','Open a card and work down its fields. The pill shows the classification so far.'],['#save','Save','Nothing is stored until you save. The status beside the button tells you if something is unsaved.'],['#back','Back to the list','Returns to all workbooks; the app asks first if you have unsaved changes.']]};
+let TS=null;
+function tourStart(){const key=!ghOK()||!S.ref?'none':(S.wb&&$('tasks'))?'wb':'home';const steps=TOUR[key].filter(t=>document.querySelector(t[0]));if(!steps.length)return;TS={steps,i:0};tourShow()}
+function tourEnd(){TS=null;['tourHi','tourBox'].forEach(id=>{const x=$(id);if(x)x.remove()})}
+function tourShow(){if(!TS)return;const [sel,h,t]=TS.steps[TS.i],el=document.querySelector(sel);if(!el){tourEnd();return}
+ el.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+ let hi=$('tourHi'),bx=$('tourBox');if(!hi){hi=document.createElement('div');hi.id='tourHi';document.body.appendChild(hi)}
+ if(!bx){bx=document.createElement('div');bx.id='tourBox';bx.setAttribute('role','dialog');bx.setAttribute('aria-live','polite');document.body.appendChild(bx)}
+ bx.innerHTML=`<h3>${esc(h)}</h3><p>${esc(t)}</p><div class="row" style="justify-content:space-between"><span class="note">${TS.i+1} of ${TS.steps.length}</span><span class="row"><button id="tBack"${TS.i?'':' disabled'}>Back</button><button class="pri" id="tNext">${TS.i<TS.steps.length-1?'Next':'Finish'}</button><button id="tClose">Close</button></span></div>`;
+ $('tBack').onclick=()=>{TS.i--;tourShow()};$('tNext').onclick=()=>{if(TS.i<TS.steps.length-1){TS.i++;tourShow()}else tourEnd()};$('tClose').onclick=tourEnd;$('tNext').focus({preventScroll:true});
+ tourPlace();setTimeout(tourPlace,350)}
+function tourPlace(){if(!TS)return;const el=document.querySelector(TS.steps[TS.i][0]),hi=$('tourHi'),bx=$('tourBox');if(!el||!hi||!bx)return;
+ const r=el.getBoundingClientRect(),sx=scrollX,sy=scrollY;Object.assign(hi.style,{left:(r.left+sx-6)+'px',top:(r.top+sy-6)+'px',width:(r.width+12)+'px',height:(r.height+12)+'px'});
+ const bw=bx.offsetWidth,bh=bx.offsetHeight;let top=r.bottom+sy+12;if(r.bottom+bh+24>innerHeight&&r.top-bh-24>0)top=r.top+sy-bh-12;
+ bx.style.top=top+'px';bx.style.left=Math.max(12,Math.min(r.left+sx,sx+innerWidth-bw-12))+'px'}
+window.addEventListener('resize',()=>tourPlace());document.addEventListener('keydown',e=>{if(e.key==='Escape'&&TS)tourEnd()});
+
 // ---------- state ----------
 const S={ref:null,reg:[],wb:null,wbSha:null,tasks:[],dirty:false,mw:LSg('dww.ui.mw')==='1'};
 $('mwToggle').checked=S.mw;$('mwToggle').onchange=e=>{S.mw=e.target.checked;LSs('dww.ui.mw',S.mw?'1':'0');render()};
@@ -101,7 +149,7 @@ const tool=id=>S.ref&&S.ref.tools.find(t=>t.id===id);
 const now=()=>new Date().toISOString();
 const stamp=o=>Object.assign(o,{updated:now(),updated_by:GH.author()||GH.owner(),app_version:VER});
 const uid=p=>p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const view=h=>{$('view').innerHTML=h;grow();requestAnimationFrame(grow)};
+const view=h=>{if(typeof tourEnd==='function'&&TS)tourEnd();$('view').innerHTML=h;grow();requestAnimationFrame(grow)};
 window.addEventListener('resize',()=>grow());
 function card(title,body,cls){return `<div class="card ${cls||''}"><h2>${title}</h2>${body}</div>`}
 function grow(){document.querySelectorAll('textarea').forEach(t=>{if(!t.offsetParent)return;t.style.height='auto';t.style.height=(t.scrollHeight+2)+'px'})}
@@ -123,7 +171,7 @@ function readFields(root,obj){root.querySelectorAll('[data-k]').forEach(el=>{con
 // ---------- progress map ----------
 function progress(){const r=S.ref.responsibilities||[];const t1=S.tasks.length,cl=S.tasks.filter(t=>t.classification).length;
  return `<div class="map">${r.map((n,i)=>{let c='',st='Not started';if(i===0&&t1){c=cl===t1?'done':'ip';st=cl===t1?'Classified':`${cl} of ${t1} classified`}
-  else if(i>0)st=i<5?'Next release':'Later release';return `<div class="step ${c}"><b>${i+1}</b>${esc(n)}<br><span class="note">${esc(st)}</span></div>`}).join('')}</div>`}
+  else if(i>0)st=i<5?'Next release':'Later release';const here=i===0?' here':'';return `<div class="step ${c}${here}"><b>${i+1}</b>${esc(n)}<br><span class="note">${esc(st)}</span>${here?'<span class="here-l">You are here</span>':''}</div>`}).join('')}</div>`}
 
 // ---------- views ----------
 function notConnected(){view(card('Connect the private repo',`<p>This app holds no data. The tool register and every workbook load from and save to your private repository. Open <b>GitHub</b> above and connect, or connect once in the ACPP board.</p>`))}
@@ -148,7 +196,7 @@ async function openWb(id){view(card('Opening…','<p class="note">Loading from t
 function workbook(){const T=tool('T1'),wf=T.fields.filter(f=>f.scope==='workbook'),tf=T.fields.filter(f=>f.scope!=='workbook');
  view(`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(S.wb.title)}</h2><button id="back">All workbooks</button></div>${progress()}</div>`+
  card(`${esc(T.id)} ${esc(T.name)} <span class="pg">Chapter ${esc(T.chapter)}, p ${esc(T.page)}</span>`,
- `<div id="wbFields">${wf.map(f=>fieldHTML(f,S.wb[f.key],'wb')).join('')}</div>
+ `${T.purpose?`<p class="purpose"><b>What this step is for:</b> ${esc(T.purpose)}</p>`:''}<div id="wbFields">${wf.map(f=>fieldHTML(f,S.wb[f.key],'wb')).join('')}</div>
  <h3>Tasks and decisions (${S.tasks.length})</h3><p class="note">${esc(T.completion)}</p>
  <div id="tasks">${S.tasks.map((t,i)=>`<details class="task" data-i="${i}"${t._open?' open':''}><summary><span>${esc(t.task||'Untitled task')}</span><span class="pill">${esc(t.classification||'Not classified')}</span></summary><div>${tf.map(f=>fieldHTML(f,t[f.key],'t'+i)).join('')}<button data-del="${i}">Remove task</button></div></details>`).join('')}</div>
  <p class="row"><button id="addTask">Add task</button><button class="pri" id="save">Save to repo</button><span id="saveState" class="status"></span></p>

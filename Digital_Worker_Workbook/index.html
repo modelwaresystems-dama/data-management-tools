@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="0.1.0">
+<meta name="build-date" content="2026-12-06T10:45:00Z">
+<title>Digital Worker Workbook</title>
+<style>
+:root{--ink:#1d2430;--muted:#5b6575;--line:#d9dee6;--bg:#f6f7f9;--card:#fff;--acc:#1f5fa8;--ok:#1d7a46;--warn:#a86a00;--bad:#b3261e;--mw:#6b3fa0}
+*{box-sizing:border-box;min-width:0}body{margin:0;font:15px/1.5 system-ui,Segoe UI,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0}.badge{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:1px 8px;white-space:nowrap}
+header .sp{flex:1}button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:7px 12px;cursor:pointer;min-height:36px}button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+main{max-width:1120px;margin:0 auto;padding:16px 20px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px 16px}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:2px}.help{font-size:13px;color:var(--muted);margin:0 0 4px}
+select,input,textarea{width:100%;font:inherit;font-size:16px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+textarea{resize:none;overflow:hidden;min-height:42px;line-height:1.45}
+.field{margin-bottom:12px}.note{font-size:13px;color:var(--muted)}.pg{font-size:12px;color:var(--muted);font-weight:400}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wb{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line);padding:10px 0}
+.map{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin:6px 0 2px}
+.step{border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:13px;background:#fff}.step b{display:block;font-size:12px;color:var(--muted)}
+.step.ip{border-color:var(--warn);box-shadow:inset 0 3px 0 var(--warn)}.step.done{border-color:var(--ok);box-shadow:inset 0 3px 0 var(--ok)}
+.task{border:1px solid var(--line);border-radius:8px;margin:10px 0;background:#fff}
+.task>summary{cursor:pointer;padding:10px 12px;font-weight:600;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.task>div{padding:4px 12px 12px}.pill{font-size:12px;font-weight:400;border-radius:10px;padding:1px 8px;background:var(--bg);border:1px solid var(--line)}
+.var{font-size:12px;color:var(--warn)}.mwband{border-left:4px solid var(--mw)}
+.status{font-size:13px}.status.err{color:var(--bad)}.status.ok{color:var(--ok)}
+footer{max-width:1120px;margin:0 auto;padding:0 20px 30px;font-size:13px;color:var(--muted)}
+@media(max-width:700px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:10px 12px}main{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+ <h1>Digital Worker Workbook</h1><span class="badge" id="appVersion"></span><span class="badge" id="buildDate"></span>
+ <span class="sp"></span><span class="note" id="ghState"></span>
+ <label class="row" style="font-weight:400;margin:0"><input type="checkbox" id="mwToggle" style="width:auto"> Modelware layer</label>
+ <button id="ghBtn">GitHub</button>
+</header>
+<main>
+ <div id="ghMount"></div>
+ <div id="view"><div class="card"><p class="note">Loading…</p></div></div>
+</main>
+<footer><p>Companion Workbook for Managing Digital Workers (pilot). Tool structures are from <i>Managing Digital Workers</i> by Bryant Lister and are loaded from the private register; this app holds no data. <span id="appVersion2"></span> · built <span id="buildDate2"></span></p></footer>
+<script>
+{
+// ---------- version (single source of truth: meta tags) ----------
+const VER=document.querySelector('meta[name="version"]').content,BUILT=document.querySelector('meta[name="build-date"]').content;
+document.getElementById('appVersion').textContent='v'+VER;document.getElementById('appVersion2').textContent='v'+VER;
+document.getElementById('buildDate').textContent=BUILT.slice(0,10);document.getElementById('buildDate2').textContent=BUILT.replace('T',' ').replace('Z',' UTC');
+
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+
+// ---------- GitHub (same technique as the ACPP board / Fluency Validator) ----------
+// Connection keys shared with the ACPP board: acpp.gh.pat/owner/repo/branch. This app's folder has its own key (dww.gh.dir)
+// so it never changes the ACPP board's database path. Only connection keys and per-viewer UI state live in localStorage.
+const LSg=(k,d)=>{try{return (localStorage.getItem(k)||d||'').trim()}catch(e){return d||''}};
+const LSs=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const GH={pat:()=>LSg('acpp.gh.pat'),owner:()=>LSg('acpp.gh.owner'),repo:()=>LSg('acpp.gh.repo','modelware_app_storage'),branch:()=>LSg('acpp.gh.branch','main'),dir:()=>LSg('dww.gh.dir','DigitalWorkerWorkbook'),author:()=>LSg('dww.author')};
+const ghOK=()=>!!(GH.pat()&&GH.owner()&&GH.repo());
+const ghUrl=p=>`https://api.github.com/repos/${GH.owner()}/${GH.repo()}/contents/${p.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`;
+const ghH=()=>({'Authorization':'Bearer '+GH.pat(),'Accept':'application/vnd.github+json'});
+const b64=s=>btoa(unescape(encodeURIComponent(s)));
+const P=f=>GH.dir().replace(/\/$/,'')+'/'+f;
+async function ghGetPath(path){if(!ghOK())return null;
+ const r=await fetch(ghUrl(path)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});
+ if(r.status===404)return null;if(!r.ok)throw new Error('GitHub '+r.status+' reading '+path);
+ const j=await r.json();if(Array.isArray(j))return {list:j};let txt;
+ if(j.content)txt=decodeURIComponent(escape(atob(j.content.replace(/\s/g,''))));else{const rr=await fetch(j.git_url,{headers:ghH()});const g=await rr.json();txt=decodeURIComponent(escape(atob(g.content.replace(/\s/g,''))))}
+ return {sha:j.sha,data:JSON.parse(txt)}}
+async function ghPutPath(path,obj,msg){if(!ghOK())throw new Error('repo not connected');const cur=await ghGetPath(path);
+ const body={message:msg,content:b64(JSON.stringify(obj,null,1)+'\n'),branch:GH.branch()};if(cur&&cur.sha)body.sha=cur.sha;
+ const r=await fetch(ghUrl(path),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});if(!r.ok){let m=r.status;try{m=(await r.json()).message||m}catch(e){}throw new Error(m)}}
+async function ghLogin(){try{const r=await fetch('https://api.github.com/user',{headers:ghH()});if(r.ok){const j=await r.json();return j.name||j.login||''}}catch(e){}return ''}
+
+function ghPanel(){return `<div class="card" id="ghPanel"><h2>GitHub connection</h2><div class="grid">
+ <div><label for="ghOwner">Owner / org</label><input id="ghOwner"></div><div><label for="ghRepo">Private repo</label><input id="ghRepo"></div>
+ <div><label for="ghBranch">Branch</label><input id="ghBranch"></div><div><label for="ghDir">Workbook folder</label><input id="ghDir"></div>
+ <div><label for="ghPat">Fine-grained PAT (Contents: Read and Write)</label><input id="ghPat" type="password" autocomplete="off"></div>
+ <div><label for="ghAuthor">Your name on records and exports</label><input id="ghAuthor" placeholder="Defaults to your GitHub name"></div></div>
+ <p class="row"><button class="pri" id="ghSave">Save and connect</button><button id="ghForget">Forget token</button></p>
+ <p class="note">Stored in this browser only. Owner, repo, branch and token are shared with the ACPP board, so connecting either app connects both. The workbook folder is this app's own setting.</p></div>`}
+function ghOpen(){const m=$('ghMount');if(m.innerHTML){m.innerHTML='';return}m.innerHTML=ghPanel();
+ $('ghOwner').value=GH.owner();$('ghRepo').value=GH.repo();$('ghBranch').value=GH.branch();$('ghDir').value=GH.dir();$('ghPat').value=GH.pat();$('ghAuthor').value=GH.author();
+ $('ghSave').onclick=async()=>{LSs('acpp.gh.owner',$('ghOwner').value.trim());LSs('acpp.gh.repo',$('ghRepo').value.trim());LSs('acpp.gh.branch',$('ghBranch').value.trim());
+  LSs('dww.gh.dir',$('ghDir').value.trim());LSs('acpp.gh.pat',$('ghPat').value.trim());let a=$('ghAuthor').value.trim();if(!a&&ghOK())a=await ghLogin();LSs('dww.author',a);$('ghMount').innerHTML='';boot()};
+ $('ghForget').onclick=()=>{try{localStorage.removeItem('acpp.gh.pat')}catch(e){}$('ghPat').value='';boot()}}
+$('ghBtn').onclick=ghOpen;
+
+// ---------- state ----------
+const S={ref:null,reg:[],wb:null,wbSha:null,tasks:[],dirty:false,mw:LSg('dww.ui.mw')==='1'};
+$('mwToggle').checked=S.mw;$('mwToggle').onchange=e=>{S.mw=e.target.checked;LSs('dww.ui.mw',S.mw?'1':'0');render()};
+const tool=id=>S.ref&&S.ref.tools.find(t=>t.id===id);
+const now=()=>new Date().toISOString();
+const stamp=o=>Object.assign(o,{updated:now(),updated_by:GH.author()||GH.owner(),app_version:VER});
+const uid=p=>p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const view=h=>{$('view').innerHTML=h;grow();requestAnimationFrame(grow)};
+window.addEventListener('resize',()=>grow());
+function card(title,body,cls){return `<div class="card ${cls||''}"><h2>${title}</h2>${body}</div>`}
+function grow(){document.querySelectorAll('textarea').forEach(t=>{if(!t.offsetParent)return;t.style.height='auto';t.style.height=(t.scrollHeight+2)+'px'})}
+document.addEventListener('input',e=>{if(S.wb&&e.target.closest&&e.target.closest('#tasks,#wbFields')){S.dirty=true;setState('Unsaved changes')}if(e.target.tagName==='TEXTAREA'){e.target.style.height='auto';e.target.style.height=(e.target.scrollHeight+2)+'px'}});
+document.addEventListener('change',e=>{if(S.wb&&e.target.tagName==='SELECT'&&e.target.closest('#tasks')){S.dirty=true;setState('Unsaved changes');const d=e.target.closest('details');if(d&&e.target.dataset.k==='classification')d.querySelector('.pill').textContent=e.target.value||'Not classified'}});
+function setState(t,cls){const s=$('saveState');if(s){s.textContent=t;s.className='status '+(cls||'')}}
+
+// ---------- field rendering, driven entirely by reference/tools.json ----------
+function fieldHTML(f,val,idp){const id=idp+'.'+f.key,pg=f.page?` <span class="pg">p ${esc(f.page)}</span>`:'';
+ const v=f.variant?` <span class="var" title="Book variant under review">variant ${esc(f.variant)}</span>`:'';
+ let input;
+ if(f.kind==='choice')input=`<select id="${esc(id)}" data-k="${esc(f.key)}"><option value=""></option>${f.options.map(o=>`<option${o===val?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+ else if(f.kind==='list')input=`<textarea id="${esc(id)}" data-k="${esc(f.key)}" data-list="1" placeholder="One item per line">${esc((val||[]).join('\n'))}</textarea>`;
+ else input=`<textarea id="${esc(id)}" data-k="${esc(f.key)}">${esc(val||'')}</textarea>`;
+ return `<div class="field"><label for="${esc(id)}">${esc(f.label)}${pg}${v}</label><p class="help">${esc(f.help||'')}</p>${input}</div>`}
+function readFields(root,obj){root.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
+ obj[k]=el.dataset.list?el.value.split('\n').map(s=>s.trim()).filter(Boolean):el.value})}
+
+// ---------- progress map ----------
+function progress(){const r=S.ref.responsibilities||[];const t1=S.tasks.length,cl=S.tasks.filter(t=>t.classification).length;
+ return `<div class="map">${r.map((n,i)=>{let c='',st='Not started';if(i===0&&t1){c=cl===t1?'done':'ip';st=cl===t1?'Classified':`${cl} of ${t1} classified`}
+  else if(i>0)st=i<5?'Next release':'Later release';return `<div class="step ${c}"><b>${i+1}</b>${esc(n)}<br><span class="note">${esc(st)}</span></div>`}).join('')}</div>`}
+
+// ---------- views ----------
+function notConnected(){view(card('Connect the private repo',`<p>This app holds no data. The tool register and every workbook load from and save to your private repository. Open <b>GitHub</b> above and connect, or connect once in the ACPP board.</p>`))}
+function home(){const t1=tool('T1');
+ view(card('Workbooks',`<p class="note">One workbook per real workflow. Start with the ${esc(t1.name)} (Chapter ${esc(t1.chapter)}).</p>
+ ${S.reg.length?S.reg.map(w=>`<div class="wb"><div><b>${esc(w.title)}</b><br><span class="note">${esc(w.owner||'')} · created ${esc((w.created||'').slice(0,10))} · ${esc(w.status||'')}</span></div><button data-open="${esc(w.workbook_id)}">Open</button></div>`).join(''):'<p>No workbooks yet.</p>'}
+ <h3>New workbook</h3><div class="grid"><div><label for="nwTitle">Workflow name</label><input id="nwTitle"></div><div><label for="nwOwner">Owner</label><input id="nwOwner" value="${esc(GH.author())}"></div></div>
+ <p class="row"><button class="pri" id="nwGo">Create workbook</button><span id="saveState" class="status"></span></p>`)+mwCard());
+ document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openWb(b.dataset.open));
+ $('nwGo').onclick=createWb}
+function mwCard(){if(!S.mw)return '';const x=S.ref.extensions||[];
+ return card('Modelware layer',`<p class="note">Off by default and never shown in the book-only view. Proposed extensions are reserved in the register; no screens are built for them yet (R-04).</p><ul>${x.map(e=>`<li>${esc(e.id)} ${esc(e.name)}, attaches to ${esc(e.attaches_to)} (${esc(e.status)})</li>`).join('')}</ul>`,'mwband')}
+async function createWb(){const title=$('nwTitle').value.trim();if(!title){setState('Give the workflow a name first.','err');return}
+ setState('Saving…');const id=uid('wb');const wb=stamp({workbook_id:id,title,owner:$('nwOwner').value.trim(),created:now(),business_outcome:'',workflow_boundaries:''});
+ try{await ghPutPath(P(`workbooks/${id}/workbook.json`),wb,`Workbook: create ${title}`);await ghPutPath(P(`workbooks/${id}/tasks.json`),[],`Workbook: tasks for ${title}`);
+  S.reg.push({workbook_id:id,title,owner:wb.owner,created:wb.created,status:'active'});await ghPutPath(P('workbooks.json'),S.reg,`Workbook registry: add ${title}`);openWb(id)}
+ catch(e){setState('Not saved: '+e.message,'err')}}
+async function openWb(id){view(card('Opening…','<p class="note">Loading from the repo.</p>'));
+ try{const [w,t]=await Promise.all([ghGetPath(P(`workbooks/${id}/workbook.json`)),ghGetPath(P(`workbooks/${id}/tasks.json`))]);
+  if(!w){view(card('Workbook not found',`<p>No <code>workbook.json</code> for ${esc(id)}.</p><button id="back">Back</button>`));$('back').onclick=home;return}
+  S.wb=w.data;S.tasks=t?t.data:[];S.dirty=false;LSs('dww.ui.wb',id);workbook()}catch(e){view(card('Could not load',`<p class="status err">${esc(e.message)}</p>`))}}
+function workbook(){const T=tool('T1'),wf=T.fields.filter(f=>f.scope==='workbook'),tf=T.fields.filter(f=>f.scope!=='workbook');
+ view(`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(S.wb.title)}</h2><button id="back">All workbooks</button></div>${progress()}</div>`+
+ card(`${esc(T.id)} ${esc(T.name)} <span class="pg">Chapter ${esc(T.chapter)}, p ${esc(T.page)}</span>`,
+ `<div id="wbFields">${wf.map(f=>fieldHTML(f,S.wb[f.key],'wb')).join('')}</div>
+ <h3>Tasks and decisions (${S.tasks.length})</h3><p class="note">${esc(T.completion)}</p>
+ <div id="tasks">${S.tasks.map((t,i)=>`<details class="task" data-i="${i}"${t._open?' open':''}><summary><span>${esc(t.task||'Untitled task')}</span><span class="pill">${esc(t.classification||'Not classified')}</span></summary><div>${tf.map(f=>fieldHTML(f,t[f.key],'t'+i)).join('')}<button data-del="${i}">Remove task</button></div></details>`).join('')}</div>
+ <p class="row"><button id="addTask">Add task</button><button class="pri" id="save">Save to repo</button><span id="saveState" class="status"></span></p>
+ ${(T.variants||[]).map(v=>`<p class="var">${esc(v.note)}</p>`).join('')}`)+mwCard());
+ $('back').onclick=()=>{if(S.dirty&&!window.confirm('Unsaved changes will be lost. Leave?'))return;home()};
+ $('addTask').onclick=()=>{collect();S.tasks.push({task_id:uid('t'),_open:true});S.dirty=true;workbook()};
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{collect();S.tasks.splice(+b.dataset.del,1);S.dirty=true;workbook();setState('Task removed. Save to keep the change.')});
+ document.querySelectorAll('details.task').forEach(d=>d.addEventListener('toggle',()=>{S.tasks[+d.dataset.i]._open=d.open;grow()}));
+ $('save').onclick=saveWb}
+function collect(){readFields($('wbFields'),S.wb);document.querySelectorAll('details.task').forEach(d=>readFields(d,S.tasks[+d.dataset.i]))}
+async function saveWb(){collect();setState('Saving…');const id=S.wb.workbook_id;
+ const tasks=S.tasks.map(t=>{const o=Object.assign({},t);delete o._open;if(!o.task_id)o.task_id=uid('t');if(!('worker_id' in o))o.worker_id=null;return stamp(o)});
+ try{await ghPutPath(P(`workbooks/${id}/workbook.json`),stamp(S.wb),`Workbook: update ${S.wb.title}`);
+  await ghPutPath(P(`workbooks/${id}/tasks.json`),tasks,`Workbook: ${tasks.length} tasks in ${S.wb.title}`);
+  S.dirty=false;setState('Saved '+new Date().toLocaleTimeString(),'ok')}catch(e){setState('Not saved: '+e.message,'err')}}
+
+// ---------- boot ----------
+async function boot(){$('ghState').textContent=ghOK()?GH.owner()+'/'+GH.repo()+'@'+GH.branch():'repo not connected';
+ if(!ghOK())return notConnected();
+ try{const r=await ghGetPath(P('reference/tools.json'));
+  if(!r){view(card('Tool register not found',`<p>No <code>${esc(P('reference/tools.json'))}</code> in ${esc(GH.owner()+'/'+GH.repo())}. Check the workbook folder in GitHub settings.</p>`));return}
+  S.ref=r.data;const g=await ghGetPath(P('workbooks.json'));S.reg=g?g.data:[];
+  const last=LSg('dww.ui.wb');if(last&&S.reg.some(w=>w.workbook_id===last))openWb(last);else home()}
+ catch(e){view(card('Could not reach the repo',`<p class="status err">${esc(e.message)}</p><p class="note">Check the token and repository in GitHub settings.</p>`))}}
+function render(){if(!S.ref)return;if(S.wb&&$('tasks')){collect();workbook()}else home()}
+window.addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue=''}});
+boot();
+}
+</script>
+</body>
+</html>

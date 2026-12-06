@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.1.1">
+<meta name="version" content="1.2.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 12:35 SAST">
+<meta name="build-date" content="2026-12-06 13:00 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -211,7 +211,7 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
         <li><b>Manual</b>: needs a person in WordPress admin (for example page-builder content or a plugin setting). The desk tells you exactly where.</li>
       </ul>
       <p><b>Safety.</b> Nothing is written to the website without an Apply click. Posts are never deleted. WordPress also keeps its own revision history for post content.</p>
-      <p><b>If the WordPress test fails with "not logged in"</b>, the web server (LiteSpeed) is dropping the login header before WordPress sees it. One-time fix: Rank Math SEO &rarr; General Settings &rarr; Edit .htaccess, and add <code>RewriteEngine On</code> and <code>RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]</code> above <code># BEGIN WordPress</code>. The connection test detects this case and shows the steps. If Wordfence blocks application passwords, allow them in Wordfence &rarr; Login Security &rarr; Settings.</p>
+      <p><b>If the WordPress test fails with "not logged in"</b>, check that you pasted an <b>application password</b> (24 letters and numbers from your WordPress profile &rarr; Application Passwords), not your normal login password. The site also runs a small WPCode snippet, "Fix Desk login (application passwords)", that makes these logins reliable on this server; leave it active. If Wordfence blocks application passwords, allow them in Wordfence &rarr; Login Security &rarr; Settings.</p>
     </div>
   </div>
 </section>
@@ -289,7 +289,7 @@ const WP={site:()=>normSite(WPg('site')),user:()=>WPg('user'),pass:()=>WPg('pass
 const wpOK=()=>!!(WP.user()&&WP.pass());
 async function wp(path,opt={}){
   const url=WP.site()+'/wp-json/'+path+(path.includes('?')?'&':'?')+'_fd='+Date.now();
-  const h={'Accept':'application/json'};if(wpOK())h.Authorization='Basic '+btoa(WP.user()+':'+WP.pass());
+  const h={'Accept':'application/json'};if(wpOK()){const b='Basic '+btoa(WP.user()+':'+WP.pass());h.Authorization=b;if(S.altAuth)h['X-FixDesk-Auth']=b;}
   if(opt.body){h['Content-Type']='application/json';}
   const r=await fetch(url,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined,cache:'no-store'});
   let j=null;try{j=await r.json();}catch(e){}
@@ -305,7 +305,13 @@ async function wpTest(){
     li(S.ns.includes('redirection/v1'),'Redirection plugin '+(S.ns.includes('redirection/v1')?'available (redirects for any URL)':'not installed: redirects for URLs with no post are done in Rank Math &rarr; Redirections'));
   }catch(e){li(false,'Cannot reach '+esc(WP.site())+'/wp-json/: '+esc(e.message));wpStatus('error: site');return;}
   if(!wpOK()){wpStatus('read-only (no password)');li(false,'No application password yet: the desk can diagnose but not apply.');$('wpName').textContent='read-only';return;}
-  try{const me=await wp('wp/v2/users/me?context=edit&_fields=id,name,roles,capabilities');S.wpUser=me;
+  try{let me;S.altAuth=false;
+    try{me=await wp('wp/v2/users/me?context=edit&_fields=id,name,roles,capabilities');}
+    catch(e1){if(e1.code!=='rest_not_logged_in')throw e1;
+      // Fallback route: the Fix Desk login snippet on the site reads X-FixDesk-Auth when the server strips Authorization.
+      S.altAuth=true;try{me=await wp('wp/v2/users/me?context=edit&_fields=id,name,roles,capabilities');li(true,'Signed in through the Fix Desk login snippet (the server strips the normal login header)');}
+      catch(e2){S.altAuth=false;throw e1;}}
+    S.wpUser=me;
     const caps=me.capabilities||{};wpStatus('connected as '+me.name,true);$('wpName').textContent=me.name+' ('+(me.roles||[]).join(', ')+')';
     li(true,'Signed in as '+esc(me.name)+' ('+esc((me.roles||[]).join(', '))+')');
     li(!!caps.edit_others_posts,'Can edit posts and pages'+(caps.edit_others_posts?'':': this account cannot edit other people\'s posts'));
@@ -315,14 +321,16 @@ async function wpTest(){
     if(e.code==='rest_not_logged_in'){
       // Probe: a made-up user should get "invalid_username" if WordPress can see the login header at all.
       let probe=null;try{const r=await fetch(WP.site()+'/wp-json/wp/v2/users/me?_fd='+Date.now(),{headers:{Authorization:'Basic '+btoa('fixdesk-probe-user:aaaa bbbb cccc dddd eeee ffff')},cache:'no-store'});probe=(await r.json().catch(()=>({}))).code;}catch(x){}
-      if(probe==='rest_not_logged_in'){li(false,'<b>Your username and password are not the problem.</b> The web server is removing the login before WordPress sees it (WordPress answers "not logged in" even for a made-up user). This needs a one-time fix on the site:');
-        d.insertAdjacentHTML('beforeend','<li style="list-style:none"><ol class="tight" style="font-family:inherit"><li>WordPress admin &rarr; <b>Rank Math SEO &rarr; General Settings &rarr; Edit .htaccess</b> (if you do not see it, switch Rank Math to <b>Advanced</b> mode at the top of the Rank Math dashboard).</li><li>Tick <b>I understand the risks</b>, then add these two lines at the very top, above <code># BEGIN WordPress</code>:<pre style="background:#f7f9f6;padding:6px 8px;border-radius:6px;user-select:all">RewriteEngine On\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]</pre></li><li>Click <b>Save Changes</b>, come back here and click <b>Save &amp; test</b>.</li><li>Still failing? In <b>Wordfence &rarr; Login Security &rarr; Settings</b>, make sure <b>Disable WordPress application passwords</b> is not ticked, then purge the LiteSpeed cache.</li></ol></li>');}
+      if(probe==='rest_not_logged_in'){li(false,'<b>WordPress did not accept this as an application password.</b> The usual cause: the box holds your normal WordPress login password. The Fix Desk needs an <b>application password</b>, a separate 24-letter code that WordPress makes for you.');
+        d.insertAdjacentHTML('beforeend','<li style="list-style:none"><ol class="tight" style="font-family:inherit"><li>Open <a href="'+esc(WP.site().replace('://modelwaresystems.com','://www.modelwaresystems.com'))+'/wp-admin/profile.php#application-passwords-section" target="_blank" rel="noopener">your WordPress profile, Application Passwords section</a> (sign in first if asked).</li><li>Type <b>Fix Desk</b> in "New Application Password Name" and click <b>Add New Application Password</b>.</li><li>Copy the code WordPress shows (it looks like <code>abcd EFGH 1234 ijkl MNOP 5678</code>; it is shown only once), paste it in the Application password box above, and click <b>Save &amp; test</b>.</li></ol></li>');}
       else if(probe==='invalid_username'||probe==='incorrect_password'||probe==='invalid_email')li(false,'WordPress receives the login but rejected yours. Check the username (the login name, or the account email) and create a fresh application password.');
       else li(false,'WordPress did not receive the login. See "How it works".');}
     else li(false,'Login failed: '+esc(e.message)+'. Check the username and application password.');}
 }
 (function wpInit(){$('wpSite').value=WPg('site')||'https://www.modelwaresystems.com';$('wpUser').value=WP.user();if(WP.pass())$('wpPass').value=WP.pass();
-  $('wpSave').onclick=()=>{$('wpSite').value=normSite($('wpSite').value);WPs('site',$('wpSite').value);WPs('user',$('wpUser').value.trim());WPs('pass',$('wpPass').value.trim());wpTest();};
+  $('wpSave').onclick=()=>{const pw=$('wpPass').value.replace(/[^A-Za-z0-9]/g,'');
+    if(pw&&pw.length!==24){$('wpDiag').innerHTML='<li><i class="fa-solid fa-triangle-exclamation down"></i> That does not look like an application password (WordPress makes them 24 letters and numbers, shown in groups of four). Your normal login password will not work here: create one in <a href="https://www.modelwaresystems.com/wp-admin/profile.php#application-passwords-section" target="_blank" rel="noopener">your WordPress profile &rarr; Application Passwords</a>.</li>';return;}
+    $('wpSite').value=normSite($('wpSite').value);WPs('site',$('wpSite').value);WPs('user',$('wpUser').value.trim());WPs('pass',$('wpPass').value.trim());wpTest();};
   $('wpForget').onclick=()=>{try{localStorage.removeItem('wpfix.wp.pass')}catch(e){}$('wpPass').value='';wpStatus('not connected');$('wpName').textContent='not connected';};
   $('wpChip').onclick=()=>{const c=$('wpCard');c.style.display=c.style.display==='none'?'':'none';};
   wpTest();})();

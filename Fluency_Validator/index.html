@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.0.1">
-<meta name="build-date" content="2026-12-05">
+<meta name="version" content="2.1.0">
+<meta name="build-date" content="2026-12-06">
 <title>Fluency Validator</title>
 <style>
 :root{--ink:#1d2430;--muted:#5b6575;--line:#d9dee6;--bg:#f6f7f9;--card:#fff;--acc:#1f5fa8;--ok:#1d7a46;--warn:#a86a00;--bad:#b3261e}
@@ -30,7 +30,8 @@ td.s{width:190px;white-space:nowrap}.sc button{padding:2px 8px;margin-right:2px}
 header{flex-direction:column;align-items:stretch;gap:8px;padding:10px 20px}
 .hrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.hrow h1{white-space:nowrap;margin-right:4px}
 header button,header .badge,label.btn{white-space:nowrap}label.inl{margin:0;font-size:12px;color:var(--muted)}
-#itemPick{width:auto;min-width:170px;max-width:260px}
+#itemPick{width:auto;min-width:170px;max-width:320px}#projPick{width:auto;min-width:170px;max-width:360px}
+.pbar{background:#eef3fa;border:1px solid #cdd9ea;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px}
 label.btn{display:inline-block;margin:0;font-size:14px;color:var(--ink);border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer}
 td.s{width:220px;text-align:center}th.s{text-align:center}.sc{white-space:nowrap}
 textarea.grow{field-sizing:content;min-height:60px}
@@ -40,7 +41,7 @@ textarea.grow{field-sizing:content;min-height:60px}
 </head>
 <body>
 <header><div class="hrow"><h1>Fluency Validator</h1><span class="badge" id="appVersion"></span><span class="badge" id="buildDate"></span><span class="badge" id="ghState"></span><span class="sp"></span><button onclick="ghToggle()">⚙ GitHub</button></div>
-<div class="hrow"><label class="inl">Review</label><select id="itemPick" onchange="openItem(this.value)"></select><button onclick="newItem()">New</button><button class="pri" onclick="saveItem()">Save to repo</button><span class="badge" id="dirtyB"></span><span class="sp"></span><button onclick="exportJSON()">Export JSON</button><button onclick="exportMD()">Export report</button><label class="btn"><input type="file" accept=".json" style="display:none" onchange="importJSON(this)">Import JSON</label></div></header>
+<div class="hrow"><label class="inl">Project</label><select id="projPick" onchange="setProject(this.value)"></select><label class="inl">Review</label><select id="itemPick" onchange="openItem(this.value)"></select><button onclick="newItem()">New</button><button class="pri" onclick="saveItem()">Save to repo</button><span class="badge" id="dirtyB"></span><span class="sp"></span><button onclick="exportJSON()">Export JSON</button><button onclick="exportMD()">Export report</button><label class="btn"><input type="file" accept=".json" style="display:none" onchange="importJSON(this)">Import JSON</label></div></header>
 <main>
 <div id="ghHost"></div>
 <nav class="tabs"><button data-t="brief" class="on">1 · Brief and target</button><button data-t="score">2 · Validate</button><button data-t="result">3 · Result</button><button data-t="levels">Levels guide</button></nav>
@@ -78,22 +79,32 @@ function ghStateText(){return ghOK()?('repo: '+GH.owner()+'/'+GH.repo()+'@'+GH.b
 function notConnectedCard(what){return `<div class="card" style="border-left:4px solid var(--bad)"><h2>Connect the private repo</h2><p>This app holds no data. ${what} load from and save to the private registers repo, using the same GitHub settings as the ACPP board. Open <b>⚙ GitHub</b> above and connect (or connect once in the ACPP board).</p></div>`}
 function missingCard(list){return `<div class="card" style="border-left:4px solid var(--bad)"><h2>Registers not found in the repo</h2><p>These files were not found under <code>${esc(GH.owner()+'/'+GH.repo()+'/'+GH.branch())}</code>:</p><ul>${list.map(x=>'<li><code>'+esc(x)+'</code></li>').join('')}</ul><p class="note">If they exist on your computer, commit and push the data repo, then press Reload.</p></div>`}
 const ITEM_DIR=()=>GH.dir()+'/fluency_validations';
-const S={missing:[],loaded:false,dirty:false,items:[]};
+const S={missing:[],loaded:false,dirty:false,items:[],projects:[],proj:''};
+// Projects register (data, in the private repo): ACPP/database/fluency_projects.json. A project groups reviews by id prefix, e.g. a book and its chapters.
+const PROJ_FILE=()=>GH.dir()+'/fluency_projects.json';
+const curProj=()=>S.projects.find(p=>p.project_id===S.proj)||null;
+const inProj=n=>{const p=curProj();return !p||n.startsWith(p.item_prefix)};
 function toast(m){document.getElementById('dirtyB').textContent=m;setTimeout(()=>updDirty(),3500)}
 function updDirty(){document.getElementById('dirtyB').textContent=S.dirty?'Unsaved changes':(item&&item.saved_at?'Saved '+item.saved_at.slice(0,16).replace('T',' '):'Not saved yet')}
 const blank=()=>({id:'FV-'+Date.now().toString(36).toUpperCase(),created:new Date().toISOString(),updated:null,
  brief:{title:'',author:'',content_type:'dmbok-chapter',scope:'',purpose:'',persona:'PRO',journey_stage:'',desired_outcome:'',channel:'',authority:'',risk:'medium',voice_context:'',voice_profile:false,reviewer:''},
- target:{E:3,M:4,F:4,rationale:'',approved_by:'',approved_at:null},achieved:{E:0,M:0,F:0},scores:{},gates:{},diag:{},notes:''});
+ target:{E:3,M:4,F:4,rationale:'',approved_by:'',approved_at:null,proposed:null},achieved:{E:0,M:0,F:0},achieved_evidence:{E:'',M:'',F:''},findings:[],scores:{},gates:{},diag:{},notes:''});
 let item=null, tab='brief';
 const save=()=>{item.updated=new Date().toISOString();S.dirty=true;updDirty()};
 async function loadAll(){document.getElementById('ghHost').innerHTML=ghPanelHTML();document.getElementById('ghState').textContent=ghStateText();S.missing=[];S.loaded=false;
  if(!ghOK()){render();return}
  const md=await ghGetPath(ghRoot()+'/tools/fluency_model.json');MODEL=md?md.data:null;if(!MODEL){S.missing.push(ghRoot()+'/tools/fluency_model.json');render();return}
  document.getElementById('modelVer').textContent=MODEL.version;
- S.items=(await ghList(ITEM_DIR())).filter(n=>n.endsWith('.json')).sort().reverse();
- if(!item){item=S.items.length?((await ghGetPath(ITEM_DIR()+'/'+S.items[0]))||{}).data||blank():blank();S.dirty=false}
+ const pr=await ghGetPath(PROJ_FILE());S.projects=pr&&pr.data&&pr.data.projects?pr.data.projects:[];
+ if(S.proj&&!curProj())S.proj='';try{const lp=localStorage.getItem('fv.ui.project');if(!S.proj&&lp&&S.projects.some(p=>p.project_id===lp))S.proj=lp}catch(e){}
+ S.items=(await ghList(ITEM_DIR())).filter(n=>n.endsWith('.json')).sort();
+ if(!item){const first=S.items.filter(inProj)[0];item=first?((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||blank():blank();item=Object.assign(blank(),item);S.dirty=false}
  S.loaded=true;pick();render()}
-function pick(){const el=document.getElementById('itemPick');const ids=S.items.map(n=>n.replace(/\.json$/,''));if(item&&!ids.includes(item.id))ids.unshift(item.id);
+function projPick(){const el=document.getElementById('projPick');el.innerHTML='<option value="">All reviews</option>'+S.projects.map(p=>`<option value="${esc(p.project_id)}"${p.project_id===S.proj?' selected':''}>${esc(p.title)}</option>`).join('')}
+async function setProject(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Switch project?'))return projPick();S.proj=id;try{localStorage.setItem('fv.ui.project',id)}catch(e){}const first=S.items.filter(inProj)[0];item=first?Object.assign(blank(),((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||{}):newFromProject();S.dirty=false;pick();render()}
+function newFromProject(){const it=blank(),p=curProj();if(p){it.id=p.item_prefix+'NEW-'+Date.now().toString(36).toUpperCase();Object.assign(it.brief,JSON.parse(JSON.stringify(p.brief_defaults||{})));if(p.default_target){const m=p.default_target.match(/E(\d)-M(\d)-F(\d)/);if(m){it.target.E=+m[1];it.target.M=+m[2];it.target.F=+m[3]}}}return it}
+function projBar(){const p=curProj();if(!p)return '';return `<div class="pbar"><b>${esc(p.title)}</b> · author ${esc(p.author)} · reviewer ${esc(p.reviewer)} · book target <b>${esc(p.default_target)}</b>${p.default_target_approved_by?' (approved by '+esc(p.default_target_approved_by)+')':''} · ${S.items.filter(inProj).length} reviews${p.note?'<br><span class="note">'+esc(p.note)+'</span>':''}</div>`}
+function pick(){projPick();const el=document.getElementById('itemPick');const ids=S.items.filter(inProj).map(n=>n.replace(/\.json$/,''));if(item&&!ids.includes(item.id))ids.unshift(item.id);
  el.innerHTML=ids.map(i=>`<option${item&&i===item.id?' selected':''}>${esc(i)}</option>`).join('')}
 async function openItem(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Open another item?'))return pick();const r=await ghGetPath(ITEM_DIR()+'/'+id+'.json');if(r){item=Object.assign(blank(),r.data);S.dirty=false;tab='brief';pick();render()}}
 async function saveItem(){if(!ghOK())return toast('Connect the repo first');item.saved_at=new Date().toISOString();item.app_version=document.querySelector('meta[name="version"]').content;item.model_version=MODEL.version;
@@ -129,6 +140,7 @@ function vBrief(){const b=item.brief,types=[...new Set(MODEL.default_targets.map
  <section class="card"><h2>Target Fluency profile <span class="badge" style="font-size:14px">${prof(item.target)}</span></h2>
  <p class="note">Higher is not better. Choose the level the purpose needs; axes are never averaged.</p><button onclick="suggest()">Suggest from content type</button>
  <div class="profile" style="margin-top:10px">${['E','M','F'].map(axisCard).join('')}</div>
+ ${item.target.proposed&&item.target.proposed.profile!==prof(item.target)?`<p class="note" style="margin-top:8px"><b>Reviewer-proposed section target: ${esc(item.target.proposed.profile)}</b> (awaiting the author) · ${esc(item.target.proposed.rationale||'')}</p>`:''}
  <div style="margin-top:10px"><label>Rationale (one line per axis)</label><textarea oninput="bind('target.rationale',this.value)">${esc(item.target.rationale)}</textarea></div>
  <div class="grid" style="margin-top:10px"><div><label>Target approved by (accountable author)</label><input value="${esc(item.target.approved_by)}" oninput="bind('target.approved_by',this.value);bind('target.approved_at',this.value?new Date().toISOString():null)"></div>
  <div><label>Approved at</label><input disabled value="${esc(item.target.approved_at||'')}"></div></div>
@@ -142,7 +154,9 @@ function blocker(){const m=missingPrereqs();return m.length?`<section class="car
 function vScore(){if(missingPrereqs().length)return blocker();const dims=MODEL.dimensions.filter(d=>d.id!=='V'||item.brief.voice_profile);
  return `<section class="card"><h2>Achieved level per axis</h2><p class="note">Quote the passage that sets the level. Target ${prof(item.target)}.</p><div class="profile">${['E','M','F'].map(a=>{const ok=item.achieved[a]==item.target[a];
  return `<div class="ax"><small>${MODEL.axes[a].name} · target ${a}${item.target[a]}</small><select onchange="bind('achieved.${a}',+this.value);render()"><option value="0">not assessed</option>${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.achieved[a])}</select>
- <div style="margin-top:6px">${item.achieved[a]?(ok?'<span class="met">Meets target</span>':`<span class="miss">${item.achieved[a]>item.target[a]?'Above target (over-complex for purpose)':'Below target'}</span>`):''}</div></div>`}).join('')}</div></section>
+ <div style="margin-top:6px">${item.achieved[a]?(ok?'<span class="met">Meets target</span>':`<span class="miss">${item.achieved[a]>item.target[a]?'Above target (over-complex for purpose)':'Below target'}</span>`):''}</div>
+ <label style="margin-top:6px">Passage that sets the level</label><textarea class="grow" oninput="bind('achieved_evidence.${a}',this.value)">${esc((item.achieved_evidence||{})[a])}</textarea></div>`}).join('')}</div></section>
+ ${(item.findings||[]).length?`<section class="card"><h2>Passages to change</h2><table class="rt"><colgroup><col style="width:10%"><col style="width:45%"><col></colgroup><tr><th>Axis</th><th>Where / passage</th><th>Suggested change (author decides)</th></tr>${item.findings.map(f=>`<tr><td>${esc(f.axis)}</td><td>${esc(f.where)}</td><td>${esc(f.suggestion)}</td></tr>`).join('')}</table></section>`:''}
  ${dims.map(d=>`<section class="card"><h2>${d.name} · ${d.weight}%</h2>${d.challenge?`<p class="note">Challenge: ${esc(d.challenge)}</p>`:''}<table><tr><th>Criterion</th><th class="s">Score 0-4 (3 = meets)</th></tr>${d.criteria.map(scoreRow).join('')}</table></section>`).join('')}
  <section class="card"><h2>Non-compensable gates</h2><p class="note">Any one of these means Escalate, whatever the score.</p>${MODEL.non_compensable.map((g,i)=>`<div class="chk"><input type="checkbox" ${item.gates[i]?'checked':''} onchange="bind('gates.${i}',this.checked);"><span>${esc(g)}</span></div>`).join('')}</section>
  <section class="card"><h2>Responsible-AI diagnostic</h2><p class="note">${esc(MODEL.responsible_ai_diagnostic._note)}</p><table>${MODEL.responsible_ai_diagnostic.signals.map((s,i)=>`<tr><td>${esc(s)}</td><td class="s"><select onchange="bind('diag.${i}',this.value)">${opt(['none','review','significant'],item.diag[i]||'none')}</select></td></tr>`).join('')}</table></section>
@@ -171,15 +185,17 @@ function vLevels(){return `<section class="card"><h2>The five levels</h2><table 
 function render(){updDirty();if(!ghOK()){document.getElementById('view').innerHTML=notConnectedCard('The fluency model and every brief, target and result');return}
  if(!S.loaded){document.getElementById('view').innerHTML=S.missing.length?missingCard(S.missing):'<section class="card">Loading from the repo…</section>';return}
  B=MODEL.fluency_brief_fields;LV=MODEL.levels;document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
- document.getElementById('view').innerHTML={brief:vBrief,score:vScore,result:vResult,levels:vLevels}[tab]()}
+ document.getElementById('view').innerHTML=projBar()+{brief:vBrief,score:vScore,result:vResult,levels:vLevels}[tab]()}
 document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
-function newItem(){if(!S.dirty||window.confirm('Unsaved changes will be lost. Start a new item?')){item=blank();S.dirty=true;tab='brief';pick();render()}}
+function newItem(){if(!S.dirty||window.confirm('Unsaved changes will be lost. Start a new item?')){item=newFromProject();S.dirty=true;tab='brief';pick();render()}}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
 function exportJSON(){const r=compute();dl(`${item.id}.fluency.json`,JSON.stringify({...item,result:r,app_version:document.querySelector('meta[name="version"]').content,model_version:MODEL.version,exported:new Date().toISOString()},null,1),'application/json')}
 function exportMD(){const r=compute(),b=item.brief;let s=`# Fluency review: ${b.title||item.id}\n\nAuthor: ${b.author} · Reviewer: ${b.reviewer} · ${new Date().toISOString().slice(0,10)} · Fluency Validator v${document.querySelector('meta[name="version"]').content}\n\n`;
  s+=`Content type: ${b.content_type} (${b.scope}) · Persona: ${B.primary_persona[b.persona]} · Purpose: ${b.purpose} · Stage: ${b.journey_stage} · Risk: ${b.risk}\n\nDesired outcome: ${b.desired_outcome}\n\n`;
  s+=`**Target ${prof(item.target)}**, achieved E${item.achieved.E||'?'}-M${item.achieved.M||'?'}-F${item.achieved.F||'?'}\n\nRationale: ${item.target.rationale}\n\nTarget approved by: ${item.target.approved_by||'NOT APPROVED'} ${item.target.approved_at||''}\n\n**Decision: ${r.decision}** (weighted ${r.total}/100)\n\n`;
  Object.entries(r.per).forEach(([k,v])=>s+=`- ${MODEL.dimensions.find(d=>d.id==k).name}: ${v.pct}% (weight ${v.weight}%)\n`);
+ ['E','M','F'].forEach(a=>{const e=(item.achieved_evidence||{})[a];if(e)s+=`- ${MODEL.axes[a].name} evidence: ${e}\n`});
+ (item.findings||[]).forEach(f=>s+=`- [${f.axis}] ${f.where}: ${f.suggestion}\n`);
  const g=MODEL.non_compensable.filter((x,i)=>item.gates[i]);s+=`\nNon-compensable gates hit: ${g.length?g.join('; '):'none'}\n`;
  const d=MODEL.responsible_ai_diagnostic.signals.map((x,i)=>[x,item.diag[i]]).filter(x=>x[1]&&x[1]!=='none');s+=`\nResponsible-AI diagnostic: ${d.length?d.map(x=>x[0]+' ('+x[1]+')').join('; '):'no concerns'}\n\nNotes: ${item.notes}\n`;
  dl(`${item.id}.fluency.md`,s,'text/markdown')}

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.52.2">
+<meta name="version" content="1.53.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -417,7 +417,14 @@ var CORE = (function(){
     return users; // keyed by nameKey
   }
   function ratio(a,b){ a=Number(a); b=Number(b); if(!isFinite(a)||!isFinite(b)||b===0) return null; return a/b*100; }
-  function pctNum(s){ var m=String(s).replace(/[^0-9.]/g,""); var n=Number(m); return isFinite(n)?n:null; }
+  // Moodle formats percentages in the token user's locale: "60.00 %" or "60,00 %". The last
+  // separator is the decimal point; any earlier one is a thousands separator.
+  function pctNum(s){
+    var m=String(s==null?"":s).replace(/[^0-9.,]/g,""); if(!m) return null;
+    var i=Math.max(m.lastIndexOf("."), m.lastIndexOf(","));
+    if(i>=0) m=m.slice(0,i).replace(/[.,]/g,"")+"."+m.slice(i+1);
+    var n=Number(m); return isFinite(n)?n:null;
+  }
   function avg(a){ return a.reduce(function(x,y){return x+y;},0)/a.length; }
 
   // ---- Detailed Moodle parse (keyed by userid) for the Assessment + Quizzes views ----
@@ -608,7 +615,7 @@ var CORE = (function(){
   return { num:num, nameKey:nameKey, baseTitle:baseTitle, cohortOf:cohortOf, pct:pct,
     normalize:normalize, dedupe:dedupe, preferBest:preferBest, select:select,
     perStudent:perStudent, dropoff:dropoff, quizRuns:quizRuns, cohorts:cohorts, kpis:kpis,
-    parseMoodleCourse:parseMoodleCourse, parseMoodleDetail:parseMoodleDetail,
+    parseMoodleCourse:parseMoodleCourse, parseMoodleDetail:parseMoodleDetail, pctNum:pctNum,
     classifyBand:classifyBand, DEFAULT_BANDS:DEFAULT_BANDS, PRE_RE:PRE_RE, POST_RE:POST_RE,
     computeSES:computeSES, percentile:percentile, isoYearWeek:isoYearWeek, classifyTier:classifyTier };
 })();
@@ -649,6 +656,16 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var s=(t||"").trim();
     if(s[0]!=="{" && s[0]!=="[") throw new Error("not JSON — is the Worker route deployed?");
     return JSON.parse(s);
+  }
+  // Grades for one cohort. Scoped to the cohort's Moodle group when it has one: the whole-course
+  // call (userid=0, no group) returns nothing for big multi-group courses such as course 11 (DMC).
+  // Never swallow a failure: return the Moodle error so it is shown and saved with the snapshot.
+  async function fetchGrades(courseid, groupid){
+    var u=MOODLE+"?fn=grades&courseid="+encodeURIComponent(courseid)+"&userid=0"+(groupid?"&groupid="+encodeURIComponent(groupid):"");
+    var j; try{ j=await fetchJSON(u); }catch(e){ return {json:{}, err:"grades request failed: "+e.message}; }
+    if(j && (j.exception||j.errorcode)) return {json:{}, err:String(j.message||j.errorcode||"Moodle error")};
+    if(!j || !Array.isArray(j.usergrades)) return {json:{}, err:"Moodle returned no grade rows (usergrades missing)"};
+    return {json:j, err:null};
   }
 
   // --- Repo-backed config + data (same mechanism as the Workbench Player: /asset to read, browser PAT to write) ---
@@ -1213,12 +1230,15 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     if(!courseid) throw new Error("no Moodle course mapped for "+cohort);
     var clampTs = cohortClampTs(cohort); // cohort start date (from the name) minus CLAMP_LEAD_DAYS; null if the name has no date
     var enrol=await fetchJSON(MOODLE+"?fn=enroll&courseid="+encodeURIComponent(courseid));
-    var grades=await fetchJSON(MOODLE+"?fn=grades&courseid="+encodeURIComponent(courseid)+"&userid=0").catch(function(){ return {}; });
+    var gr=await fetchGrades(courseid, groupid), grades=gr.json;
     var byId=CORE.parseMoodleDetail(enrol, grades);
     var memberIds = groupid? groupMemberIdsFromEnrol(enrol, groupid, mapGroupName(entry)||cohort) : null;
     var courseName=cohort, courseCode="", teacher="";
     try{ var cj=await fetchJSON(MOODLE+"?fn=courses"); var list=Array.isArray(cj)?cj:(cj.courses||[]); var cc=list.find(function(c){ return String(c.id)===String(courseid); }); if(cc){ courseName=cc.fullname||cc.displayname||cc.shortname||cohort; courseCode=cc.idnumber||cc.shortname||""; } }catch(e){}
-    (enrol||[]).forEach(function(u){ var roles=(u.roles||[]).map(function(r){return r.shortname;}); if(!teacher && (roles.indexOf("editingteacher")>=0||roles.indexOf("teacher")>=0)) teacher=u.fullname; });
+    // Trainer = first teacher who is a member of the cohort's group. Course 11 (DMC) is shared by many
+    // groups with different trainers, so a course-wide pick showed the wrong person. No group teacher
+    // => left blank rather than guessed. Cohorts with no group mapped keep the course-wide pick.
+    (enrol||[]).forEach(function(u){ var roles=(u.roles||[]).map(function(r){return r.shortname;}); if(!teacher && (roles.indexOf("editingteacher")>=0||roles.indexOf("teacher")>=0) && (!memberIds || memberIds[u.id])) teacher=u.fullname; });
     var all=Object.keys(byId).map(function(id){ return byId[id]; });
     var students=all.filter(function(u){ var r=u.roles||[]; return !r.length || r.indexOf("student")>=0; });
     if(memberIds){ students=students.filter(function(u){ return memberIds[u.id]; }); }
@@ -1235,7 +1255,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     return { cohort:cohort, courseid:courseid, groupid:groupid, groupName:deEntity(mapGroupName(entry)||cohort),
       courseName:courseName, courseCode:courseCode, teacher:teacher,
       students:students, enrolledCount:enrolledCount, hasGroup:!!groupid,
-      clampTs:clampTs||null, clampSource:(clampTs?'cohort start minus '+CLAMP_LEAD_DAYS+'d':null) };
+      clampTs:clampTs||null, clampSource:(clampTs?'cohort start minus '+CLAMP_LEAD_DAYS+'d':null),
+      gradeErr:gr.err||null, gradeRows:((grades&&grades.usergrades)||[]).length };
   }
   async function refreshAll(){
     await load();
@@ -1251,7 +1272,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       state.moodleData.cohorts[cohort]={ cohort:cohort, refreshedAt:new Date().toISOString(), detail:detail, ses:sesRes.ses, sesMeta:sesRes.sesMeta, attendance:sesRes.attendance };
       state.cohortDetail[cohort]=detail; state.ses=sesRes.ses; state.sesMeta=sesRes.sesMeta; state.moodle=buildMoodleJoin(detail); state.attendance=sesRes.attendance||null;
       await saveCohortSnapshot(cohort);
-      if(state.repoSync && state.repoSync.ok){ setStatus('✓ Saved to GitHub repo: <code class="k">'+esc(DATA_PREFIX+cohortPath(cohort))+'</code>', true); setTimeout(function(){ setStatus('', false); }, 6000); }
+      if(detail.gradeErr){ setStatus('<b>Grades not loaded for '+esc(cohort)+'.</b> Moodle said: “'+esc(detail.gradeErr)+'”. Enrolment was saved; pre/post scores will show as empty until this is fixed.', true); }
+      else if(state.repoSync && state.repoSync.ok){ setStatus('✓ Saved to GitHub repo: <code class="k">'+esc(DATA_PREFIX+cohortPath(cohort))+'</code>', true); setTimeout(function(){ setStatus('', false); }, 6000); }
       else { setStatus('Refreshed for this session, but NOT saved to the repo — no repo token in this browser (set it via <b>Moodle ⚙</b>).', true); }
       render();
     }catch(e){ setStatus('Refresh failed for '+esc(cohort)+': '+esc(e.message)+'. Check the Worker /moodle route and token functions.', true); }
@@ -1329,6 +1351,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var head='<div class="panel"><h2>Assessment — Pre / Post / Uplift</h2><p class="hint">Pre- and Post-Assessment against the certification bands (Master '+bandLines().master+' · Practitioner '+bandLines().practitioner+' · Associate '+bandLines().associate+' · Danger '+bandLines().danger+'). Only registered group members are shown. Uplift = Post − Pre.</p><div class="toolbar">'+cohortBar()+'</div>';
     var d=state.cohortDetail[state.cohortSel];
     if(!d) return head+'<div class="empty">No cached Moodle data for this cohort yet — click <b>↻ Refresh</b> (top right).</div></div>';
+    if(d.gradeErr) head+='<div class="banner" style="border-color:var(--bad);margin:10px 0"><b>Grades did not load from Moodle at the last refresh.</b> Moodle said: “'+esc(d.gradeErr)+'”. Pre/Post scores below are empty because of this, not because students have no scores.</div>';
     var S=d.students;
     if(!S.length) return head+'<div class="empty">No registered students in group <b>'+esc(d.groupName)+'</b>.</div></div>';
     var preDone=S.filter(function(s){return s.preAvg!=null;}).length;
@@ -2375,7 +2398,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   function attStrip(k){ return String(k==null?"":k).toLowerCase().replace(/[^a-z0-9]/g,""); }
   function attAlias(nk){ var a=(state.nameAliases||{})[nk]; return a? CORE.nameKey(a) : nk; }
   function nameFL(nk){ var t=String(nk==null?"":nk).split(/\s+/).filter(Boolean); if(t.length<2) return attStrip(nk); return attStrip(t[0]+t[t.length-1]); }
-  function pctNumUI(s){ var n=Number(String(s).replace(/[^0-9.]/g,"")); return isFinite(n)?n:null; }
+  function pctNumUI(s){ return CORE.pctNum(s); }
   function ratioUI(a,b){ a=Number(a); b=Number(b); if(!isFinite(a)||!isFinite(b)||b===0) return null; return a/b*100; }
 
   async function pMap(items, limit, fn){
@@ -2400,7 +2423,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var quizWrap=await fetchJSON(MOODLE+"?fn=quizzes&courseid="+encodeURIComponent(courseid));
       var quizzes=((quizWrap&&quizWrap.quizzes)||(Array.isArray(quizWrap)?quizWrap:[])||[]).map(function(q){ return {id:q.id, name:q.name, timelimit:CORE.num(q.timelimit), grade:CORE.num(q.grade)||CORE.num(q.sumgrades)||10}; });
 
-      var gradeJson=await fetchJSON(MOODLE+"?fn=grades&courseid="+encodeURIComponent(courseid)+"&userid=0").catch(function(){ return {}; });
+      var gradeJson=(await fetchGrades(courseid, groupid)).json;
       var courseGrades={}, assessGrades={}, upliftByUser={}, quizComp={}, quizAvgByUser={};
       ((gradeJson&&gradeJson.usergrades)||[]).forEach(function(g){
         var id=idByName(students, g.userfullname); if(id==null) id=g.userid;
@@ -2623,7 +2646,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       if(!id) continue;
       try{
         var enrol=await fetchJSON(MOODLE+"?fn=enroll&courseid="+encodeURIComponent(id));
-        var grades=await fetchJSON(MOODLE+"?fn=grades&courseid="+encodeURIComponent(id)+"&userid=0").catch(function(){ return {}; });
+        var grades=(await fetchGrades(id, gid)).json;
         var mids = gid? groupMemberIdsFromEnrol(enrol, gid, mapGroupName(e)||keys[i]) : null;
         if(mids && Array.isArray(enrol)) enrol=enrol.filter(function(u){ return mids[u.id]; });
         if(mids && grades && Array.isArray(grades.usergrades)) grades={usergrades:grades.usergrades.filter(function(g){ return mids[g.userid]; })};

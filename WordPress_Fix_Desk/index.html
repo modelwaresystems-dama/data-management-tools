@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.2.3">
+<meta name="version" content="1.3.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 15:35 SAST">
+<meta name="build-date" content="2026-12-06 15:45 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -258,7 +258,7 @@ async function ghLoad(){
     S.recs=await ghJson('wpfix/recommendations.json')||{items:[]};
     S.outbox=await ghJson('wpfix/outbox.json')||{schema:'modelware.wpfix.outbox/1',items:[]};
     $('ledgerName').textContent=GH.owner()+'/'+GH.repo()+' · '+GH.dir()+'/wpfix'+(S.who?' · '+S.who:'');
-    setDirty(false);renderAll();ghStatus('loaded · '+S.plan.items.length+' fixes',true);$('connectCard').style.display='none';
+    setDirty(false);renderAll();ghStatus('loaded · '+S.plan.items.length+' fixes',true);setTimeout(autoCheck,800);$('connectCard').style.display='none';
     if(!$('wpSite').value&&S.plan.site)$('wpSite').value=S.plan.site;
   }catch(e){ghStatus('error: '+e.message);$('connectCard').style.display='';}
 }
@@ -366,12 +366,13 @@ async function checkLive(it){
       else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?_fields=title,excerpt,link');
         const d=document.createElement('div');d.innerHTML=t.excerpt?t.excerpt.rendered:'';out.text='"'+(t.title.rendered)+'". Current excerpt (Rank Math\'s fallback description): '+d.textContent.trim().slice(0,300);}
     }else if(it.type==='answer_block'){
-      if(!wpOK()){out.text='Connect WordPress to read the post content.';}
+      if(!wpOK()){out.text='Connect WordPress to read the post content.';out.error=true;}
       else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?context=edit&_fields=content,title,modified');
         const has=(t.content.raw||'').includes('mw-answer-block');out.text=(has?'ALREADY HAS an answer block. ':'')+'Post "'+t.title.raw+'", last modified '+t.modified+', '+(t.content.raw||'').length+' characters.';out.hasBlock=has;}
     }else out.text='Manual fix: check it in WordPress admin.';
   }catch(e){out.text='Check failed: '+e.message;out.error=true;}
-  S.live[it.id]=out;try{localStorage.setItem('wpfix.live',JSON.stringify(S.live))}catch(e){}return out;
+  S.live[it.id]=out;try{localStorage.setItem('wpfix.live',JSON.stringify(S.live))}catch(e){}
+  if(!out.error){it.liveCheck={at:out.at,text:out.text,by:(S.wpUser&&S.wpUser.name)||S.who||''};}return out;
 }
 
 /* ---------- apply / undo ---------- */
@@ -477,14 +478,14 @@ function renderPlan(){
   $('planPill').textContent=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status)).length;
   if(!its.length){$('planList').innerHTML='<div class="notice">No fixes match this filter.</div>';return;}
   $('planList').innerHTML=its.map(it=>{
-    const lv=S.live[it.id];const t=it.target||{};
+    const lv=it.liveCheck||S.live[it.id];const t=it.target||{};
     const undoable=it.status==='applied'&&S.log.entries.some(e=>e.itemId===it.id&&e.undo&&!e.undone);
     return '<div class="item '+(it.status||'')+'" id="'+esc(it.id)+'"><div class="hd"><div><span class="tt">'+esc(it.title)+'</span> <span class="chip t-chip">'+esc(TYPES[it.type]||it.type)+'</span> <span class="chip s-'+esc(it.status)+'">'+esc(it.status)+'</span>'+(it.priority?' <span class="chip p-'+esc(it.priority)+'">'+esc(it.priority)+'</span>':'')+'</div>'+
       '<div class="small mut">'+cfState(it)+' '+esc(it.id)+(it.taskIds&&it.taskIds.length?' · task '+esc(it.taskIds.join(', ')):'')+(it.issueIds&&it.issueIds.length?' · '+it.issueIds.length+' ChatFeatured issue'+(it.issueIds.length>1?'s':''):'')+'</div></div>'+
       '<div class="kv"><div class="k">Page</div><div><a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+esc(pathOf(it.url))+'</a>'+(t.objectId?' <span class="small mut">('+esc(t.objectType==='term'?'category':(t.postType||'post').replace(/s$/,''))+' #'+t.objectId+')</span>':'')+'</div>'+
       '<div class="k">Why</div><div>'+esc(it.rationale||'')+'</div>'+
       (it.status!=='applied'?'<div class="k">Fix type</div><div><select data-f="type" data-id="'+it.id+'">'+Object.entries(TYPES).map(([k,v])=>'<option value="'+k+'"'+(k===it.type?' selected':'')+'>'+v+'</option>').join('')+'</select>'+(it.status==='referred'?' <span class="small mut">Referred from the task list'+(it.referredBy?' by '+esc(it.referredBy):'')+'. Claude drafts it on the next sync, or fill it in yourself.</span>':'')+'</div>':'')+
-      '<div class="k">Live check</div><div class="before">'+(lv?esc(lv.text)+' <span class="small mut">(checked '+esc(new Date(lv.at).toLocaleString())+')</span>':'<span class="mut">Not checked yet</span>')+'</div>'+
+      '<div class="k">Live check</div><div class="before">'+(lv?esc(lv.text)+' <span class="small mut">(checked '+esc(new Date(lv.at).toLocaleString())+')</span>':(S.checking?'<span class="mut"><i class="fa-solid fa-spinner fa-spin"></i> Checking the live site…</span>':'<span class="mut">Not checked yet</span>'))+'</div>'+
       fieldFor(it)+
       (it.error&&it.status==='failed'?'<div class="k">Error</div><div class="down">'+esc(it.error)+'</div>':'')+
       (it.status==='manual'&&it.type==='redirect'?'<div class="k">Manual step</div><div>In WordPress admin go to <b>Rank Math &rarr; Redirections &rarr; Add New</b>. Source: <code>'+esc(pathOf(it.url).replace(/^\//,''))+'</code> (Exact), Destination: <code>'+esc((it.proposed||{}).to||'')+'</code>, type 301. Then click <b>Done</b> here.</div>':'')+
@@ -508,7 +509,7 @@ $('planList').addEventListener('change',e=>{const el=e.target;if(el.dataset.a!==
     if(!it.target&&it.url&&it.type!=='manual'){resolveTarget(it.url).then(t=>{if(t){it.target=t;renderPlan();}else flash('No WordPress post found for '+it.url+'; check the URL',true);}).catch(()=>{});}}
   setDirty(true);renderPlan();});
 $('planList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||!b.dataset.a)return;const it=S.plan.items.find(i=>i.id===b.dataset.id);
-  if(b.dataset.a==='check'){b.disabled=true;await checkLive(it);renderPlan();}
+  if(b.dataset.a==='check'){b.disabled=true;await checkLive(it);renderPlan();if(ghOK())await savePlanQuiet('live check '+it.id);}
   else if(b.dataset.a==='apply'){await runApply([it]);}
   else if(b.dataset.a==='skip'){it.status='skipped';setDirty(true);renderPlan();}
   else if(b.dataset.a==='done'){it.status='applied';it.appliedAt=nowIso();it.appliedBy=(S.wpUser&&S.wpUser.name)||S.who;it.result='Done by hand in WordPress admin';it.reaudit=true;
@@ -520,7 +521,14 @@ $('planList').addEventListener('click',async e=>{const b=e.target.closest('butto
 ['pStatus','pType'].forEach(id=>$(id).onchange=renderPlan);$('pText').oninput=renderPlan;
 $('btnCheckAll').onclick=async()=>{const b=$('btnCheckAll');const its=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status));b.disabled=true;
   let n=0;for(const it of its){n++;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Checking '+n+' of '+its.length;await checkLive(it);renderPlan();}
-  b.disabled=false;b.innerHTML='<i class="fa-solid fa-magnifying-glass"></i> Check all live';flash('Live check done for '+its.length+' fixes');};
+  b.disabled=false;b.innerHTML='<i class="fa-solid fa-magnifying-glass"></i> Check all live';if(ghOK())await savePlanQuiet('live check of '+its.length+' fixes');flash('Live check done for '+its.length+' fixes, saved for everyone');};
+/* Live checks are stored on each fix in plan.json, so everyone sees the latest result. Fixes never checked, or checked over a day ago, are checked automatically when the desk opens. */
+async function savePlanQuiet(why){const keep=S.dirty;try{S.plan.updatedAt=nowIso();await ghPut('wpfix/plan.json',JSON.stringify(S.plan,null,1),'WordPress Fix Desk: '+why);if(!keep)setDirty(false);}catch(e){flash('Could not save the live check: '+e.message,true);}}
+async function autoCheck(){if(!S.plan||S.checking)return;const day=864e5;
+  const its=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status)&&i.url&&(!i.liveCheck||Date.now()-Date.parse(i.liveCheck.at)>day));
+  if(!its.length)return;S.checking=true;renderPlan();
+  for(const it of its){await checkLive(it);}
+  S.checking=false;renderPlan();if(ghOK())await savePlanQuiet('automatic live check of '+its.length+' fixes');}
 $('btnApplyApproved').onclick=()=>runApply(S.plan.items.filter(i=>i.status==='approved'));
 
 /* ---------- broken pages ---------- */

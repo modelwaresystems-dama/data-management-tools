@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.2.0">
+<meta name="version" content="2.4.0">
 <meta name="build-date" content="2026-12-06">
 <title>Fluency Validator</title>
 <style>
@@ -18,7 +18,7 @@ section.card,div.card{background:var(--card);border:1px solid var(--line);border
 h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:14px 0 6px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px 16px}
 label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}select,input,textarea{width:100%;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
-textarea{min-height:60px}
+textarea{min-height:60px}textarea.grow{overflow:hidden;resize:vertical;min-height:34px}
 .profile{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}.ax{flex:1;min-width:200px;border:1px solid var(--line);border-radius:8px;padding:10px}
 .ax .big{font-size:26px;font-weight:700}.ax small{color:var(--muted)}
 table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:6px 6px;text-align:left;vertical-align:top}th{font-size:12px;color:var(--muted);font-weight:600}
@@ -36,7 +36,7 @@ label.btn{display:inline-block;margin:0;font-size:14px;color:var(--ink);border:1
 td.s{width:220px;text-align:center}th.s{text-align:center}.sc{white-space:nowrap}
 textarea.grow{field-sizing:content;min-height:60px}
 @media (max-width:700px){main{padding:12px}.profile .ax{min-width:100%}}
-button:disabled{opacity:.5;cursor:default}.rt{table-layout:fixed}.rt td.c,.rt th.c{text-align:center}.pill.Not{background:#8a94a3}
+button:disabled{opacity:.5;cursor:default}.nsec{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px}.nhead{display:flex;gap:8px;margin-bottom:6px}.nhead input{font-weight:600}.pbar ul{margin:6px 0 0 18px;padding:0}.rt{table-layout:fixed}.rt td.c,.rt th.c{text-align:center}.pill.Not{background:#8a94a3}
 </style>
 </head>
 <body>
@@ -88,8 +88,11 @@ function toast(m){document.getElementById('dirtyB').textContent=m;setTimeout(()=
 function updDirty(){document.getElementById('dirtyB').textContent=S.dirty?'Unsaved changes':(item&&item.saved_at?'Saved '+item.saved_at.slice(0,16).replace('T',' '):'Not saved yet')}
 const blank=()=>({id:'FV-'+Date.now().toString(36).toUpperCase(),created:new Date().toISOString(),updated:null,
  brief:{title:'',author:'',content_type:'dmbok-chapter',scope:'',purpose:'',persona:'PRO',journey_stage:'',desired_outcome:'',channel:'',authority:'',risk:'medium',voice_context:'',voice_profile:false,reviewer:''},
- target:{E:3,M:4,F:4,rationale:'',approved_by:'',approved_at:null,proposed:null},achieved:{E:0,M:0,F:0},achieved_evidence:{E:'',M:'',F:''},findings:[],scores:{},gates:{},diag:{},notes:''});
+ target:{E:3,M:4,F:4,rationale:'',rationale_axes:{E:'',M:'',F:''},approved_by:'',approved_at:null,proposed:null},achieved:{E:0,M:0,F:0},achieved_evidence:{E:'',M:'',F:''},findings:[],notes_sections:[],scores:{},gates:{},diag:{},notes:''});
 let item=null, tab='brief';
+// Per-axis rationale (2.3.0): target.rationale_axes {E,M,F}; target.rationale is now the note (who set it, scope). Older items with one paragraph are split on 'E3: ... M4: ... F3: ...'.
+function normItem(it){const t=it.target||(it.target={});if(!t.rationale_axes||typeof t.rationale_axes!=='object'){const m=String(t.rationale||'').match(/^\s*E\d:\s*([\s\S]*?)\s*M\d:\s*([\s\S]*?)\s*F\d:\s*([\s\S]*?)(?:\.\s+(Set by[\s\S]*))?$/);
+ if(m){t.rationale_axes={E:m[1].trim(),M:m[2].trim(),F:m[3].trim().replace(/\.?$/,'.')};t.rationale=(m[4]||'').trim()}else t.rationale_axes={E:'',M:'',F:''}}if(!Array.isArray(it.notes_sections)){it.notes_sections=[];if((it.notes||'').trim())it.notes_sections=[{label:'Notes',bullets:it.notes.split(/\n+/).map(x=>x.trim()).filter(Boolean)}]}return it}
 const save=()=>{item.updated=new Date().toISOString();S.dirty=true;updDirty()};
 async function loadAll(){document.getElementById('ghHost').innerHTML=ghPanelHTML();document.getElementById('ghState').textContent=ghStateText();S.missing=[];S.loaded=false;
  if(!ghOK()){render();return}
@@ -98,15 +101,15 @@ async function loadAll(){document.getElementById('ghHost').innerHTML=ghPanelHTML
  const pr=await ghGetPath(PROJ_FILE());S.projects=pr&&pr.data&&pr.data.projects?pr.data.projects:[];
  if(S.proj&&!curProj())S.proj='';try{const lp=localStorage.getItem('fv.ui.project');if(!S.proj&&lp&&S.projects.some(p=>p.project_id===lp))S.proj=lp}catch(e){}
  S.items=(await ghList(ITEM_DIR())).filter(n=>n.endsWith('.json')).sort();
- if(!item){const first=S.items.filter(inProj)[0];item=first?((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||blank():blank();item=Object.assign(blank(),item);S.dirty=false}
+ if(!item){const first=S.items.filter(inProj)[0];item=first?((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||blank():blank();item=normItem(Object.assign(blank(),item));S.dirty=false}
  S.loaded=true;pick();render()}
 function projPick(){const el=document.getElementById('projPick');el.innerHTML='<option value="">All reviews</option>'+S.projects.map(p=>`<option value="${esc(p.project_id)}"${p.project_id===S.proj?' selected':''}>${esc(p.title)}</option>`).join('')}
-async function setProject(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Switch project?'))return projPick();S.proj=id;try{localStorage.setItem('fv.ui.project',id)}catch(e){}const first=S.items.filter(inProj)[0];item=first?Object.assign(blank(),((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||{}):newFromProject();S.dirty=false;pick();render()}
+async function setProject(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Switch project?'))return projPick();S.proj=id;try{localStorage.setItem('fv.ui.project',id)}catch(e){}const first=S.items.filter(inProj)[0];item=first?normItem(Object.assign(blank(),((await ghGetPath(ITEM_DIR()+'/'+first))||{}).data||{})):newFromProject();S.dirty=false;pick();render()}
 function newFromProject(){const it=blank(),p=curProj();if(p){it.id=p.item_prefix+'NEW-'+Date.now().toString(36).toUpperCase();Object.assign(it.brief,JSON.parse(JSON.stringify(p.brief_defaults||{})));if(p.default_target){const m=p.default_target.match(/E(\d)-M(\d)-F(\d)/);if(m){it.target.E=+m[1];it.target.M=+m[2];it.target.F=+m[3]}}}return it}
-function projBar(){const p=curProj();const rb=document.getElementById('repBtn');if(rb)rb.disabled=!p;if(!p)return '';return `<div class="pbar"><b>${esc(p.title)}</b> · author ${esc(p.author)} · reviewer ${esc(p.reviewer)} · book target <b>${esc(p.default_target)}</b>${p.default_target_approved_by?' (approved by '+esc(p.default_target_approved_by)+')':''} · ${S.items.filter(inProj).length} reviews${p.report_path?` · <a href="#" onclick="downloadPublished();return false">Published report ${esc(p.report_version||'')}</a>`:''}${p.note?'<br><span class="note">'+esc(p.note)+'</span>':''}</div>`}
+function projBar(){const p=curProj();const rb=document.getElementById('repBtn');if(rb)rb.disabled=!p;if(!p)return '';return `<div class="pbar"><b>${esc(p.title)}</b> · author ${esc(p.author)} · reviewer ${esc(p.reviewer)} · book target <b>${esc(p.default_target)}</b>${p.default_target_approved_by?' (approved by '+esc(p.default_target_approved_by)+')':''} · ${S.items.filter(inProj).length} reviews${p.report_path?` · <a href="#" onclick="downloadPublished();return false">Published report ${esc(p.report_version||'')}</a>`:''}${Array.isArray(p.notes)&&p.notes.length?'<ul class="note">'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':(p.note?'<br><span class="note">'+esc(p.note)+'</span>':'')}</div>`}
 function pick(){projPick();const el=document.getElementById('itemPick');const ids=S.items.filter(inProj).map(n=>n.replace(/\.json$/,''));if(item&&!ids.includes(item.id))ids.unshift(item.id);
  el.innerHTML=ids.map(i=>`<option${item&&i===item.id?' selected':''}>${esc(i)}</option>`).join('')}
-async function openItem(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Open another item?'))return pick();const r=await ghGetPath(ITEM_DIR()+'/'+id+'.json');if(r){item=Object.assign(blank(),r.data);S.dirty=false;tab='brief';pick();render()}}
+async function openItem(id){if(S.dirty&&!confirm('Unsaved changes will be lost. Open another item?'))return pick();const r=await ghGetPath(ITEM_DIR()+'/'+id+'.json');if(r){item=normItem(Object.assign(blank(),r.data));S.dirty=false;tab='brief';pick();render()}}
 async function saveItem(){if(!ghOK())return toast('Connect the repo first');item.saved_at=new Date().toISOString();item.app_version=document.querySelector('meta[name="version"]').content;item.model_version=MODEL.version;
  const out={...item,result:compute()};try{await ghPutPath(ITEM_DIR()+'/'+item.id+'.json',out,'Fluency Validator: '+(item.brief.title||item.id));S.dirty=false;if(!S.items.includes(item.id+'.json'))S.items.unshift(item.id+'.json');pick();toast('Saved to repo')}catch(e){toast('Not saved: '+e.message)}}
 window.addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue=''}});
@@ -114,53 +117,65 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const opt=(arr,v)=>arr.map(a=>{const [k,l]=Array.isArray(a)?a:[a,a];return `<option value="${esc(k)}"${k==v?' selected':''}>${esc(l)}</option>`}).join('');
 let B=null, LV=null;
 const prof=t=>`E${t.E}-M${t.M}-F${t.F}`;
+function bindRat(a,v){item.target.rationale_axes=item.target.rationale_axes||{E:'',M:'',F:''};item.target.rationale_axes[a]=v;save();const n=document.querySelector('#prereqNote');if(n)n.innerHTML=prereqHTML()}
+function autoGrow(t){t.style.height='auto';t.style.height=(t.scrollHeight+2)+'px'}
+function growAll(){document.querySelectorAll('textarea.grow').forEach(autoGrow)}
 function bind(path,val){let o=item;const p=path.split('.');p.slice(0,-1).forEach(k=>o=o[k]);o[p.at(-1)]=val;save()}
 function suggest(){const b=item.brief;const ct=MODEL.default_targets.filter(d=>d.content_type==b.content_type);
  let d=ct.find(x=>b.scope&&x.scope.toLowerCase().includes(b.scope.toLowerCase()))||ct[0];if(!d)return;
  const m=d.target.match(/E(\d)-M(\d)-F(\d)/);item.target.E=+m[1];item.target.M=+m[2];item.target.F=+m[3];
  if(b.risk==='high'&&item.target.M<4)item.target.M++;
- item.target.approved_by='';item.target.approved_at=null;item.target.rationale=`Default for ${d.content_type} (${d.scope}), persona ${d.persona}`+(b.risk==='high'?'; Mastery raised one level for high risk':'')+'. Adjust each axis for this persona and outcome.';save();render()}
+ item.target.approved_by='';item.target.approved_at=null;item.target.rationale=`Suggested from the default for ${d.content_type} (${d.scope}), persona ${d.persona}. Adjust each axis for this persona and outcome.`;item.target.rationale_axes={E:`${LV[item.target.E-1].name}: ${LV[item.target.E-1].E}`,M:`${LV[item.target.M-1].name}: ${LV[item.target.M-1].M}`+(b.risk==='high'?' Raised one level because the risk is high.':''),F:`${LV[item.target.F-1].name}: ${LV[item.target.F-1].F}`};save();render()}
 function axisCard(a){const n=MODEL.axes[a].name,l=LV[item.target[a]-1];return `<div class="ax"><small>${n}</small><div class="big">${a}${item.target[a]}</div>
  <select onchange="bind('target.${a}',+this.value);bind('target.approved_by','');bind('target.approved_at',null);render()">${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.target[a])}</select>
- <div class="note" style="margin-top:6px">${esc(l[a])}</div><div class="note">Driven by: ${MODEL.axes[a].target_driven_by.join(', ')}</div></div>`}
+ <div class="note" style="margin-top:6px">${esc(l[a])}</div><div class="note">Driven by: ${MODEL.axes[a].target_driven_by.join(', ')}</div>
+ <label style="margin-top:8px">Why ${a}${item.target[a]} for this persona and purpose</label><textarea class="grow" oninput="bindRat('${a}',this.value);autoGrow(this)">${esc((item.target.rationale_axes||{})[a])}</textarea></div>`}
 function vBrief(){const b=item.brief,types=[...new Set(MODEL.default_targets.map(d=>d.content_type))];
  const f=(k,l,inner)=>`<div><label>${l}</label>${inner}</div>`;
  const sel=(k,arr)=>`<select onchange="bind('brief.${k}',this.value)"><option value=""></option>${opt(arr,b[k])}</select>`;
  const inp=k=>`<input value="${esc(b[k])}" oninput="bind('brief.${k}',this.value)">`;
  return `<section class="card"><h2>Fluency Brief</h2><p class="note">Set the target before drafting. A reviewer must not infer it from the finished content.</p><div class="grid">
- ${f('title','Content title',inp('title'))}${f('author','Author',inp('author'))}${f('reviewer','Reviewer',inp('reviewer'))}
+ ${`<div style="grid-column:1/-1"><label>Content title</label><textarea class="grow" rows="1" oninput="bind('brief.title',this.value);autoGrow(this)">${esc(b.title)}</textarea></div>`}${f('author','Author',inp('author'))}${f('reviewer','Reviewer',inp('reviewer'))}
  ${f('content_type','Content type',`<select onchange="bind('brief.content_type',this.value)">${opt(types,b.content_type)}</select>`)}
  ${f('scope','Scope (e.g. Develop section, session)',inp('scope'))}
  ${f('persona','Primary persona',`<select onchange="bind('brief.persona',this.value)">${opt(Object.entries(B.primary_persona),b.persona)}</select>`)}
  ${f('purpose','Purpose',sel('purpose',B.purpose))}${f('journey_stage','Journey / learning stage',sel('journey_stage',B.journey_stage))}
  ${f('channel','Channel',sel('channel',B.channel))}${f('authority','Authority',sel('authority',B.authority))}${f('risk','Risk',sel('risk',B.risk))}
  ${f('voice_context','Voice context',sel('voice_context',B.voice_context))}</div>
- <div style="margin-top:10px"><label>Desired outcome: what the reader should understand, decide, produce or do</label><textarea oninput="bind('brief.desired_outcome',this.value)">${esc(b.desired_outcome)}</textarea></div>
+ <div style="margin-top:10px"><label>Desired outcome: what the reader should understand, decide, produce or do</label><textarea class="grow" oninput="bind('brief.desired_outcome',this.value);autoGrow(this)">${esc(b.desired_outcome)}</textarea></div>
  <div class="chk"><input type="checkbox" ${b.voice_profile?'checked':''} onchange="bind('brief.voice_profile',this.checked)"><span>The author has an approved Voice Profile (otherwise Voice is N/A and its weight is redistributed)</span></div></section>
  <section class="card"><h2>Target Fluency profile <span class="badge" style="font-size:14px">${prof(item.target)}</span></h2>
  <p class="note">Higher is not better. Choose the level the purpose needs; axes are never averaged.</p><button onclick="suggest()">Suggest from content type</button>
  <div class="profile" style="margin-top:10px">${['E','M','F'].map(axisCard).join('')}</div>
  ${item.target.proposed&&item.target.proposed.profile!==prof(item.target)?`<p class="note" style="margin-top:8px"><b>Reviewer-proposed section target: ${esc(item.target.proposed.profile)}</b> (awaiting the author) · ${esc(item.target.proposed.rationale||'')}</p>`:''}
- <div style="margin-top:10px"><label>Rationale (one line per axis)</label><textarea oninput="bind('target.rationale',this.value)">${esc(item.target.rationale)}</textarea></div>
- <div class="grid" style="margin-top:10px"><div><label>Target approved by (accountable author)</label><input value="${esc(item.target.approved_by)}" oninput="bind('target.approved_by',this.value);bind('target.approved_at',this.value?new Date().toISOString():null)"></div>
+ <div style="margin-top:10px"><label>Note on the target (who set it, scope, anything that applies to all axes)</label><textarea class="grow" oninput="bind('target.rationale',this.value);autoGrow(this)">${esc(item.target.rationale)}</textarea></div>
+ <div class="grid" style="margin-top:10px"><div><label>Target approved by (accountable author)</label><textarea class="grow" rows="1" oninput="bind('target.approved_by',this.value);bind('target.approved_at',this.value?new Date().toISOString():null);autoGrow(this)">${esc(item.target.approved_by)}</textarea></div>
  <div><label>Approved at</label><input disabled value="${esc(item.target.approved_at||'')}"></div></div>
- <p class="note">${missingPrereqs().length?'<span class="miss">Validation stays locked until: '+missingPrereqs().map(esc).join(', ')+'</span>':'<span class="met">Brief complete and target approved. Validation is unlocked.</span>'}</p></section>`}
+ <p class="note" id="prereqNote">${prereqHTML()}</p></section>`}
+function prereqHTML(){const m=missingPrereqs();return m.length?'<span class="miss">Validation stays locked until: '+m.map(esc).join(', ')+'</span>':'<span class="met">Brief complete and target approved. Validation is unlocked.</span>'}
 function scoreRow(c){const v=item.scores[c.id];return `<tr><td>${esc(c.text)}</td><td class="s sc">${[0,1,2,3,4].map(n=>`<button class="${v===n?'on':''}" onclick="bind('scores.${c.id}',${n});render()">${n}</button>`).join('')}</td></tr>`}
 function missingPrereqs(){const b=item.brief,t=item.target,m=[];
  if(!b.title)m.push('Content title');if(!b.author)m.push('Author');if(!b.purpose)m.push('Purpose');if(!b.persona)m.push('Primary persona');
  if(!b.journey_stage)m.push('Journey / learning stage');if(!(b.desired_outcome||'').trim())m.push('Desired outcome');
- if(!(t.rationale||'').trim())m.push('Target rationale');if(!t.approved_by)m.push('Target approved by the accountable author');return m}
+ ['E','M','F'].forEach(a=>{if(!((t.rationale_axes||{})[a]||'').trim())m.push(MODEL.axes[a].name+' rationale')});if(!t.approved_by)m.push('Target approved by the accountable author');return m}
 function blocker(){const m=missingPrereqs();return m.length?`<section class="card" style="border-left:4px solid var(--bad)"><h2>Validation is blocked</h2><p>The Fluency Brief and an approved target come first. A reviewer must not infer the target from the finished content. Still missing:</p><ul>${m.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul><button class="pri" onclick="tab='brief';render()">Complete the brief</button></section>`:''}
 function vScore(){if(missingPrereqs().length)return blocker();const dims=MODEL.dimensions.filter(d=>d.id!=='V'||item.brief.voice_profile);
  return `<section class="card"><h2>Achieved level per axis</h2><p class="note">Quote the passage that sets the level. Target ${prof(item.target)}.</p><div class="profile">${['E','M','F'].map(a=>{const ok=item.achieved[a]==item.target[a];
  return `<div class="ax"><small>${MODEL.axes[a].name} · target ${a}${item.target[a]}</small><select onchange="bind('achieved.${a}',+this.value);render()"><option value="0">not assessed</option>${opt(LV.map(x=>[x.level,x.level+' · '+x.name]),item.achieved[a])}</select>
  <div style="margin-top:6px">${item.achieved[a]?(ok?'<span class="met">Meets target</span>':`<span class="miss">${item.achieved[a]>item.target[a]?'Above target (over-complex for purpose)':'Below target'}</span>`):''}</div>
- <label style="margin-top:6px">Passage that sets the level</label><textarea class="grow" oninput="bind('achieved_evidence.${a}',this.value)">${esc((item.achieved_evidence||{})[a])}</textarea></div>`}).join('')}</div></section>
+ <label style="margin-top:6px">Passage that sets the level</label><textarea class="grow" oninput="bind('achieved_evidence.${a}',this.value);autoGrow(this)">${esc((item.achieved_evidence||{})[a])}</textarea></div>`}).join('')}</div></section>
  ${(item.findings||[]).length?`<section class="card"><h2>Passages to change</h2><table class="rt"><colgroup><col style="width:10%"><col style="width:45%"><col></colgroup><tr><th>Axis</th><th>Where / passage</th><th>Suggested change (author decides)</th></tr>${item.findings.map(f=>`<tr><td>${esc(f.axis)}</td><td>${esc(f.where)}</td><td>${esc(f.suggestion)}</td></tr>`).join('')}</table></section>`:''}
  ${dims.map(d=>`<section class="card"><h2>${d.name} · ${d.weight}%</h2>${d.challenge?`<p class="note">Challenge: ${esc(d.challenge)}</p>`:''}<table><tr><th>Criterion</th><th class="s">Score 0-4 (3 = meets)</th></tr>${d.criteria.map(scoreRow).join('')}</table></section>`).join('')}
  <section class="card"><h2>Non-compensable gates</h2><p class="note">Any one of these means Escalate, whatever the score.</p>${MODEL.non_compensable.map((g,i)=>`<div class="chk"><input type="checkbox" ${item.gates[i]?'checked':''} onchange="bind('gates.${i}',this.checked);"><span>${esc(g)}</span></div>`).join('')}</section>
  <section class="card"><h2>Responsible-AI diagnostic</h2><p class="note">${esc(MODEL.responsible_ai_diagnostic._note)}</p><table>${MODEL.responsible_ai_diagnostic.signals.map((s,i)=>`<tr><td>${esc(s)}</td><td class="s"><select onchange="bind('diag.${i}',this.value)">${opt(['none','review','significant'],item.diag[i]||'none')}</select></td></tr>`).join('')}</table></section>
- <section class="card"><h2>Reviewer notes</h2><textarea oninput="bind('notes',this.value)">${esc(item.notes)}</textarea></section>`}
+ <section class="card"><h2>Reviewer notes</h2><p class="note">One labelled part per topic, one point per line. Each line is shown as a bullet in the report.</p>
+ ${(item.notes_sections||[]).map((n,k)=>`<div class="nsec"><div class="nhead"><input value="${esc(n.label)}" placeholder="Label, e.g. Voice" oninput="setNote(${k},'label',this.value)"><button onclick="delNote(${k})" title="Remove this part">Remove</button></div>
+ <textarea class="grow" placeholder="One point per line" oninput="setNote(${k},'bullets',this.value);autoGrow(this)">${esc((n.bullets||[]).join('\n'))}</textarea></div>`).join('')}
+ <button onclick="addNote()">Add a labelled part</button></section>`}
+function setNote(k,f,v){const n=item.notes_sections[k];if(f==='bullets')n.bullets=v.split('\n');else n.label=v;item.notes=item.notes_sections.map(x=>x.label+': '+(x.bullets||[]).filter(Boolean).join(' ')).join('\n');save()}
+function addNote(){item.notes_sections.push({label:'',bullets:[]});save();render()}
+function delNote(k){item.notes_sections.splice(k,1);save();render()}
+function notesHTML(it){const ns=(it.notes_sections||[]).filter(n=>(n.bullets||[]).some(Boolean));return ns.length?`<section class="card"><h2>Reviewer notes</h2>${ns.map(n=>`<h3>${esc(n.label)}</h3><ul>${n.bullets.filter(Boolean).map(b=>'<li>'+esc(b)+'</li>').join('')}</ul>`).join('')}</section>`:''}
 function compute(){const useV=item.brief.voice_profile;const dims=MODEL.dimensions.filter(d=>d.id!=='V'||useV);
  const wsum=dims.reduce((s,d)=>s+d.weight,0);let total=0,complete=true;const per={};
  dims.forEach(d=>{const sc=d.criteria.map(c=>item.scores[c.id]);if(sc.some(x=>x===undefined))complete=false;
@@ -177,7 +192,7 @@ function vResult(){if(missingPrereqs().length)return blocker();const r=compute()
  <table class="rt"><colgroup><col style="width:40%"><col style="width:15%"><col style="width:15%"><col></colgroup><tr><th>Axis</th><th class="c">Target</th><th class="c">Achieved</th><th>Status</th></tr>${r.axes.map(x=>`<tr><td>${MODEL.axes[x.a].name}</td><td class="c">${x.a}${item.target[x.a]}</td><td class="c">${x.a}${ach[x.a]}</td><td>${x.done?(x.met?'<span class="met">met</span>':'<span class="miss">missed</span>'):'<span class="muted">not assessed</span>'}</td></tr>`).join('')}</table>
  <h3>Weighted score: ${r.total} / 100</h3><table class="rt"><colgroup><col style="width:40%"><col style="width:15%"><col style="width:15%"><col></colgroup><tr><th>Dimension</th><th class="c">Score</th><th class="c">Weight used</th><th></th></tr>${Object.entries(r.per).map(([k,v])=>`<tr><td>${MODEL.dimensions.find(d=>d.id==k).name}</td><td class="c">${v.pct}%</td><td class="c">${v.weight}%</td><td></td></tr>`).join('')}</table>
  ${r.useV?'':'<p class="note">Voice is N/A (no approved Voice Profile); its weight was redistributed proportionally.</p>'}
- <p class="note">Pass: 85+, every axis meets target, no gate. Conditional: 75-84 or one remediable miss. Rework: below 75, weak mastery or fit. Escalate: any non-compensable gate. Pilot thresholds.</p></section>`}
+ <p class="note">Pass: 85+, every axis meets target, no gate. Conditional: 75-84 or one remediable miss. Rework: below 75, weak mastery or fit. Escalate: any non-compensable gate. Pilot thresholds.</p></section>${notesHTML(item)}`}
 function vLevels(){return `<section class="card"><h2>The five levels</h2><table class="levels"><tr><th>Level</th><th>Expression</th><th>Mastery</th><th>Fit</th></tr>${LV.map(l=>`<tr><td><b>${l.level} · ${l.name}</b></td><td>${esc(l.E)}</td><td>${esc(l.M)}</td><td>${esc(l.F)}</td></tr>`).join('')}</table>
  <h3>Default targets</h3><table><tr><th>Content type</th><th>Scope</th><th>Target</th><th>Persona</th></tr>${MODEL.default_targets.map(d=>`<tr><td>${d.content_type}</td><td>${d.scope}</td><td>${d.target}</td><td>${d.persona}</td></tr>`).join('')}</table>
  <h3>Principles</h3><ul>${MODEL.principles.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>
@@ -185,21 +200,21 @@ function vLevels(){return `<section class="card"><h2>The five levels</h2><table 
 function render(){updDirty();if(!ghOK()){document.getElementById('view').innerHTML=notConnectedCard('The fluency model and every brief, target and result');return}
  if(!S.loaded){document.getElementById('view').innerHTML=S.missing.length?missingCard(S.missing):'<section class="card">Loading from the repo…</section>';return}
  B=MODEL.fluency_brief_fields;LV=MODEL.levels;document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
- document.getElementById('view').innerHTML=projBar()+{brief:vBrief,score:vScore,result:vResult,levels:vLevels}[tab]()}
+ document.getElementById('view').innerHTML=projBar()+{brief:vBrief,score:vScore,result:vResult,levels:vLevels}[tab]();requestAnimationFrame(growAll)}
 document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
 function newItem(){if(!S.dirty||window.confirm('Unsaved changes will be lost. Start a new item?')){item=newFromProject();S.dirty=true;tab='brief';pick();render()}}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
 function exportJSON(){const r=compute();dl(`${item.id}.fluency.json`,JSON.stringify({...item,result:r,app_version:document.querySelector('meta[name="version"]').content,model_version:MODEL.version,exported:new Date().toISOString()},null,1),'application/json')}
 function exportMD(){const r=compute(),b=item.brief;let s=`# Fluency review: ${b.title||item.id}\n\nAuthor: ${b.author} · Reviewer: ${b.reviewer} · ${new Date().toISOString().slice(0,10)} · Fluency Validator v${document.querySelector('meta[name="version"]').content}\n\n`;
  s+=`Content type: ${b.content_type} (${b.scope}) · Persona: ${B.primary_persona[b.persona]} · Purpose: ${b.purpose} · Stage: ${b.journey_stage} · Risk: ${b.risk}\n\nDesired outcome: ${b.desired_outcome}\n\n`;
- s+=`**Target ${prof(item.target)}**, achieved E${item.achieved.E||'?'}-M${item.achieved.M||'?'}-F${item.achieved.F||'?'}\n\nRationale: ${item.target.rationale}\n\nTarget approved by: ${item.target.approved_by||'NOT APPROVED'} ${item.target.approved_at||''}\n\n**Decision: ${r.decision}** (weighted ${r.total}/100)\n\n`;
+ s+=`**Target ${prof(item.target)}**, achieved E${item.achieved.E||'?'}-M${item.achieved.M||'?'}-F${item.achieved.F||'?'}\n\nRationale:\n${['E','M','F'].map(a=>`- ${MODEL.axes[a].name} ${a}${item.target[a]}: ${(item.target.rationale_axes||{})[a]||''}`).join('\n')}\n${item.target.rationale?'- Note: '+item.target.rationale+'\n':''}\nTarget approved by: ${item.target.approved_by||'NOT APPROVED'} ${item.target.approved_at||''}\n\n**Decision: ${r.decision}** (weighted ${r.total}/100)\n\n`;
  Object.entries(r.per).forEach(([k,v])=>s+=`- ${MODEL.dimensions.find(d=>d.id==k).name}: ${v.pct}% (weight ${v.weight}%)\n`);
  ['E','M','F'].forEach(a=>{const e=(item.achieved_evidence||{})[a];if(e)s+=`- ${MODEL.axes[a].name} evidence: ${e}\n`});
  (item.findings||[]).forEach(f=>s+=`- [${f.axis}] ${f.where}: ${f.suggestion}\n`);
  const g=MODEL.non_compensable.filter((x,i)=>item.gates[i]);s+=`\nNon-compensable gates hit: ${g.length?g.join('; '):'none'}\n`;
- const d=MODEL.responsible_ai_diagnostic.signals.map((x,i)=>[x,item.diag[i]]).filter(x=>x[1]&&x[1]!=='none');s+=`\nResponsible-AI diagnostic: ${d.length?d.map(x=>x[0]+' ('+x[1]+')').join('; '):'no concerns'}\n\nNotes: ${item.notes}\n`;
+ const d=MODEL.responsible_ai_diagnostic.signals.map((x,i)=>[x,item.diag[i]]).filter(x=>x[1]&&x[1]!=='none');s+=`\nResponsible-AI diagnostic: ${d.length?d.map(x=>x[0]+' ('+x[1]+')').join('; '):'no concerns'}\n\n${(item.notes_sections||[]).map(n=>`### ${n.label}\n${(n.bullets||[]).filter(Boolean).map(b=>'- '+b).join('\n')}`).join('\n\n')}\n`;
  dl(`${item.id}.fluency.md`,s,'text/markdown')}
-function importJSON(el){const f=el.files[0];if(!f)return;f.text().then(t=>{const o=JSON.parse(t);delete o.result;item=Object.assign(blank(),o);S.dirty=true;pick();render()})}
+function importJSON(el){const f=el.files[0];if(!f)return;f.text().then(t=>{const o=JSON.parse(t);delete o.result;item=normItem(Object.assign(blank(),o));S.dirty=true;pick();render()})}
 // ---- Word report for the selected project, built in the browser from the repo data (no data held in the app) ----
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}})();
 function zipStore(files){const enc=new TextEncoder(),parts=[],cen=[];let off=0;
@@ -235,7 +250,7 @@ async function downloadReport(){const p=curProj();if(!p){toast('Choose a project
  if(book&&(book.findings||[]).length){b+=wp([wr('Main changes across the work',{b:true})]);book.findings.forEach(f=>b+=wbul(`[${f.axis}] ${f.where} Suggestion: ${f.suggestion}`))}
  b+=wp([wr('These are suggestions. The editorial decisions stay with the author.',{i:true})]);
  const br=(book||its[0]).brief;
- b+=wh('2. Fluency Brief',1)+wtable([['Field','Value'],['Primary persona',(B.primary_persona[br.persona]||br.persona)],['Purpose',br.purpose],['Journey stage',br.journey_stage],['Channel',br.channel],['Authority',br.authority],['Risk',br.risk],['Desired outcome',br.desired_outcome],['Target rationale',(book||its[0]).target.rationale]],[2600,6800]);
+ b+=wh('2. Fluency Brief',1)+wtable([['Field','Value'],['Primary persona',(B.primary_persona[br.persona]||br.persona)],['Purpose',br.purpose],['Journey stage',br.journey_stage],['Channel',br.channel],['Authority',br.authority],['Risk',br.risk],['Desired outcome',br.desired_outcome],...['E','M','F'].map(a=>{const t=(book||its[0]).target;return ['Why '+a+t[a]+' ('+MODEL.axes[a].name+')',(t.rationale_axes||{})[a]||'']}),['Note on the target',(book||its[0]).target.rationale||'']],[2600,6800]);
  const props=secs.filter(i=>i.target.proposed);
  if(props.length){b+=wh('3. Proposed section targets (for the author)',1)+wtable([['Section','Approved','Proposed','Under proposed'],...props.map(i=>[i.brief.title,prof(i.target),i.target.proposed.profile,`${res(i).total_under_proposed_target??''} ${res(i).decision_under_proposed_target||''}`])],[4200,1500,1500,2200])}
  const rows=[['Section','Achieved','Score','Decision','Under proposed']],fills=[[]];
@@ -249,7 +264,7 @@ async function downloadReport(){const p=curProj();if(!p){toast('Choose a project
   const g=MODEL.non_compensable.filter((x,k)=>i.gates&&i.gates[k]);if(g.length)b+=wp([wr('Gates hit: ',{b:true}),wr(g.join('; '))]);
   const dg=MODEL.responsible_ai_diagnostic.signals.map((x,k)=>[x,(i.diag||{})[k]]).filter(x=>x[1]&&x[1]!=='none');if(dg.length)b+=wp([wr('Responsible-AI diagnostic: ',{b:true}),wr(dg.map(x=>x[0]+' ('+x[1]+')').join('; '))]);
   if((i.findings||[]).length){b+=wp([wr('Passages to change',{i:true})]);(i!==book?i.findings:[]).forEach(f=>b+=wbul(`[${f.axis}] ${f.where} Suggestion: ${f.suggestion}`));if(i===book)b+=wp([wr('See Summary.',{i:true})])}
-  if(i.notes)b+=wp([wr('Notes: ',{b:true}),wr(i.notes)])});
+  (i.notes_sections||[]).filter(n=>(n.bullets||[]).some(Boolean)).forEach(n=>{b+=wp([wr(n.label,{b:true})],{after:40});n.bullets.filter(Boolean).forEach(x=>b+=wbul(x))})});
  b+=wh('Audience test prompts',2);Object.entries(MODEL.audience_test_prompts).forEach(([k,v])=>b+=wbul(`${k}: ${v}`));
  const doc=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${b}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1247" w:bottom="1134" w:left="1247" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
  const iso=now.toISOString().replace(/\.\d+Z$/,'Z'),who=xe(p.reviewer||'');

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.53.0">
+<meta name="version" content="1.54.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -676,6 +676,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   function mapCourseId(e){ if(e==null) return ""; return (typeof e==="object")? (e.courseid||e.course||"") : e; }
   function mapGroupId(e){ return (e&&typeof e==="object")? (e.groupid||"") : ""; }
   function mapGroupName(e){ return (e&&typeof e==="object")? (e.groupname||"") : ""; }
+  // Optional per-cohort trainer override, set by hand in moodle-config.json (cohortMap.<cohort>.trainer).
+  function mapTrainer(e){ return (e&&typeof e==="object"&&typeof e.trainer==="string")? e.trainer.trim() : ""; }
   function ghRaw(){ try{ return JSON.parse(localStorage.getItem(GHKEY)||"{}"); }catch(e){ return {}; } }
   function ghCfg(){ var c=ghRaw(); return { owner:c.owner||"modelwaresystems-dama", repo:c.repo||"modelware_app_storage", branch:c.branch||"main", token:c.token||"" }; }
   function hasToken(){ return !!ghCfg().token; }
@@ -1186,7 +1188,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   }
   function hydrateCohort(cohort){
     var e=(state.moodleData.cohorts||{})[cohort];
-    if(e){ if(e.detail) state.cohortDetail[cohort]=e.detail; state.ses=e.ses||null; state.sesMeta=e.sesMeta||null; state.moodle=buildMoodleJoin(e.detail); state.attendance=e.attendance||null; }
+    if(e){ if(e.detail){ var _tr=mapTrainer((state.map||{})[cohort]); if(_tr) e.detail.teacher=_tr; state.cohortDetail[cohort]=e.detail; } state.ses=e.ses||null; state.sesMeta=e.sesMeta||null; state.moodle=buildMoodleJoin(e.detail); state.attendance=e.attendance||null; }
     else { state.ses=null; state.sesMeta=null; state.moodle={}; state.attendance=null; }
   }
   function allCohorts(){ var set={}; state.facts.forEach(function(f){ set[f.cohort]=1; }); Object.keys(state.map||{}).forEach(function(c){ set[c]=1; }); (state.classesList||[]).forEach(function(c){ set[c]=1; }); return Object.keys(set).sort(); }
@@ -1235,10 +1237,11 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var memberIds = groupid? groupMemberIdsFromEnrol(enrol, groupid, mapGroupName(entry)||cohort) : null;
     var courseName=cohort, courseCode="", teacher="";
     try{ var cj=await fetchJSON(MOODLE+"?fn=courses"); var list=Array.isArray(cj)?cj:(cj.courses||[]); var cc=list.find(function(c){ return String(c.id)===String(courseid); }); if(cc){ courseName=cc.fullname||cc.displayname||cc.shortname||cohort; courseCode=cc.idnumber||cc.shortname||""; } }catch(e){}
-    // Trainer = first teacher who is a member of the cohort's group. Course 11 (DMC) is shared by many
-    // groups with different trainers, so a course-wide pick showed the wrong person. No group teacher
-    // => left blank rather than guessed. Cohorts with no group mapped keep the course-wide pick.
-    (enrol||[]).forEach(function(u){ var roles=(u.roles||[]).map(function(r){return r.shortname;}); if(!teacher && (roles.indexOf("editingteacher")>=0||roles.indexOf("teacher")>=0) && (!memberIds || memberIds[u.id])) teacher=u.fullname; });
+    // Trainer: 1) cohortMap.<cohort>.trainer override; 2) first teacher who is a member of the cohort's
+    // group (course 11 is shared by many groups with different trainers, so a course-wide pick showed
+    // the wrong person); 3) blank. Cohorts with no group mapped keep the course-wide pick.
+    teacher=mapTrainer(entry);
+    if(!teacher) (enrol||[]).forEach(function(u){ var roles=(u.roles||[]).map(function(r){return r.shortname;}); if(!teacher && (roles.indexOf("editingteacher")>=0||roles.indexOf("teacher")>=0) && (!memberIds || memberIds[u.id])) teacher=u.fullname; });
     var all=Object.keys(byId).map(function(id){ return byId[id]; });
     var students=all.filter(function(u){ var r=u.roles||[]; return !r.length || r.indexOf("student")>=0; });
     if(memberIds){ students=students.filter(function(u){ return memberIds[u.id]; }); }
@@ -2627,6 +2630,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var gid="", gname="";
       if(gEl){ gid=String(gEl.value||"").trim(); if(gEl.tagName==="SELECT" && gEl.selectedOptions && gEl.selectedOptions[0]){ gname=gEl.selectedOptions[0].getAttribute("data-gname")||""; } }
       map[co]= gid? {courseid:cid, groupid:gid, groupname:gname} : {courseid:cid};
+      var tr=mapTrainer((state.map||{})[co]); if(tr) map[co].trainer=tr;   // keep a hand-set trainer override
     });
     state.map=map;
     function bv(id,d){ var el=document.getElementById(id); var n=el?Number(el.value):NaN; return isFinite(n)?n:d; }

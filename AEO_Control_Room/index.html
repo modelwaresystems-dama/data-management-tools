@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.2.0">
+<meta name="version" content="1.2.1">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 10:40 SAST">
+<meta name="build-date" content="2026-12-06 10:48 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
 <meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
@@ -79,6 +79,12 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
     <div>Build: <span id="buildDate"></span></div>
     <div>Data as of: <b id="asOf">not loaded</b></div>
     <div>Ledger: <span id="ledgerName">not connected</span></div>
+    <div class="row" style="justify-content:flex-end;margin-top:6px;gap:6px">
+      <span id="dirtyFlag" class="dirty"></span>
+      <button id="btnSaveAll" class="small" disabled title="Commit your changes to the repo"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+      <button id="ghPull2" class="small" title="Reload fresh from the repo"><i class="fa-solid fa-rotate"></i></button>
+      <button id="ghChip" class="small" title="GitHub connection settings"><i class="fa-brands fa-github"></i> <span id="ghChipTxt">not connected</span></button>
+    </div>
   </div>
 </header>
 
@@ -95,8 +101,6 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
     <button class="pri" id="ghSave"><i class="fa-solid fa-plug"></i> Save &amp; connect</button>
     <button id="ghPull"><i class="fa-solid fa-rotate"></i> Refresh from repo</button>
     <button id="ghForget">Forget token</button>
-    <button id="btnSaveAll" disabled><i class="fa-solid fa-floppy-disk"></i> Save changes to repo</button>
-    <span id="dirtyFlag" class="dirty"></span>
   </div>
   <div class="small mut" style="margin-top:8px">Stored in this browser only, under the same keys as the ACPP board, so connecting either app connects both. This app holds no data: everything loads from and saves to this repo.</div>
 </div>
@@ -203,7 +207,9 @@ const ghH=()=>({'Authorization':'Bearer '+GH.pat(),'Accept':'application/vnd.git
 const b64=x=>btoa(unescape(encodeURIComponent(x)));
 const ghUrl=p=>'https://api.github.com/repos/'+GH.owner()+'/'+GH.repo()+'/contents/'+GH.dir()+'/'+p;
 const SHA={};
-function ghStatus(t,ok){const e=$('ghStat');e.textContent=t;e.className='badge'+(ok?' g':'');}
+function ghStatus(t,ok){const e=$('ghStat');e.textContent=t;e.className='badge'+(ok?' g':'');
+  $('ghChipTxt').textContent=ok?'connected':(t.startsWith('error')?'error':t);$('ghChip').style.borderColor=ok?'var(--primary)':(t.startsWith('error')?'var(--danger)':'');}
+function ghPanel(show){$('connectCard').style.display=show?'':'none';}
 async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});
   if(!r.ok)return null;const j=await r.json();SHA[p]=j.sha;return JSON.parse(decodeURIComponent(escape(atob(String(j.content).replace(/\s/g,'')))));}
 async function ghList(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});return r.ok?r.json():[];}
@@ -211,10 +217,10 @@ async function ghPut(p,str,msg){const body={message:msg,content:b64(str),branch:
   const cur=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});if(cur.ok){body.sha=(await cur.json()).sha;}
   const r=await fetch(ghUrl(p),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));SHA[p]=j.content&&j.content.sha;return j;}
 async function ghLoad(){
-  if(!ghOK()){ghStatus('not connected');return;}
+  if(!ghOK()){ghStatus('not connected');ghPanel(true);return;}
   ghStatus('connecting…');
   try{const r=await fetch('https://api.github.com/repos/'+GH.owner()+'/'+GH.repo(),{headers:ghH()});
-    if(!r.ok){const j=await r.json().catch(()=>({}));ghStatus('error: '+(j.message||('HTTP '+r.status)));return;}
+    if(!r.ok){const j=await r.json().catch(()=>({}));ghStatus('error: '+(j.message||('HTTP '+r.status)));ghPanel(true);return;}
     ghStatus('loading fresh from repo…',true);
     try{const u=await fetch('https://api.github.com/user',{headers:ghH()});if(u.ok)S.who=(await u.json()).login;}catch(e){}
     const files=(await ghList('ledger/snapshots')).filter(f=>f.type==='file'&&f.name.endsWith('.json')).map(f=>f.name).sort();
@@ -222,8 +228,8 @@ async function ghLoad(){
     for(const k of ['tasks','decisions','experiments'])S[k]=await ghJson(k+'.json');
     S.readOnly=false;$('ledgerName').textContent=GH.owner()+'/'+GH.repo()+'@'+GH.branch()+' · '+GH.dir()+(S.who?' · signed in as '+S.who:'');
     S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
-    afterLoad();ghStatus('loaded · '+S.snapshots.length+' snapshot'+(S.snapshots.length===1?'':'s')+' fresh from repo',true);
-  }catch(e){ghStatus('error: '+e.message);}
+    afterLoad();ghStatus('loaded · '+S.snapshots.length+' snapshot'+(S.snapshots.length===1?'':'s')+' fresh from repo',true);ghPanel(false);
+  }catch(e){ghStatus('error: '+e.message);ghPanel(true);}
 }
 (function ghInit(){const map={ghOwner:'owner',ghRepo:'repo',ghBranch:'branch',ghPat:'pat'};
   for(const id in map){const v=GHg(map[id],'');if(v)$(id).value=v;}
@@ -231,8 +237,9 @@ async function ghLoad(){
   $('ghDir').value=GH.dir();
   $('ghSave').onclick=()=>{GHs('owner',$('ghOwner').value.trim());GHs('repo',$('ghRepo').value.trim());GHs('branch',$('ghBranch').value.trim()||'main');
     GHs('pat',$('ghPat').value.trim());try{localStorage.setItem(DIRKEY,$('ghDir').value.trim()||'chatfeatured')}catch(e){}ghLoad();};
-  $('ghPull').onclick=()=>{if(S.dirty.size&&!confirm('Discard unsaved changes and reload from the repo?'))return;ghLoad();};
-  $('ghForget').onclick=()=>{try{localStorage.removeItem('acpp.gh.pat')}catch(e){}$('ghPat').value='';ghStatus('not connected');};
+  $('ghPull').onclick=$('ghPull2').onclick=()=>{if(S.dirty.size&&!confirm('Discard unsaved changes and reload from the repo?'))return;ghLoad();};
+  $('ghChip').onclick=()=>ghPanel($('connectCard').style.display==='none');
+  $('ghForget').onclick=()=>{try{localStorage.removeItem('acpp.gh.pat')}catch(e){}$('ghPat').value='';ghStatus('not connected');ghPanel(true);};
   ghLoad();})();
 
 function markDirty(k){S.dirty.add(k);$('btnSaveAll').disabled=S.readOnly;$('dirtyFlag').textContent='Unsaved: '+[...S.dirty].join(', ');}

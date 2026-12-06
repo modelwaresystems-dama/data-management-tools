@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.1.0">
+<meta name="version" content="1.2.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 10:22 SAST">
+<meta name="build-date" content="2026-12-06 10:40 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
-<meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in your private modelware_app_storage/chatfeatured folder.">
+<meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
@@ -83,15 +83,22 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
 </header>
 
 <div class="card" id="connectCard">
-  <h2><i class="fa-solid fa-folder-open"></i> Evidence ledger</h2>
-  <div class="row">
-    <button class="pri" id="btnConnect"><i class="fa-solid fa-plug"></i> Connect chatfeatured folder</button>
-    <button id="btnReconnect" style="display:none"><i class="fa-solid fa-rotate"></i> Reconnect saved folder</button>
-    <label class="btn"><i class="fa-solid fa-file-import"></i> Or load files (read only)<input type="file" id="fileIn" multiple accept=".json" style="display:none"></label>
-    <button id="btnSaveAll" disabled><i class="fa-solid fa-floppy-disk"></i> Save changes</button>
+  <h2><i class="fa-brands fa-github"></i> GitHub connection (shared with the ACPP board) <span id="ghStat" class="badge">not connected</span></h2>
+  <div class="grid g4">
+    <label class="small mut">Owner / org<input id="ghOwner" placeholder="modelwaresystems-dama" style="width:100%"></label>
+    <label class="small mut">Private repo<input id="ghRepo" placeholder="modelware_app_storage" style="width:100%"></label>
+    <label class="small mut">Branch<input id="ghBranch" placeholder="main" style="width:100%"></label>
+    <label class="small mut">Data path<input id="ghDir" placeholder="chatfeatured" style="width:100%"></label>
+    <label class="small mut">Fine-grained PAT (Contents: Read &amp; Write)<input id="ghPat" type="password" autocomplete="off" style="width:100%"></label>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button class="pri" id="ghSave"><i class="fa-solid fa-plug"></i> Save &amp; connect</button>
+    <button id="ghPull"><i class="fa-solid fa-rotate"></i> Refresh from repo</button>
+    <button id="ghForget">Forget token</button>
+    <button id="btnSaveAll" disabled><i class="fa-solid fa-floppy-disk"></i> Save changes to repo</button>
     <span id="dirtyFlag" class="dirty"></span>
   </div>
-  <div class="small mut" style="margin-top:8px">Choose <code>Documents\GitHub\modelware_app_storage\chatfeatured</code>. Edge or Chrome remembers it. Tasks, decisions and experiments save back into that folder, so they stay in your private repo.</div>
+  <div class="small mut" style="margin-top:8px">Stored in this browser only, under the same keys as the ACPP board, so connecting either app connects both. This app holds no data: everything loads from and saves to this repo.</div>
 </div>
 
 <div class="tabs" id="tabs">
@@ -103,7 +110,7 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
   <button class="tab" data-p="experiments"><i class="fa-solid fa-flask"></i> Experiments</button>
 </div>
 
-<section class="panel active" id="panel-brief"><div id="briefBody" class="notice w"><b>Step 1:</b> click <b>Connect chatfeatured folder</b> above and choose <code>Documents\GitHub\modelware_app_storage\chatfeatured</code>. The weekly brief, tasks and decisions (with the defaults Claude applied) load from there.</div></section>
+<section class="panel active" id="panel-brief"><div id="briefBody" class="notice w"><b>Step 1:</b> fill in the GitHub connection above (it is already filled if the ACPP board is connected in this browser) and click <b>Save &amp; connect</b>. The weekly brief, tasks and decisions (with the defaults Claude applied) load from <code>modelware_app_storage/chatfeatured</code>.</div></section>
 
 <section class="panel" id="panel-tasks">
   <div class="card">
@@ -169,7 +176,7 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
   </div>
 </section>
 
-<footer>AEO Control Room <span id="appVersion2"></span> · Modelware Systems · Data stays in your private modelware_app_storage repo</footer>
+<footer>AEO Control Room <span id="appVersion2"></span> · Modelware Systems · Data lives in the private GitHub repo modelware_app_storage</footer>
 </div>
 <div id="statusbar"></div>
 
@@ -185,45 +192,56 @@ const fmt=(v,d=1)=>v==null?'–':Number(v).toFixed(d);
 const nowIso=()=>new Date().toISOString();
 function flash(m,err){const b=$('statusbar');b.textContent=m;b.className='show'+(err?' err':'');clearTimeout(b._t);b._t=setTimeout(()=>b.className='',3500);}
 
-/* ---------- folder handle persistence ---------- */
-const DB='aeo-control-room',ST='kv';
-function idb(){return new Promise((res,rej)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(ST);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
-async function kvSet(k,v){const db=await idb();return new Promise(r=>{const t=db.transaction(ST,'readwrite');t.objectStore(ST).put(v,k);t.oncomplete=()=>{db.close();r();};});}
-async function kvGet(k){const db=await idb();return new Promise(r=>{const q=db.transaction(ST).objectStore(ST).get(k);q.onsuccess=()=>{db.close();r(q.result||null);};});}
-
-async function getFile(dir,path){let d=dir;const parts=path.split('/');for(let i=0;i<parts.length-1;i++)d=await d.getDirectoryHandle(parts[i]);const fh=await d.getFileHandle(parts[parts.length-1]);return (await fh.getFile()).text();}
-async function putFile(dir,path,text){let d=dir;const parts=path.split('/');for(let i=0;i<parts.length-1;i++)d=await d.getDirectoryHandle(parts[i],{create:true});const fh=await d.getFileHandle(parts[parts.length-1],{create:true});const w=await fh.createWritable();await w.write(text);await w.close();}
-async function listSnapshots(dir){const out=[];try{const sd=await (await dir.getDirectoryHandle('ledger')).getDirectoryHandle('snapshots');for await(const [n,h] of sd.entries()){if(h.kind==='file'&&n.endsWith('.json'))out.push('ledger/snapshots/'+n);}}catch(e){}return out.sort();}
-
-async function loadFromDir(dir){
-  S.dir=dir;S.readOnly=false;$('ledgerName').textContent=dir.name;
-  const paths=await listSnapshots(dir);S.snapshots=[];
-  for(const p of paths){try{S.snapshots.push(JSON.parse(await getFile(dir,p)));}catch(e){}}
-  for(const k of ['tasks','decisions','experiments']){try{S[k]=JSON.parse(await getFile(dir,k+'.json'));}catch(e){S[k]=null;}}
-  afterLoad();flash('Loaded '+S.snapshots.length+' snapshot(s) from '+dir.name);
+/* ---------- GitHub: same settings (acpp.gh.*) and technique as the ACPP board. Only connection config lives in localStorage; all data lives in the private repo. ---------- */
+const GHg=(k,d)=>{try{return (localStorage.getItem('acpp.gh.'+k)||d||'').trim()}catch(e){return d||''}};
+const GHs=(k,v)=>{try{localStorage.setItem('acpp.gh.'+k,v)}catch(e){}};
+const DIRKEY='aeo.gh.dir'; // own key so the ACPP board's database path is never overwritten
+const GH={pat:()=>GHg('pat'),owner:()=>GHg('owner','modelwaresystems-dama'),repo:()=>GHg('repo','modelware_app_storage'),branch:()=>GHg('branch','main'),
+  dir:()=>{try{return (localStorage.getItem(DIRKEY)||'chatfeatured').trim().replace(/^\/+|\/+$/g,'')}catch(e){return 'chatfeatured'}}};
+const ghOK=()=>!!(GH.pat()&&GH.owner()&&GH.repo());
+const ghH=()=>({'Authorization':'Bearer '+GH.pat(),'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
+const b64=x=>btoa(unescape(encodeURIComponent(x)));
+const ghUrl=p=>'https://api.github.com/repos/'+GH.owner()+'/'+GH.repo()+'/contents/'+GH.dir()+'/'+p;
+const SHA={};
+function ghStatus(t,ok){const e=$('ghStat');e.textContent=t;e.className='badge'+(ok?' g':'');}
+async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});
+  if(!r.ok)return null;const j=await r.json();SHA[p]=j.sha;return JSON.parse(decodeURIComponent(escape(atob(String(j.content).replace(/\s/g,'')))));}
+async function ghList(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});return r.ok?r.json():[];}
+async function ghPut(p,str,msg){const body={message:msg,content:b64(str),branch:GH.branch()};
+  const cur=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});if(cur.ok){body.sha=(await cur.json()).sha;}
+  const r=await fetch(ghUrl(p),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));SHA[p]=j.content&&j.content.sha;return j;}
+async function ghLoad(){
+  if(!ghOK()){ghStatus('not connected');return;}
+  ghStatus('connecting…');
+  try{const r=await fetch('https://api.github.com/repos/'+GH.owner()+'/'+GH.repo(),{headers:ghH()});
+    if(!r.ok){const j=await r.json().catch(()=>({}));ghStatus('error: '+(j.message||('HTTP '+r.status)));return;}
+    ghStatus('loading fresh from repo…',true);
+    try{const u=await fetch('https://api.github.com/user',{headers:ghH()});if(u.ok)S.who=(await u.json()).login;}catch(e){}
+    const files=(await ghList('ledger/snapshots')).filter(f=>f.type==='file'&&f.name.endsWith('.json')).map(f=>f.name).sort();
+    S.snapshots=(await Promise.all(files.map(n=>ghJson('ledger/snapshots/'+n)))).filter(Boolean);
+    for(const k of ['tasks','decisions','experiments'])S[k]=await ghJson(k+'.json');
+    S.readOnly=false;$('ledgerName').textContent=GH.owner()+'/'+GH.repo()+'@'+GH.branch()+' · '+GH.dir()+(S.who?' · signed in as '+S.who:'');
+    S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
+    afterLoad();ghStatus('loaded · '+S.snapshots.length+' snapshot'+(S.snapshots.length===1?'':'s')+' fresh from repo',true);
+  }catch(e){ghStatus('error: '+e.message);}
 }
-$('btnConnect').onclick=async()=>{
-  if(!window.showDirectoryPicker){flash('Use Edge or Chrome to connect a folder, or load files instead.',true);return;}
-  try{const d=await window.showDirectoryPicker({id:'aeo-chatfeatured',mode:'readwrite'});
-    if((await d.requestPermission({mode:'readwrite'}))!=='granted'){flash('Folder permission not granted',true);return;}
-    await kvSet('dir',d);await loadFromDir(d);$('btnReconnect').style.display='none';}catch(e){if(e.name!=='AbortError')flash('Could not open folder: '+e.message,true);}
-};
-$('btnReconnect').onclick=async()=>{const d=await kvGet('dir');if(!d)return;
-  if((await d.requestPermission({mode:'readwrite'}))==='granted'){await loadFromDir(d);$('btnReconnect').style.display='none';}};
-(async()=>{try{const d=await kvGet('dir');if(d){$('btnReconnect').style.display='';$('btnReconnect').innerHTML='<i class="fa-solid fa-rotate"></i> Reconnect '+esc(d.name);
-  if((await d.queryPermission({mode:'readwrite'}))==='granted'){await loadFromDir(d);$('btnReconnect').style.display='none';}}}catch(e){}})();
-$('fileIn').onchange=async e=>{S.readOnly=true;S.snapshots=[];
-  for(const f of e.target.files){try{const j=JSON.parse(await f.text());const s=j.schema||'';
-    if(s.includes('snapshot'))S.snapshots.push(j);else if(s.includes('tasks'))S.tasks=j;else if(s.includes('decisions'))S.decisions=j;else if(s.includes('experiments'))S.experiments=j;}catch(err){}}
-  S.snapshots.sort((a,b)=>a.asOf<b.asOf?-1:1);$('ledgerName').textContent='files (read only: Save downloads them)';afterLoad();};
+(function ghInit(){const map={ghOwner:'owner',ghRepo:'repo',ghBranch:'branch',ghPat:'pat'};
+  for(const id in map){const v=GHg(map[id],'');if(v)$(id).value=v;}
+  if(!$('ghOwner').value)$('ghOwner').value='modelwaresystems-dama';if(!$('ghRepo').value)$('ghRepo').value='modelware_app_storage';if(!$('ghBranch').value)$('ghBranch').value='main';
+  $('ghDir').value=GH.dir();
+  $('ghSave').onclick=()=>{GHs('owner',$('ghOwner').value.trim());GHs('repo',$('ghRepo').value.trim());GHs('branch',$('ghBranch').value.trim()||'main');
+    GHs('pat',$('ghPat').value.trim());try{localStorage.setItem(DIRKEY,$('ghDir').value.trim()||'chatfeatured')}catch(e){}ghLoad();};
+  $('ghPull').onclick=()=>{if(S.dirty.size&&!confirm('Discard unsaved changes and reload from the repo?'))return;ghLoad();};
+  $('ghForget').onclick=()=>{try{localStorage.removeItem('acpp.gh.pat')}catch(e){}$('ghPat').value='';ghStatus('not connected');};
+  ghLoad();})();
 
-function markDirty(k){S.dirty.add(k);$('btnSaveAll').disabled=false;$('dirtyFlag').textContent='Unsaved: '+[...S.dirty].join(', ');}
-$('btnSaveAll').onclick=async()=>{
-  for(const k of S.dirty){S[k].updatedAt=nowIso();const txt=JSON.stringify(S[k],null,1);
-    if(S.dir&&!S.readOnly){try{await putFile(S.dir,k+'.json',txt);}catch(e){flash('Save failed for '+k+': '+e.message,true);return;}}
-    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=k+'.json';a.click();}}
-  flash(S.readOnly?'Downloaded changed files. Put them in the chatfeatured folder.':'Saved to '+S.dir.name);
-  S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
+function markDirty(k){S.dirty.add(k);$('btnSaveAll').disabled=S.readOnly;$('dirtyFlag').textContent='Unsaved: '+[...S.dirty].join(', ');}
+$('btnSaveAll').onclick=async()=>{if(!ghOK()){flash('Connect to GitHub first',true);return;}
+  $('btnSaveAll').disabled=true;
+  for(const k of [...S.dirty]){S[k].updatedAt=nowIso();
+    try{await ghPut(k+'.json',JSON.stringify(S[k],null,1),'AEO Control Room: update '+k+' ('+new Date().toISOString().slice(0,16).replace('T',' ')+' UTC)');S.dirty.delete(k);}
+    catch(e){flash('Save failed for '+k+': '+e.message,true);$('btnSaveAll').disabled=false;$('dirtyFlag').textContent='Unsaved: '+[...S.dirty].join(', ');return;}}
+  flash('Saved to '+GH.owner()+'/'+GH.repo());$('dirtyFlag').textContent='';
 };
 window.addEventListener('beforeunload',e=>{if(S.dirty.size){e.preventDefault();e.returnValue='';}});
 
@@ -274,12 +292,12 @@ function drawTasks(){const T=S.tasks?.tasks||[];const o=$('fOwner').value,st=$('
     <td><input type="date" value="${esc(t.due||'')}" data-id="${t.id}" data-f="due"></td>
     <td><select data-id="${t.id}" data-f="status">${STATUSES.map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('')||'<tr><td colspan="6" class="mut">No tasks match.</td></tr>';
   $('taskTable').querySelectorAll('[data-f]').forEach(el=>el.onchange=()=>{const t=T.find(x=>x.id===el.dataset.id);const f=el.dataset.f;const old=t[f];t[f]=el.value;t.updatedAt=nowIso();
-    (t.history=t.history||[]).push({at:t.updatedAt,by:'app',event:`${f}: ${old||'–'} → ${el.value||'–'}`});markDirty('tasks');$('tasksPill').textContent=T.filter(x=>x.status!=='done').length;});}
+    (t.history=t.history||[]).push({at:t.updatedAt,by:S.who||'app',event:`${f}: ${old||'–'} → ${el.value||'–'}`});markDirty('tasks');$('tasksPill').textContent=T.filter(x=>x.status!=='done').length;});}
 ['fOwner','fStatus','fLane'].forEach(i=>$(i).onchange=drawTasks);$('fText').oninput=drawTasks;
 $('btnAddTask').onclick=()=>{$('taskForm').style.display='';};$('ntCancel').onclick=()=>{$('taskForm').style.display='none';};
 $('ntSave').onclick=()=>{if(!$('ntTitle').value.trim()){flash('Give the task a title',true);return;}
   S.tasks=S.tasks||{schema:'modelware.aeo.tasks/1',tasks:[]};const n=nowIso();
-  S.tasks.tasks.push({id:'T-'+Date.now(),title:$('ntTitle').value.trim(),lane:$('ntLane').value,priority:$('ntPrio').value,owner:$('ntOwner').value.trim(),due:$('ntDue').value||null,status:'open',notes:$('ntNotes').value,links:[],createdAt:n,updatedAt:n,history:[{at:n,by:'app',event:'created'}]});
+  S.tasks.tasks.push({id:'T-'+Date.now(),title:$('ntTitle').value.trim(),lane:$('ntLane').value,priority:$('ntPrio').value,owner:$('ntOwner').value.trim(),due:$('ntDue').value||null,status:'open',notes:$('ntNotes').value,links:[],createdAt:n,updatedAt:n,history:[{at:n,by:S.who||'app',event:'created'}]});
   ['ntTitle','ntOwner','ntDue','ntNotes'].forEach(i=>$(i).value='');$('taskForm').style.display='none';markDirty('tasks');renderTasks();};
 
 /* ---------- decisions ---------- */
@@ -290,8 +308,8 @@ function renderDecisions(){const D=S.decisions?.decisions||[];$('decPill').textC
     ${(d.options||[]).length?`<div class="row">${d.options.map(o=>`<button class="opt ${d.answer===o?'sel':''}" data-id="${d.id}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
     <div class="grid g2" style="margin-top:8px"><div><div class="small mut">Your answer</div><textarea data-id="${d.id}" data-f="answer">${esc(d.answer)}</textarea></div>
     <div><div class="small mut">Your context</div><textarea data-id="${d.id}" data-f="context">${esc(d.context)}</textarea></div></div>
-    ${d.answeredAt?`<div class="small mut">Answered ${esc(d.answeredAt.slice(0,16).replace('T',' '))}</div>`:''}</div>`).join('')||'<div class="mut">No decisions waiting.</div>';
-  const set=(d,f,v)=>{d[f]=v;d.status=(d.answer||'').trim()?'answered':(d.defaultApplied?'default applied':'open');if(d.status==='answered')d.answeredAt=nowIso();markDirty('decisions');$('decPill').textContent=D.filter(x=>x.status!=='answered').length;};
+    ${d.answeredAt?`<div class="small mut">Answered ${esc(d.answeredAt.slice(0,16).replace('T',' '))}${d.answeredBy?' by '+esc(d.answeredBy):''}</div>`:''}</div>`).join('')||'<div class="mut">No decisions waiting.</div>';
+  const set=(d,f,v)=>{d[f]=v;d.status=(d.answer||'').trim()?'answered':(d.defaultApplied?'default applied':'open');if(d.status==='answered'){d.answeredAt=nowIso();d.answeredBy=S.who||'';}markDirty('decisions');$('decPill').textContent=D.filter(x=>x.status!=='answered').length;};
   $('decList').querySelectorAll('.opt').forEach(b=>b.onclick=()=>{const d=D.find(x=>x.id===b.dataset.id);set(d,'answer',b.dataset.o);renderDecisions();});
   $('decList').querySelectorAll('textarea').forEach(t=>t.oninput=()=>{const d=D.find(x=>x.id===t.dataset.id);set(d,t.dataset.f,t.value);});}
 

@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.2.2">
+<meta name="version" content="1.2.3">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 15:30 SAST">
+<meta name="build-date" content="2026-12-06 15:35 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -228,7 +228,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nowIso=()=>new Date().toISOString();
 function flash(m,err){const b=$('statusbar');b.textContent=m;b.className='show'+(err?' err':'');clearTimeout(b._t);b._t=setTimeout(()=>b.className='',4500);}
-const S={plan:null,log:null,recs:null,who:'',wpUser:null,dirty:false,live:{}};
+const S={plan:null,log:null,recs:null,who:'',wpUser:null,dirty:false,live:(()=>{try{return JSON.parse(localStorage.getItem('wpfix.live')||'{}')}catch(e){return {}}})()};
 const TYPES={verify_live:'Verify live',seo_meta:'SEO title / meta description',term_description:'Category text',redirect:'Redirect (301)',restore_post:'Restore post',answer_block:'Answer block',manual:'Manual'};
 
 /* ---------- GitHub (same keys and technique as the AEO Control Room / ACPP board) ---------- */
@@ -371,7 +371,7 @@ async function checkLive(it){
         const has=(t.content.raw||'').includes('mw-answer-block');out.text=(has?'ALREADY HAS an answer block. ':'')+'Post "'+t.title.raw+'", last modified '+t.modified+', '+(t.content.raw||'').length+' characters.';out.hasBlock=has;}
     }else out.text='Manual fix: check it in WordPress admin.';
   }catch(e){out.text='Check failed: '+e.message;out.error=true;}
-  S.live[it.id]=out;return out;
+  S.live[it.id]=out;try{localStorage.setItem('wpfix.live',JSON.stringify(S.live))}catch(e){}return out;
 }
 
 /* ---------- apply / undo ---------- */
@@ -484,7 +484,7 @@ function renderPlan(){
       '<div class="kv"><div class="k">Page</div><div><a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+esc(pathOf(it.url))+'</a>'+(t.objectId?' <span class="small mut">('+esc(t.objectType==='term'?'category':(t.postType||'post').replace(/s$/,''))+' #'+t.objectId+')</span>':'')+'</div>'+
       '<div class="k">Why</div><div>'+esc(it.rationale||'')+'</div>'+
       (it.status!=='applied'?'<div class="k">Fix type</div><div><select data-f="type" data-id="'+it.id+'">'+Object.entries(TYPES).map(([k,v])=>'<option value="'+k+'"'+(k===it.type?' selected':'')+'>'+v+'</option>').join('')+'</select>'+(it.status==='referred'?' <span class="small mut">Referred from the task list'+(it.referredBy?' by '+esc(it.referredBy):'')+'. Claude drafts it on the next sync, or fill it in yourself.</span>':'')+'</div>':'')+
-      '<div class="k">Live check</div><div class="before">'+(lv?esc(lv.text):'<span class="mut">Not checked yet</span>')+'</div>'+
+      '<div class="k">Live check</div><div class="before">'+(lv?esc(lv.text)+' <span class="small mut">(checked '+esc(new Date(lv.at).toLocaleString())+')</span>':'<span class="mut">Not checked yet</span>')+'</div>'+
       fieldFor(it)+
       (it.error&&it.status==='failed'?'<div class="k">Error</div><div class="down">'+esc(it.error)+'</div>':'')+
       (it.status==='manual'&&it.type==='redirect'?'<div class="k">Manual step</div><div>In WordPress admin go to <b>Rank Math &rarr; Redirections &rarr; Add New</b>. Source: <code>'+esc(pathOf(it.url).replace(/^\//,''))+'</code> (Exact), Destination: <code>'+esc((it.proposed||{}).to||'')+'</code>, type 301. Then click <b>Done</b> here.</div>':'')+
@@ -518,7 +518,9 @@ $('planList').addEventListener('click',async e=>{const b=e.target.closest('butto
     try{await undoEntry(en);en.undone=nowIso();it.status='proposed';it.result='';it.reaudit=false;await queueCF(it,'reopen','Undone in Fix Desk: '+en.summary);await saveLog();await savePlan('undo '+it.id);flash('Undone');}catch(err){flash('Undo failed: '+err.message,true);}renderAll();}
 });
 ['pStatus','pType'].forEach(id=>$(id).onchange=renderPlan);$('pText').oninput=renderPlan;
-$('btnCheckAll').onclick=async()=>{const its=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status));flash('Checking '+its.length+' fixes against the live site…');for(const it of its){await checkLive(it);}renderPlan();flash('Live check done');};
+$('btnCheckAll').onclick=async()=>{const b=$('btnCheckAll');const its=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status));b.disabled=true;
+  let n=0;for(const it of its){n++;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Checking '+n+' of '+its.length;await checkLive(it);renderPlan();}
+  b.disabled=false;b.innerHTML='<i class="fa-solid fa-magnifying-glass"></i> Check all live';flash('Live check done for '+its.length+' fixes');};
 $('btnApplyApproved').onclick=()=>runApply(S.plan.items.filter(i=>i.status==='approved'));
 
 /* ---------- broken pages ---------- */

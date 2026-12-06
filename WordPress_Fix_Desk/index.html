@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.1.0">
+<meta name="version" content="1.1.1">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 12:10 SAST">
+<meta name="build-date" content="2026-12-06 12:35 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -211,7 +211,7 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
         <li><b>Manual</b>: needs a person in WordPress admin (for example page-builder content or a plugin setting). The desk tells you exactly where.</li>
       </ul>
       <p><b>Safety.</b> Nothing is written to the website without an Apply click. Posts are never deleted. WordPress also keeps its own revision history for post content.</p>
-      <p><b>If the WordPress test fails with "not logged in"</b>, the web host is dropping the login header. Ask the host to pass the <code>Authorization</code> header to PHP, or add <code>SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1</code> to <code>.htaccess</code>. If Wordfence blocks application passwords, allow them in Wordfence &rarr; Login Security &rarr; Settings.</p>
+      <p><b>If the WordPress test fails with "not logged in"</b>, the web server (LiteSpeed) is dropping the login header before WordPress sees it. One-time fix: Rank Math SEO &rarr; General Settings &rarr; Edit .htaccess, and add <code>RewriteEngine On</code> and <code>RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]</code> above <code># BEGIN WordPress</code>. The connection test detects this case and shows the steps. If Wordfence blocks application passwords, allow them in Wordfence &rarr; Login Security &rarr; Settings.</p>
     </div>
   </div>
 </section>
@@ -283,7 +283,9 @@ window.addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.retu
 /* ---------- WordPress REST (application password, this browser only) ---------- */
 const WPg=k=>{try{return (localStorage.getItem('wpfix.wp.'+k)||'').trim()}catch(e){return ''}};
 const WPs=(k,v)=>{try{localStorage.setItem('wpfix.wp.'+k,v)}catch(e){}};
-const WP={site:()=>(WPg('site')||'https://www.modelwaresystems.com').replace(/\/+$/,''),user:()=>WPg('user'),pass:()=>WPg('pass')};
+function normSite(u){u=String(u||'').trim();if(!u)return 'https://www.modelwaresystems.com';if(!/^https?:\/\//i.test(u))u='https://'+u;
+  try{const x=new URL(u);return 'https://'+x.host;}catch(e){return u.replace(/\/+$/,'');}}
+const WP={site:()=>normSite(WPg('site')),user:()=>WPg('user'),pass:()=>WPg('pass').replace(/\s+/g,' ').trim()};
 const wpOK=()=>!!(WP.user()&&WP.pass());
 async function wp(path,opt={}){
   const url=WP.site()+'/wp-json/'+path+(path.includes('?')?'&':'?')+'_fd='+Date.now();
@@ -310,11 +312,17 @@ async function wpTest(){
     li(!!caps.manage_categories,'Can edit categories'+(caps.manage_categories?'':': category text fixes will fail'));
     $('wpCard').style.display='none';
   }catch(e){wpStatus('error: '+e.message);
-    if(e.code==='rest_not_logged_in')li(false,'WordPress did not receive the login. The web host is stripping the Authorization header, or Wordfence blocks application passwords. See "How it works".');
+    if(e.code==='rest_not_logged_in'){
+      // Probe: a made-up user should get "invalid_username" if WordPress can see the login header at all.
+      let probe=null;try{const r=await fetch(WP.site()+'/wp-json/wp/v2/users/me?_fd='+Date.now(),{headers:{Authorization:'Basic '+btoa('fixdesk-probe-user:aaaa bbbb cccc dddd eeee ffff')},cache:'no-store'});probe=(await r.json().catch(()=>({}))).code;}catch(x){}
+      if(probe==='rest_not_logged_in'){li(false,'<b>Your username and password are not the problem.</b> The web server is removing the login before WordPress sees it (WordPress answers "not logged in" even for a made-up user). This needs a one-time fix on the site:');
+        d.insertAdjacentHTML('beforeend','<li style="list-style:none"><ol class="tight" style="font-family:inherit"><li>WordPress admin &rarr; <b>Rank Math SEO &rarr; General Settings &rarr; Edit .htaccess</b> (if you do not see it, switch Rank Math to <b>Advanced</b> mode at the top of the Rank Math dashboard).</li><li>Tick <b>I understand the risks</b>, then add these two lines at the very top, above <code># BEGIN WordPress</code>:<pre style="background:#f7f9f6;padding:6px 8px;border-radius:6px;user-select:all">RewriteEngine On\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]</pre></li><li>Click <b>Save Changes</b>, come back here and click <b>Save &amp; test</b>.</li><li>Still failing? In <b>Wordfence &rarr; Login Security &rarr; Settings</b>, make sure <b>Disable WordPress application passwords</b> is not ticked, then purge the LiteSpeed cache.</li></ol></li>');}
+      else if(probe==='invalid_username'||probe==='incorrect_password'||probe==='invalid_email')li(false,'WordPress receives the login but rejected yours. Check the username (the login name, or the account email) and create a fresh application password.');
+      else li(false,'WordPress did not receive the login. See "How it works".');}
     else li(false,'Login failed: '+esc(e.message)+'. Check the username and application password.');}
 }
 (function wpInit(){$('wpSite').value=WPg('site')||'https://www.modelwaresystems.com';$('wpUser').value=WP.user();if(WP.pass())$('wpPass').value=WP.pass();
-  $('wpSave').onclick=()=>{WPs('site',$('wpSite').value.trim());WPs('user',$('wpUser').value.trim());WPs('pass',$('wpPass').value.trim());wpTest();};
+  $('wpSave').onclick=()=>{$('wpSite').value=normSite($('wpSite').value);WPs('site',$('wpSite').value);WPs('user',$('wpUser').value.trim());WPs('pass',$('wpPass').value.trim());wpTest();};
   $('wpForget').onclick=()=>{try{localStorage.removeItem('wpfix.wp.pass')}catch(e){}$('wpPass').value='';wpStatus('not connected');$('wpName').textContent='not connected';};
   $('wpChip').onclick=()=>{const c=$('wpCard');c.style.display=c.style.display==='none'?'':'none';};
   wpTest();})();

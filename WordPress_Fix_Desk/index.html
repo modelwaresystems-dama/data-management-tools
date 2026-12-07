@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.6.2">
+<meta name="version" content="1.6.3">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -438,6 +438,8 @@ async function applyItem(it){
   switch(it.type){
     case 'verify_live':{const c=await checkLive(it);if(!c.live)throw new Error('The page is not live: '+c.text);summary='Verified live: '+it.url;break;}
     case 'term_description':{const cur=await wp('wp/v2/categories/'+t.objectId+'?_fields=description');before=cur.description||'';
+      const norm=x=>String(x||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
+      if(norm(before).length>norm(it.proposed.description).length&&norm(before).startsWith(norm(it.proposed.description)))throw new Error('The live category text already contains this text and more; applying it would shorten the page. Check live and redraft instead.');
       await wp('wp/v2/categories/'+t.objectId,{method:'POST',body:{description:it.proposed.description}});after=it.proposed.description;undo={kind:'term_description',objectId:t.objectId,value:before};summary='Category description set: '+(t.name||t.objectId);break;}
     case 'seo_meta':{const meta={};if(it.proposed.title)meta.rank_math_title=it.proposed.title;if(it.proposed.description)meta.rank_math_description=it.proposed.description;
       const rob=it.proposed.robots;if(rob)meta.rank_math_robots=Array.isArray(rob)?rob:String(rob).split(',').map(x=>x.trim()).filter(Boolean);
@@ -503,6 +505,13 @@ async function runApply(items){
   if(!items.length){flash('Nothing approved to apply',true);return;}
   if(!confirm('Apply '+items.length+' fix'+(items.length>1?'es':'')+' to '+WP.site()+'?'))return;
   let ok=0,bad=0,man=0;
+  /* stale-plan guard: re-read the plan from GitHub so a tab opened before a redraft or another apply can't push old text */
+  let fresh=null;try{fresh=await ghJson('wpfix/plan.json');}catch(e){flash('Could not re-read the plan from GitHub: '+e.message,true);return;}
+  const fmap=new Map(((fresh&&fresh.items)||[]).map(x=>[x.id,x]));const stale=[];
+  items=items.filter(it=>{const f=fmap.get(it.id);if(!f)return true;
+    const changed=JSON.stringify(f.proposed||{})!==JSON.stringify(it.proposed||{})||(f.appliedAt||'')!==(it.appliedAt||'')||(f.status==='applied'&&it.status!=='applied');
+    if(changed){stale.push(it.id);Object.assign(it,f);}return !changed;});
+  if(stale.length){renderPlan();flash('Not applied: '+stale.join(', ')+' changed since you opened this page (redrafted or already applied). The card now shows the latest version; check it and apply again.',true);if(!items.length)return;}
   for(const it of items){
     try{const r=await applyItem(it);
       it.status='applied';it.appliedAt=nowIso();it.appliedBy=(S.wpUser&&S.wpUser.name)||S.who;it.result=r.summary;it.reaudit=true;

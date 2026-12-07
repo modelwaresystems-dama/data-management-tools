@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.55.0">
+<meta name="version" content="1.56.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -584,6 +584,7 @@ var CORE = (function(){
     var benchmark=Math.max(1, p75);
     var liveByUser=d.live_by_user||{};
     var hasCompletion=d.has_completion!==false;
+    var hasAttempts=d.has_attempts!==false;
     var WB={ lq:0.35, dur:0.25, pers:0.20, comp:0.12, forum:0.08, teams:0.15 };
     var rows=(d.students||[]).map(function(st){
       var uid=st.id;
@@ -594,7 +595,10 @@ var CORE = (function(){
       var lq=(liveByUser[uid]!=null)? Math.max(0,Math.min(1,liveByUser[uid])) : null;
       var te=(d.teams_eng||{})[uid]; te=(te==null?null:Math.max(0,Math.min(1,te)));
       // weight only the signals actually present, then renormalise to 100%
-      var comps=[['dur',dur,WB.dur],['pers',pers,WB.pers]];
+      // Quiz-attempt signals count only when Moodle actually returned attempt data. If the
+      // attempts call was refused (has_attempts:false), leave them out rather than scoring 0.
+      var comps=[];
+      if(hasAttempts){ comps.push(['dur',dur,WB.dur]); comps.push(['pers',pers,WB.pers]); }
       if(lq!=null) comps.push(['lq',lq,WB.lq]);
       if(c!=null) comps.push(['comp',c,WB.comp]);
       if(hasForums) comps.push(['forum',f,WB.forum]);
@@ -607,7 +611,7 @@ var CORE = (function(){
       var _upl=(d.uplift_by_user||{})[uid]; if(_upl===undefined) _upl=null;
       return { userid:uid, fullname:st.fullname||("User "+uid), ses:round2(ses), grade_pct:(hasGrade?round2(grade):null), uplift:(_upl==null?null:round1(_upl)),
         tier:(hasGrade?classifyTier(ses, grade, _upl):"No grade yet"),
-        breakdown:{ live_quiz:(lq==null?null:round1(lq*100)), completion_pacing:(c==null?null:round1(c*100)), quiz_duration:round1(dur*100), quiz_persistence:round1(pers*100), forum_engagement:round1(f*100), teams_engagement:(te==null?null:round1(te*100)) } };
+        breakdown:{ live_quiz:(lq==null?null:round1(lq*100)), completion_pacing:(c==null?null:round1(c*100)), quiz_duration:(hasAttempts?round1(dur*100):null), quiz_persistence:(hasAttempts?round1(pers*100):null), forum_engagement:round1(f*100), teams_engagement:(te==null?null:round1(te*100)) } };
     });
     return rows.sort(function(a,b){ return b.ses-a.ses; });
   }
@@ -644,6 +648,25 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   ];
 
   function setStatus(html, show){ var el=document.getElementById("status"); el.innerHTML=html; el.style.display=show?"block":"none"; }
+  // Every Moodle source that was refused or came back empty, so nothing is silently scored as 0.
+  function moodleSourceIssues(e){
+    var out=[]; if(!e) return out; var d=e.detail||{}, m=e.sesMeta||{};
+    if(d.gradeErr) out.push({lvl:"refused", src:"Grades", msg:d.gradeErr, eff:"pre/post scores, grade and uplift are empty"});
+    else if(d.gradeRows===0) out.push({lvl:"empty", src:"Grades", msg:"no grade rows returned", eff:"pre/post scores, grade and uplift are empty"});
+    if(m.attErr && !m.nAttempts) out.push({lvl:"refused", src:"Quiz attempts", msg:m.attErr, eff:"quiz time-on-task and persistence are left out of SES"});
+    else if(m.attErr) out.push({lvl:"refused", src:"Quiz attempts (some)", msg:m.attErr, eff:"time-on-task and persistence are incomplete for some students"});
+    else if(m.quizzes>0 && m.nAttempts===0) out.push({lvl:"empty", src:"Quiz attempts", msg:"no attempts returned", eff:"time-on-task and persistence score 0"});
+    if(m.compErr) out.push({lvl:"refused", src:"Activity completion", msg:m.compErr, eff:"completion records missing"});
+    if(m.forumErr) out.push({lvl:"refused", src:"Forums", msg:m.forumErr, eff:"forum engagement is left out of SES"});
+    if(m.attendErr) out.push({lvl:"refused", src:"Teams attendance", msg:m.attendErr, eff:"Teams engagement is left out of SES"});
+    return out;
+  }
+  function moodleSourceBanner(e, where){
+    var iss=moodleSourceIssues(e); if(!iss.length) return "";
+    var bad=iss.some(function(x){ return x.lvl==="refused"; });
+    return '<div class="banner" style="border-color:'+(bad?'var(--bad,#c0392b)':'var(--warn,#b7791f)')+';color:var(--ink)"><b style="color:'+(bad?'var(--bad,#c0392b)':'var(--warn,#b7791f)')+'">&#9888; Moodle data incomplete for this cohort'+(e.refreshedAt?' (snapshot '+esc(String(e.refreshedAt).slice(0,16).replace("T"," "))+' UTC)':'')+'.</b> '+(where||'')+'<ul style="margin:6px 0 0 18px">'+
+      iss.map(function(x){ return '<li><b>'+esc(x.src)+'</b> '+(x.lvl==="refused"?'refused':'empty')+': “'+esc(x.msg)+'”. Effect: '+esc(x.eff)+'.</li>'; }).join("")+'</ul></div>';
+  }
   function fmtPct(v){ return v==null? '<span class="faint">–</span>' : (Math.round(v)+'%'); }
   function fmtDur(min){ if(min==null) return '–'; min=Math.round(min); if(min<1) return '<1m'; if(min<60) return min+'m'; var h=Math.floor(min/60), m=min%60; return h+'h'+(m?' '+m+'m':''); }
   function band(v){ if(v==null) return ""; if(v>=80) return "good"; if(v>=60) return "warn"; return "bad"; }
@@ -1275,7 +1298,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       state.moodleData.cohorts[cohort]={ cohort:cohort, refreshedAt:new Date().toISOString(), detail:detail, ses:sesRes.ses, sesMeta:sesRes.sesMeta, attendance:sesRes.attendance };
       state.cohortDetail[cohort]=detail; state.ses=sesRes.ses; state.sesMeta=sesRes.sesMeta; state.moodle=buildMoodleJoin(detail); state.attendance=sesRes.attendance||null;
       await saveCohortSnapshot(cohort);
-      if(detail.gradeErr){ setStatus('<b>Grades not loaded for '+esc(cohort)+'.</b> Moodle said: “'+esc(detail.gradeErr)+'”. Enrolment was saved; pre/post scores will show as empty until this is fixed.', true); }
+      var _iss=moodleSourceIssues(state.moodleData.cohorts[cohort]);
+      if(_iss.some(function(x){ return x.lvl==="refused"; })){ setStatus(moodleSourceBanner(state.moodleData.cohorts[cohort], 'Refresh finished, but Moodle refused part of the data. Fix the Moodle permission and refresh again before building certificates.'), true); }
+      else if(detail.gradeErr){ setStatus('<b>Grades not loaded for '+esc(cohort)+'.</b> Moodle said: “'+esc(detail.gradeErr)+'”. Enrolment was saved; pre/post scores will show as empty until this is fixed.', true); }
       else if(state.repoSync && state.repoSync.ok){ setStatus('✓ Saved to GitHub repo: <code class="k">'+esc(DATA_PREFIX+cohortPath(cohort))+'</code>', true); setTimeout(function(){ setStatus('', false); }, 6000); }
       else { setStatus('Refreshed for this session, but NOT saved to the repo — no repo token in this browser (set it via <b>Moodle ⚙</b>).', true); }
       render();
@@ -1905,11 +1930,11 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   // ---- Certificate email templates (editable, repo-persisted) ----
   var CERT_TPL_DEFAULT = {
     student: { subject: "Your {{course}} certificate",
-      body: "Dear {{student}},\n\nCongratulations on completing {{course}}. You can download your certificate ({{level}}) here:\n{{link}}\n\nKind regards,\n{{trainer}}" },
+      body: "Dear {{student}},\n\nCongratulations on completing {{course}}. You can download your certificate ({{level}}) here:\n{{link}}\n\n{{figures}}\n\nKind regards,\n{{trainer}}" },
     ld: { subject: "Training certificate - {{student}} ({{course}})",
-      body: "Dear Learning & Development Manager,\n\n{{student}} has completed {{course}} at the {{level}} level. The certificate is attached, and can also be downloaded here:\n{{link}}\n\nKind regards,\n{{trainer}}" },
+      body: "Dear Learning & Development Manager,\n\n{{student}} has completed {{course}} at the {{level}} level. The certificate is attached, and can also be downloaded here:\n{{link}}\n\n{{figures}}\n\nKind regards,\n{{trainer}}" },
     ldbulk: { subject: "Training certificates - {{company}} ({{course}})",
-      body: "Dear Learning & Development Manager,\n\nPlease find attached the {{course}} certificates for your {{count}} delegate(s) from {{company}}:\n{{list}}\n\nKind regards,\n{{trainer}}" }
+      body: "Dear Learning & Development Manager,\n\nPlease find attached the {{course}} certificates for your {{count}} delegate(s) from {{company}}:\n{{list}}\n\n{{glossary}}\n\nKind regards,\n{{trainer}}" }
   };
   function certTpl(){ return state.certTpl || CERT_TPL_DEFAULT; }
   async function loadCertTpl(){
@@ -1922,11 +1947,55 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   function tplSubject(key, ctx){ var t=certTpl()[key]||CERT_TPL_DEFAULT[key]; var out=t.subject||""; Object.keys(ctx).forEach(function(k){ out=out.split("{{"+k+"}}").join(ctx[k]==null?"":String(ctx[k])); }); return out; }
   function tplBodyHtml(key, ctx, htmlCtx){
     var t=certTpl()[key]||CERT_TPL_DEFAULT[key];
-    var out=esc(t.body||"");
+    var body=String(t.body||"");
+    ["figures","glossary"].forEach(function(ph){
+      if(!htmlCtx || !htmlCtx[ph] || body.indexOf("{{"+ph+"}}")>=0) return;
+      var m=body.match(/\n\s*\n((?:Kind regards|Best regards|Regards)[\s\S]*)$/i);
+      body = m ? body.slice(0, m.index)+"\n\n{{"+ph+"}}\n\n"+m[1] : body+"\n\n{{"+ph+"}}";
+    });
+    var out=esc(body);
     Object.keys(ctx).forEach(function(k){ out=out.split("{{"+k+"}}").join(esc(ctx[k]==null?"":String(ctx[k]))); });
     if(htmlCtx) Object.keys(htmlCtx).forEach(function(k){ out=out.split("{{"+k+"}}").join(htmlCtx[k]||""); });
     return out.replace(/\n/g,"<br>");
   }
+  // ---- "About the figures" block for certificate emails (values come from the certificate registry) ----
+  var DMBOK_FUND_RE=/^(?!.*\bquiz\b).*\bfundamentals\s*$/i;  // the optional DMBOK knowledge-area "X Fundamentals" series
+  function certQuizSplit(c){
+    var idx=c&&c.cohort?certSnapIndex(c.cohort):null; if(!idx) return null;
+    var st=certSnapFind(idx, c.student); if(!st) return null;
+    var own={n:0,done:0}, fund={n:0,done:0};
+    (st.quizzes||[]).forEach(function(q){ var g=DMBOK_FUND_RE.test(q.name||"")?fund:own; g.n++; if(q.graded) g.done++; });
+    return { own:own, fund:fund, pre:(st.preAvg==null?null:Math.round(st.preAvg)) };
+  }
+  function certFigVal(v){ v=(v==null||v==="")?"–":String(v); return v; }
+  function certFigDash(v){ v=certFigVal(v); return v==="–"||v==="-"; }
+  function certFiguresHtml(c, who){
+    var nm=esc(String(c.student||"").trim().split(/\s+/)[0]||"the delegate"), you=(who==="ld")?nm:"you", your=(who==="ld")?(nm+"&#8217;s"):"your", their=(who==="ld")?"their":"your";
+    var sp=certQuizSplit(c), grade=certFigVal(c.grade), up=certFigVal(c.uplift), comp=certFigVal(c.completion), ses=certFigVal(c.ses);
+    var levels="Master Pass 80% and above, Practitioner 70&#8211;79%, Associate 60&#8211;69%, Attended below 60% or no Post-Assessment";
+    var preTxt=(sp&&sp.pre!=null)?(" For reference, "+your+" Pre-Assessment score was "+sp.pre+"%."):"";
+    var li=[];
+    li.push(certFigDash(grade)
+      ? "<b>Grade: &#8211;</b> &#8211; the grade is the Post-Assessment score, and it sets the certificate level ("+levels+"). This is an Attended certificate, so no grade is shown."+preTxt
+      : "<b>Grade: "+esc(grade)+(/%$/.test(grade)?"":"%")+"</b> &#8211; "+your+" Post-Assessment score. It sets the certificate level ("+levels+").");
+    li.push(certFigDash(up)
+      ? "<b>Uplift: &#8211;</b> &#8211; uplift is the Post-Assessment score minus the Pre-Assessment score, showing how much "+you+" improved during the course. It is shown on graded certificates, once both assessments are done."
+      : "<b>Uplift: "+esc(up)+"</b> &#8211; "+your+" Post-Assessment score minus "+their+" Pre-Assessment score: how much "+you+" improved during the course.");
+    var split="";
+    if(sp && sp.own.n>0 && sp.fund.n>0) split=" Of the course&#8217;s own "+sp.own.n+" quizzes, "+you+" completed "+sp.own.done+", and "+sp.fund.done+" of the "+sp.fund.n+" optional DMBOK Fundamentals quizzes.";
+    else if(sp && (sp.own.n+sp.fund.n)>0) split=" ("+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+" quizzes.)";
+    li.push("<b>Completion: "+esc(comp)+"</b> &#8211; the share of the practice quizzes in the Moodle course that "+you+" completed. It is not a mark and not attendance."+split);
+    li.push("<b>SES: "+esc(ses)+"</b> &#8211; the Student Effort Score (0&#8211;100) measures engagement, not marks. It blends live-quiz participation in class (35%), quiz time-on-task (25%), quiz retries (20%), Teams live-session engagement (15%), practice-quiz completion (12%) and forum activity (8%). Anything we could not measure is left out and the rest are reweighted.");
+    return "<p style=\"margin:0 0 4px\"><b>About the figures on "+(who==="ld"?"the":"your")+" certificate</b></p><ul style=\"margin:0 0 0 18px;padding:0\">"+li.map(function(x){ return "<li style=\"margin:0 0 6px\">"+x+"</li>"; }).join("")+"</ul>";
+  }
+  function certGlossaryHtml(){
+    var li=["<b>Grade</b> &#8211; the Post-Assessment score. It sets the level: Master Pass 80% and above, Practitioner 70&#8211;79%, Associate 60&#8211;69%, Attended below 60% or no Post-Assessment (Attended certificates show no grade).",
+      "<b>Uplift</b> &#8211; Post-Assessment minus Pre-Assessment score: how much the delegate improved. Shown on graded certificates.",
+      "<b>Completion</b> &#8211; the share of the practice quizzes in the Moodle course the delegate completed, including optional DMBOK Fundamentals quizzes. Not a mark and not attendance.",
+      "<b>SES</b> &#8211; Student Effort Score (0&#8211;100), engagement rather than marks: live-quiz participation (35%), quiz time-on-task (25%), quiz retries (20%), Teams live-session engagement (15%), practice-quiz completion (12%) and forum activity (8%). Anything not measured is left out and the rest reweighted."];
+    return "<p style=\"margin:0 0 4px\"><b>About the figures on the certificates</b></p><ul style=\"margin:0 0 0 18px;padding:0\">"+li.map(function(x){ return "<li style=\"margin:0 0 6px\">"+x+"</li>"; }).join("")+"</ul>";
+  }
+  function certFigLine(c){ return "Grade "+esc(certFigVal(c.grade))+" &middot; Uplift "+esc(certFigVal(c.uplift))+" &middot; Completion "+esc(certFigVal(c.completion))+" &middot; SES "+esc(certFigVal(c.ses)); }
   function certLinkHtml(c){ var u=certPdfUrl(c)||""; if(!u) return "(no download link yet)"; return '<a href="'+esc(u)+'">'+esc((c.course||"")+" certificate")+'</a>'; }
   var _certRegLock=Promise.resolve();
   async function updateCertRegistry(mutate, msg){
@@ -1984,10 +2053,10 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var cc=await getCcList();
     var companies={}; list.forEach(function(c){ (companies[c.company]=companies[c.company]||[]).push(c); });
     var compName=Object.keys(companies).map(function(x){ return deEntity(x); }).join(", ");
-    var listHtml="<ul>"+list.map(function(c){ return "<li>"+esc(c.student||"")+" ("+esc(deEntity(c.company||""))+", "+esc(c.level||"")+") - "+certLinkHtml(c)+"</li>"; }).join("")+"</ul>";
+    var listHtml="<ul>"+list.map(function(c){ return "<li>"+esc(c.student||"")+" ("+esc(deEntity(c.company||""))+", "+esc(c.level||"")+") - "+certLinkHtml(c)+"<br><span style=\"font-size:12px;color:#555\">"+certFigLine(c)+"</span></li>"; }).join("")+"</ul>";
     var ctx={ company:compName, course:(list[0].course||"the course"), count:list.length, trainer:(list[0].trainer||"Howard Diesel") };
     var subject=tplSubject("ldbulk", ctx);
-    var bodyHtml=tplBodyHtml("ldbulk", ctx, { list:listHtml });
+    var bodyHtml=tplBodyHtml("ldbulk", ctx, { list:listHtml, glossary:certGlossaryHtml() });
     var res=await certSendBundle(list, email, cc, subject, bodyHtml);
     if(res===true){ await recordCertEmailedBatch(list, "ld"); }
   }
@@ -2000,8 +2069,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       '<h3 style="margin:0 0 10px;font-family:\'Sora\'">Certificate email templates</h3>'+
       '<p class="muted" style="font-size:12.5px;margin:0 0 12px">Edit the wording sent from your Modelware mailbox. Placeholders in double braces are filled per send. Saved to <code class="k">certificates/email-templates.json</code>.</p>'+
       blk("student","To the student","{{student}} {{course}} {{level}} {{link}} {{trainer}}")+
-      blk("ld","To L&amp;D - one student","{{student}} {{course}} {{level}} {{company}} {{link}} {{trainer}}")+
-      blk("ldbulk","To L&amp;D - all of a company","{{company}} {{course}} {{count}} {{list}} {{trainer}}")+
+      blk("ld","To L&amp;D - one student","{{student}} {{course}} {{level}} {{company}} {{link}} {{figures}} {{trainer}}")+
+      blk("ldbulk","To L&amp;D - all of a company","{{company}} {{course}} {{count}} {{list}} {{glossary}} {{trainer}}")+
       '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="btn" id="ctCancel">Close</button><button class="btn primary" id="ctSave">Save templates</button></div></div>';
     if(dlg.showModal) dlg.showModal(); else dlg.setAttribute("open","");
     document.getElementById("ctCancel").onclick=function(){ dlg.close(); };
@@ -2070,14 +2139,16 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var comp=(st.quizCompletion==null?null:Math.round(st.quizCompletion)), cc=certNum(c.completion);
     if(c.completion!=null && comp!=null && cc!==comp) issues.push("Completion: cert "+c.completion+", Moodle "+comp+"%");
     var mName=(CORE.nameKey(st.name)!==CORE.nameKey(c.student||""))? st.name : null;
-    return { status: issues.length?"bad":"ok", issues:issues, moodleName:mName };
+    var partial=moodleSourceIssues(idx.src).filter(function(x){ return x.lvl==="refused"; }).map(function(x){ return x.src; });
+    return { status: issues.length?"bad":"ok", issues:issues, moodleName:mName, partial:partial };
   }
   function certCheckCell(c){
     var r=certCheck(c);
     var alias=r.moodleName?'<div class="faint" style="font-size:11px" title="Spelling differs from Moodle; matched via name aliases">Moodle: '+esc(r.moodleName)+'</div>':'';
     if(r.status==="nodata") return '<span class="faint" title="No Moodle snapshot loaded for this cohort">–</span>';
-    if(r.status==="ok") return '<span style="color:var(--good,#1a7f37)" title="Matches Course Results">&#10003;</span>'+alias;
-    return '<span style="color:var(--bad,#c0392b);font-weight:600" title="'+esc(r.issues.join("\n"))+'">&#9888; '+r.issues.length+'</span><div style="font-size:11px;color:var(--bad,#c0392b)">'+r.issues.map(esc).join("<br>")+'</div>'+alias;
+    var part=(r.partial&&r.partial.length)?'<div style="font-size:11px;color:var(--warn,#b7791f)" title="Moodle refused part of this cohort&#39;s data">&#9888; partial Moodle data: '+esc(r.partial.join(", "))+'</div>':'';
+    if(r.status==="ok") return '<span style="color:var(--good,#1a7f37)" title="Matches Course Results">&#10003;</span>'+part+alias;
+    return '<span style="color:var(--bad,#c0392b);font-weight:600" title="'+esc(r.issues.join("\n"))+'">&#9888; '+r.issues.length+'</span><div style="font-size:11px;color:var(--bad,#c0392b)">'+r.issues.map(esc).join("<br>")+'</div>'+part+alias;
   }
   function certCheckSummary(certs, cohort){
     if(!cohort) return "";
@@ -2144,7 +2215,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         '<div class="cert-grp-box" id="'+bid+'" style="display:'+(coll?"none":"")+'">'+inner+'</div>';
     });
     if(indiv.length){ var _icoll=!!(state.certCollapse||{})["__indiv__"]; blocks+='<div style="margin:20px 0 2px"><h3 class="cert-grp" data-key="__indiv__" data-box="certgrp_indiv" style="cursor:pointer;user-select:none;font-family:\'Sora\';font-size:15px;margin:0"><span class="cert-arrow">'+(_icoll?"▸":"▾")+'</span> Individuals / Public <span class="muted" style="font-weight:400">&middot; '+indiv.length+'</span></h3></div><div class="cert-grp-box" id="certgrp_indiv" style="display:'+(_icoll?"none":"")+'">'+tbl(indiv,false)+'</div>'; }
-    return '<div class="panel"><h2>Certificates</h2>'+_tb+_summary+certCheckSummary(certs,_selCoh)+'<p class="hint">Grouped by <b>L&amp;D / company</b> within the selected cohort; self-pay or overridden students sit under <b>Individuals</b>. <b>Email all to L&amp;D</b> sends a company default certificates in one email with the PDFs attached; overridden students are sent from their own row. Edit wording with <b>Email templates</b>.</p>'+blocks+'</div>';
+    var _srcBan=_selCoh? moodleSourceBanner(((state.moodleData||{}).cohorts||{})[_selCoh], 'Check certificate figures before emailing.') : '';
+    return '<div class="panel"><h2>Certificates</h2>'+_tb+_srcBan+_summary+certCheckSummary(certs,_selCoh)+'<p class="hint">Grouped by <b>L&amp;D / company</b> within the selected cohort; self-pay or overridden students sit under <b>Individuals</b>. <b>Email all to L&amp;D</b> sends a company default certificates in one email with the PDFs attached; overridden students are sent from their own row. Edit wording with <b>Email templates</b>.</p>'+blocks+'</div>';
   }
 
   async function resolveMoodleEmail(cohort, student){
@@ -2219,7 +2291,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       if(!ghCfg().token){ setStatus("Add your repo token in the Moodle ⚙ dialog to send directly and flag it.", true); return; }
       var _ctx={ student:c.student||'', course:course, level:c.level||'', company:c.company||'', trainer:c.trainer||'Howard Diesel' };
       var _tk=(who==='ld')?'ld':'student';
-      var _subject=tplSubject(_tk,_ctx), _bodyHtml=tplBodyHtml(_tk,_ctx,{ link:certLinkHtml(c) });
+      var _subject=tplSubject(_tk,_ctx), _bodyHtml=tplBodyHtml(_tk,_ctx,{ link:certLinkHtml(c), figures:certFiguresHtml(c, who==='ld'?'ld':'student') });
       var _sent=await certSend(c, to, who, ccArr, _subject, _bodyHtml);
       if(_sent===true){ await recordCertEmailed(c, who); return; }
       if(_sent==="cancel") return;
@@ -2428,8 +2500,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
           '<td>'+(noData?'<span class="chip">no effort data</span>':tierChip(r.tier))+'</td>'+
           '<td class="num faint">'+(b.live_quiz==null?'–':b.live_quiz)+'</td>'+
           '<td class="num faint">'+b.completion_pacing+'</td>'+
-          '<td class="num faint">'+b.quiz_duration+'</td>'+
-          '<td class="num faint">'+b.quiz_persistence+'</td>'+
+          '<td class="num faint">'+(b.quiz_duration==null?'–':b.quiz_duration)+'</td>'+
+          '<td class="num faint">'+(b.quiz_persistence==null?'–':b.quiz_persistence)+'</td>'+
           '<td class="num faint">'+b.forum_engagement+'</td>'+
           '<td class="num faint">'+(b.teams_engagement==null?'–':b.teams_engagement)+'</td></tr>';
       }).join("");
@@ -2454,7 +2526,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
           '<p class="note">Time spent in the live sessions and active participation with the trainer, across '+_at.N+' session'+(_at.N===1?'':'s')+' — camera, microphone (unmute), hands raised and reactions. Cohort totals: camera '+_tot.cam+' · mic '+_tot.mic+' · hands '+_tot.hand+' · reactions '+_tot.react+'. The 0–100 engagement score feeds the SES.</p>'+
           '<div class="scroll"><table><thead><tr><th>Student</th><th class="num">Time in session</th><th class="num">Attend.</th><th class="num">Sessions</th><th class="num">Camera</th><th class="num">Mic</th><th class="num">Hands</th><th class="num">Reactions</th><th class="num">Engagement</th></tr></thead><tbody>'+_er+'</tbody></table></div>';
       }
-      body=warn+'<p class="note">'+(meta.students||rows.length)+' students · '+(meta.quizzes||0)+' quizzes · forums '+(meta.hasForums?'included':'none (reweighted)')+' · quiz attempts seen: '+(meta.nAttempts||0)+' · completion records: '+(meta.nStatuses||0)+' · live-quiz students: '+(meta.nLive||0)+'.</p>'+
+      body=warn+(noData?'':moodleSourceBanner(state.moodleData.cohorts[state.cohortSel], 'SES below is computed without the missing signals (weights renormalise over what is present).'))+'<p class="note">'+(meta.students||rows.length)+' students · '+(meta.quizzes||0)+' quizzes · forums '+(meta.hasForums?'included':'none (reweighted)')+' · quiz attempts seen: '+(meta.nAttempts||0)+' · completion records: '+(meta.nStatuses||0)+' · live-quiz students: '+(meta.nLive||0)+'.</p>'+
         '<div style="margin:0 0 18px;text-align:center">'+sesScatter(srows)+tierLegend()+'</div>'+
         '<div class="scroll"><table><thead><tr>'+sesTh('Student','name',false)+sesTh('SES','ses',true)+sesTh('Grade','grade',true)+sesTh('Tier','tier',false)+sesTh('Live','live',true)+sesTh('Compl','compl',true)+sesTh('Dur','dur',true)+sesTh('Persist','persist',true)+sesTh('Forum','forum',true)+sesTh('Teams','teams',true)+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+engBlock;
     } else {
@@ -2527,17 +2599,17 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       await pMap(students, 6, async function(stu){
         var uid=stu.id; attempts[uid]={};
         if(!stu.lastaccess){ completions[uid]={statuses:[]}; return; }
-        completions[uid]=await fetchJSON(MOODLE+"?fn=completion&courseid="+encodeURIComponent(courseid)+"&userid="+uid).catch(function(){ return {statuses:[]}; });
+        completions[uid]=await fetchJSON(MOODLE+"?fn=completion&courseid="+encodeURIComponent(courseid)+"&userid="+uid).catch(function(e){ return {statuses:[], exception:"fetch", message:"Request failed: "+((e&&e.message)||e)}; });
         if(!compErr) compErr=moodleErr(completions[uid]);
         for(var j=0;j<quizzes.length;j++){ var qid=quizzes[j].id;
-          var aw=await fetchJSON(MOODLE+"?fn=attempts&quizid="+encodeURIComponent(qid)+"&userid="+uid).catch(function(){ return {}; });
+          var aw=await fetchJSON(MOODLE+"?fn=attempts&quizid="+encodeURIComponent(qid)+"&userid="+uid).catch(function(e){ return {exception:"fetch", message:"Request failed: "+((e&&e.message)||e)}; });
           if(!attErr) attErr=moodleErr(aw);
           attempts[uid][qid]=(aw&&aw.attempts)||[];
         }
         _done++; setStatus('Computing SES — '+_done+'/'+_toPull+' active…', true);
       });
 
-      var discussions=[], postsByDisc={}, hasForums=false;
+      var discussions=[], postsByDisc={}, hasForums=false, forumErr=null, attendErr=null;
       try{
         var forumsWrap=await fetchJSON(MOODLE+"?fn=forums&courseid="+encodeURIComponent(courseid));
         var forums=Array.isArray(forumsWrap)?forumsWrap:(forumsWrap.forums||[]);
@@ -2549,7 +2621,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
             postsByDisc[did]=(pw&&pw.posts)||[];
           }
         }
-      }catch(e){ hasForums=false; }
+      }catch(e){ hasForums=false; forumErr=(e&&e.message)||String(e); }
 
       var startdate=0;
       try{ var cj=await fetchJSON(MOODLE+"?fn=courses"); var list=Array.isArray(cj)?cj:(cj.courses||[]); var cc=list.find(function(c){ return String(c.id)===String(courseid); }); if(cc) startdate=CORE.num(cc.startdate); }catch(e){}
@@ -2568,13 +2640,13 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       Object.keys(_lqAgg).forEach(function(k){ var a=_lqAgg[k]; if(a.q>0){ var lid=idByName(students, a.name); if(lid!=null) liveByUser[lid]=Math.max(0, Math.min(1, a.ans/a.q)); } });
       var nLive=Object.keys(liveByUser).length;
       var engByUser={}, _att=null;
-      try{ _att=await loadCohortAttendance(cohort, students.map(function(u){ return CORE.nameKey(u.fullname); })); if(_att && _att.anyEng){ Object.keys(_att.byName).forEach(function(k){ var r=_att.byName[k]; if(r.engScore!=null){ var lid=idByNameKey(students, k); if(lid!=null) engByUser[lid]=r.engScore; } }); } }catch(e){}
+      try{ _att=await loadCohortAttendance(cohort, students.map(function(u){ return CORE.nameKey(u.fullname); })); if(_att && _att.anyEng){ Object.keys(_att.byName).forEach(function(k){ var r=_att.byName[k]; if(r.engScore!=null){ var lid=idByNameKey(students, k); if(lid!=null) engByUser[lid]=r.engScore; } }); } }catch(e){ attendErr=(e&&e.message)||String(e); }
       var _nSt=0,_nAt=0; Object.keys(completions).forEach(function(u){ _nSt+=((completions[u]&&completions[u].statuses)||[]).length; }); Object.keys(attempts).forEach(function(u){ Object.keys(attempts[u]||{}).forEach(function(q){ _nAt+=(((attempts[u]||{})[q])||[]).length; }); });
-      var payload={ course_startdate:startdate, quizzes_meta:quizzes, has_forums:hasForums, has_completion:(_nSt>0), students:students,
+      var payload={ course_startdate:startdate, quizzes_meta:quizzes, has_forums:hasForums, has_completion:(_nSt>0), has_attempts:!(attErr && _nAt===0), students:students,
         completions_by_user:completions, attempts_by_user_quiz:attempts, live_by_user:liveByUser,
         forum_discussions:discussions, forum_posts_by_discussion:postsByDisc, course_grades:courseGrades, assess_grades:assessGrades, uplift_by_user:upliftByUser, teams_eng:engByUser, quiz_completion:quizComp };
       var _ses=CORE.computeSES(payload);
-      var _meta={ students:students.length, quizzes:quizzes.length, hasForums:hasForums, hasCompletion:(_nSt>0), nStatuses:_nSt, nAttempts:_nAt, nLive:nLive, noEffortData:(_nSt===0&&_nAt===0&&nLive===0), compErr:compErr, attErr:attErr };
+      var _meta={ students:students.length, quizzes:quizzes.length, hasForums:hasForums, hasCompletion:(_nSt>0), nStatuses:_nSt, nAttempts:_nAt, nLive:nLive, noEffortData:(_nSt===0&&_nAt===0&&nLive===0), compErr:compErr, attErr:attErr, attemptsMissing:!!(attErr && _nAt===0), forumErr:forumErr, attendErr:attendErr };
       return { ses:_ses, sesMeta:_meta, attendance:_att };
     }catch(e){ throw e; }
   }

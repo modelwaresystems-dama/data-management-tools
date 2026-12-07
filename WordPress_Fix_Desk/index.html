@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.5.0">
+<meta name="version" content="1.6.0">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -148,8 +148,10 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
     <div class="row" style="margin-bottom:10px">
       <select id="pStatus"><option value="open">Not yet applied</option><option value="">All</option><option>referred</option><option>proposed</option><option>approved</option><option>applied</option><option>manual</option><option>failed</option><option>skipped</option></select>
       <select id="pType"><option value="">All fix types</option></select>
+      <select id="pLane" title="Batch (lane) from the answer-block plan"><option value="">All batches</option></select>
       <input id="pText" placeholder="Search fixes" style="flex:1;min-width:160px">
       <button id="btnCheckAll"><i class="fa-solid fa-magnifying-glass"></i> Check all live</button>
+      <button id="btnApproveShown" title="Approve every fix in the current filter that is ready to apply"><i class="fa-solid fa-check-double"></i> Approve batch</button>
       <button class="pri" id="btnApplyApproved"><i class="fa-solid fa-play"></i> Apply all approved</button>
     </div>
     <div id="planList"><div class="notice w">Connect GitHub above to load the fix plan.</div></div>
@@ -209,6 +211,8 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
         <li><b>Category text</b>: sets the category description that shows on the archive page and feeds Rank Math's default meta description. Fixes "meta description missing" and helps "thin content" on archives.</li>
         <li><b>Redirect (301)</b>: for a URL that belongs to a post you are retiring, sets Rank Math's redirect on that post. For a URL with no post behind it, the desk gives you the exact rule to paste in Rank Math &rarr; Redirections, or uses the Redirection plugin if it is installed.</li>
         <li><b>Restore post</b>: publishes a post that was moved to draft or trash.</li>
+        <li><b>Captions and headings</b> (batches A and B): each "Figure N" caption line under a slide becomes that image's alt text and its real caption, and headings that skip a level move up one. No new words are written, so a whole batch can be approved at once with <b>Approve batch</b>.</li>
+        <li><b>Batches</b>: pick a batch in the batch filter, click <b>Approve batch</b> (approves every fix in the filter that is ready), then <b>Apply all approved</b>. Applies run one post every 1.5 seconds and save progress every 20 fixes.</li>
         <li><b>Answer block</b>: adds a short direct-answer block (a 2&ndash;3 sentence answer plus key points) at the top of a post. This is the fix for ChatFeatured's "Poor answer format". Claude drafts these through the voice and fact checks; the content approver approves them here.</li>
         <li><b>Manual</b>: needs a person in WordPress admin (for example page-builder content or a plugin setting). The desk tells you exactly where.</li>
       </ul>
@@ -231,7 +235,52 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const nowIso=()=>new Date().toISOString();
 function flash(m,err){const b=$('statusbar');b.textContent=m;b.className='show'+(err?' err':'');clearTimeout(b._t);b._t=setTimeout(()=>b.className='',4500);}
 const S={plan:null,log:null,recs:null,who:'',wpUser:null,dirty:false,live:(()=>{try{return JSON.parse(localStorage.getItem('wpfix.live')||'{}')}catch(e){return {}}})()};
-const TYPES={verify_live:'Verify live',seo_meta:'SEO title / meta description',term_description:'Category text',redirect:'Redirect (301)',restore_post:'Restore post',answer_block:'Answer block',manual:'Manual'};
+const TYPES={verify_live:'Verify live',seo_meta:'SEO title / meta description',term_description:'Category text',redirect:'Redirect (301)',restore_post:'Restore post',answer_block:'Answer block',content_fix:'Captions and headings',manual:'Manual'};
+const LANES={'0':'0 Stale (re-audit resolved)',A:'A Captions to alt text',B:'B Headings and acronyms',C:'C Drafted answer',D:'D Course at a glance',E:'E Short by design'};
+
+/* ---------- content transforms (lanes A and B): reuse words already on the page, add nothing new ---------- */
+const stripTags=h=>String(h).replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+const attrEsc=t=>t.replace(/&(?!(?:[a-z]+|#\d+);)/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+// Lane A: an image block followed by a "Figure N ..." paragraph becomes an image with that text as its alt text and a real caption.
+function fixCaptions(raw){
+  let n=0,skipped=0;
+  const re=/<!-- wp:image( \{(?:(?!-->)[^])*?\})? -->(\s*)<figure([^>]*)>((?:(?!<\/figure>)[^])*)<\/figure>(\s*)<!-- \/wp:image -->(\s*)<!-- wp:paragraph( \{(?:(?!-->)[^])*?\})? -->\s*<p([^>]*)>([^]*?)<\/p>\s*<!-- \/wp:paragraph -->/g;
+  const out=raw.replace(re,(m,attrs,s1,figA,inner,s2,gap,pAttrs,pTag,cap)=>{
+    const txt=stripTags(cap);
+    if(!/^Fig(ure)?\.?\s*\d+/i.test(txt)||txt.length>300||/<figcaption/i.test(inner)){return m;}
+    const alt=attrEsc(txt.replace(/^Fig(ure)?\.?\s*\d+\s*[:.\-\u2013\u2014]?\s*/i,'').trim()||txt);
+    let img=inner;
+    if(/\salt=""/.test(img))img=img.replace(/\salt=""/,' alt="'+alt+'"');
+    else if(!/\salt=/.test(img))img=img.replace(/<img\b/,'<img alt="'+alt+'"');
+    n++;
+    return '<!-- wp:image'+(attrs||'')+' -->'+s1+'<figure'+figA+'>'+img+'<figcaption class="wp-element-caption">'+cap.trim()+'</figcaption></figure>'+s2+'<!-- /wp:image -->';
+  });
+  const left=(stripTags(out.replace(/<figcaption[^]*?<\/figcaption>/g,'')).match(/(^|\s)Figure \d+/g)||[]).length;
+  return {raw:out,n,left};
+}
+// Lane B: headings that skip a level (H2 then H4) are moved up so the outline has no gaps. The post title is the H1.
+function fixHeadings(raw){
+  let prev=1,n=0;const tags=[];
+  raw.replace(/<h([1-6])(\s[^>]*)?>/gi,(m,l,a,off)=>{tags.push({l:+l,off,len:m.length});return m;});
+  if(!tags.length)return {raw,n:0};
+  const newL=tags.map(t=>{let L=t.l;if(L>prev+1)L=prev+1;prev=L;return L;});
+  let out='',pos=0;
+  tags.forEach((t,i)=>{if(newL[i]===t.l)return;n++;
+    let head=raw.slice(pos,t.off);
+    // the block comment just before the heading carries its level too
+    head=head.replace(/<!-- wp:heading( \{(?:(?!-->)[^])*\})? -->(\s*)$/,(m,a,sp)=>{let o={};try{o=a?JSON.parse(a):{};}catch(e){return m;}if(newL[i]===2)delete o.level;else o.level=newL[i];const j=JSON.stringify(o);return '<!-- wp:heading'+(j==='{}'?'':' '+j)+' -->'+sp;});
+    out+=head+raw.slice(t.off,t.off+t.len).replace(/^<h\d/i,'<h'+newL[i]);pos=t.off+t.len;
+    // closing tag: the first </hN> after this point
+    const close=raw.indexOf('</h'+t.l+'>',pos);if(close>=0){out+=raw.slice(pos,close)+'</h'+newL[i]+'>';pos=close+5;}
+  });
+  out+=raw.slice(pos);
+  return {raw:out,n};
+}
+function contentFix(raw,ops){let r=raw,c={captions:0,captionsLeft:0,headings:0};
+  if(!ops||ops.includes('captions')){const x=fixCaptions(r);r=x.raw;c.captions=x.n;c.captionsLeft=x.left;}
+  if(!ops||ops.includes('headings')){const x=fixHeadings(r);r=x.raw;c.headings=x.n;}
+  return {raw:r,c};}
+const cfText=c=>c.captions+' caption'+(c.captions===1?'':'s')+' to alt text, '+c.headings+' heading level'+(c.headings===1?'':'s')+' fixed'+(c.captionsLeft?'; '+c.captionsLeft+' "Figure" line'+(c.captionsLeft===1?'':'s')+' in another layout left for a person':'');
 
 /* ---------- GitHub (same keys and technique as the AEO Control Room / ACPP board) ---------- */
 const GHg=(k,d)=>{try{return (localStorage.getItem('acpp.gh.'+k)||d||'').trim()}catch(e){return d||''}};
@@ -372,6 +421,10 @@ async function checkLive(it){
       if(!wpOK()){out.text='Connect WordPress to read the post content.';out.error=true;}
       else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?context=edit&_fields=content,title,modified');
         const has=(t.content.raw||'').includes('mw-answer-block');out.text=(has?'ALREADY HAS an answer block. ':'')+'Post "'+t.title.raw+'", last modified '+t.modified+', '+(t.content.raw||'').length+' characters.';out.hasBlock=has;}
+    }else if(it.type==='content_fix'){
+      if(!wpOK()){out.text='Connect WordPress to read the post content.';out.error=true;}
+      else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?context=edit&_fields=content,title,modified');
+        const x=contentFix(t.content.raw||'',(it.proposed||{}).ops);out.text='Would apply: '+cfText(x.c)+'. Post "'+t.title.raw+'", last modified '+t.modified+'.';out.changes=x.c;}
     }else out.text='Manual fix: check it in WordPress admin.';
   }catch(e){out.text='Check failed: '+e.message;out.error=true;}
   S.live[it.id]=out;try{localStorage.setItem('wpfix.live',JSON.stringify(S.live))}catch(e){}
@@ -405,6 +458,11 @@ async function applyItem(it){
       const block='<!-- wp:html -->\n<div class="mw-answer-block">'+it.proposed.html+'</div>\n<!-- /wp:html -->\n\n';
       await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:block+raw}});before='('+raw.length+' characters, kept in the log for undo)';after=it.proposed.html;
       undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary='Answer block added to post '+t.objectId;break;}
+    case 'content_fix':{const pt=t.postType||'posts';const cur=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=edit&_fields=content');const raw=cur.content.raw||'';
+      const x=contentFix(raw,(it.proposed||{}).ops);
+      if(x.raw===raw){summary='Nothing to change on '+(t.postType||'post')+' '+t.objectId+' ('+cfText(x.c)+')';before=after='(unchanged)';break;}
+      await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});before='('+raw.length+' characters, kept in the log for undo)';after=cfText(x.c);
+      undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary=cfText(x.c)+' on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId;break;}
     default:throw new Error('MANUAL');
   }
   return {before,after,undo,summary};
@@ -454,6 +512,9 @@ async function runApply(items){
       ok++;
     }catch(e){if(e.message==='MANUAL'){it.status='manual';man++;}else{it.status='failed';it.error=e.message;bad++;}}
     renderPlan();
+    // one post every 1.5 seconds keeps Wordfence calm; save progress every 20 fixes so a closed tab loses little
+    if(items.length>1)await new Promise(r=>setTimeout(r,1500));
+    if((ok+bad+man)%20===0){try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
   }
   try{await saveLog();}catch(e){flash('Log save failed: '+e.message,true);}
   await savePlan('applied '+ok+' fix(es)');
@@ -472,21 +533,24 @@ function fieldFor(it){
     case 'term_description':return '<div class="k">New category text</div><div>'+ta('description',p.description,80)+'<div class="small mut"><span data-len="description-'+it.id+'">'+(p.description||'').length+'</span> characters</div></div>';
     case 'redirect':return '<div class="k">Redirect to</div><div>'+inp('to',p.to)+'</div>';
     case 'answer_block':return '<div class="k">Answer block (HTML)</div><div>'+ta('html',p.html,110)+'<div class="preview" style="margin-top:6px">'+(p.html||'<span class="mut">empty</span>')+'</div></div>';
+    case 'content_fix':return '<div class="k">What changes</div><div>Each <b>Figure N</b> caption line under a slide becomes that image\'s alt text and its real caption; headings that skip a level (H2 then H4) move up one level. No new words are written. <b>Check live</b> shows the counts for this page.</div>';
     case 'manual':return '<div class="k">What to do</div><div class="headline" style="font-size:.95rem">'+esc(p.instructions||'')+'</div>';
     default:return '';
   }
 }
+function planFiltered(){const fs=$('pStatus').value,ft=$('pType').value,fl=$('pLane').value,q=$('pText').value.toLowerCase();
+  return S.plan.items.filter(it=>(fs==='open'?!['applied','skipped'].includes(it.status):(!fs||it.status===fs))&&(!ft||it.type===ft)&&(!fl||(it.lanes||[it.lane]).includes(fl))&&(!q||JSON.stringify(it).toLowerCase().includes(q)));}
+const readyToApply=it=>it.type==='content_fix'||it.type==='verify_live'||(it.type==='answer_block'&&it.proposed&&it.proposed.html)||(it.type==='seo_meta'&&it.proposed&&(it.proposed.title||it.proposed.description||it.proposed.robots))||(it.type==='term_description'&&it.proposed&&it.proposed.description)||(it.type==='redirect'&&it.proposed&&it.proposed.to);
 function renderPlan(){
   if(!S.plan)return;
-  const fs=$('pStatus').value,ft=$('pType').value,q=$('pText').value.toLowerCase();
-  const its=S.plan.items.filter(it=>(fs==='open'?!['applied','skipped'].includes(it.status):(!fs||it.status===fs))&&(!ft||it.type===ft)&&(!q||JSON.stringify(it).toLowerCase().includes(q)));
+  const its=planFiltered();
   $('planPill').textContent=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status)).length;
   if(!its.length){$('planList').innerHTML='<div class="notice">No fixes match this filter.</div>';return;}
   const total=its.length;S.planShow=S.planShow||40;its.splice(S.planShow);
   $('planList').innerHTML=its.map(it=>{
     const lv=it.liveCheck||S.live[it.id];const t=it.target||{};
     const undoable=it.status==='applied'&&S.log.entries.some(e=>e.itemId===it.id&&e.undo&&!e.undone);
-    return '<div class="item '+(it.status||'')+'" id="'+esc(it.id)+'"><div class="hd"><div><span class="tt">'+esc(it.title)+'</span> <span class="chip t-chip">'+esc(TYPES[it.type]||it.type)+'</span> <span class="chip s-'+esc(it.status)+'">'+esc(it.status)+'</span>'+(it.priority?' <span class="chip p-'+esc(it.priority)+'">'+esc(it.priority)+'</span>':'')+'</div>'+
+    return '<div class="item '+(it.status||'')+'" id="'+esc(it.id)+'"><div class="hd"><div><span class="tt">'+esc(it.title)+'</span> <span class="chip t-chip">'+esc(TYPES[it.type]||it.type)+'</span> <span class="chip s-'+esc(it.status)+'">'+esc(it.status)+'</span>'+(it.priority?' <span class="chip p-'+esc(it.priority)+'">'+esc(it.priority)+'</span>':'')+((it.lanes||[]).length?' <span class="chip" title="Batch from the answer-block plan">batch '+esc(it.lanes.join('+'))+'</span>':'')+'</div>'+
       '<div class="small mut">'+cfState(it)+' '+esc(it.id)+(it.taskIds&&it.taskIds.length?' · task '+esc(it.taskIds.join(', ')):'')+(it.issueIds&&it.issueIds.length?' · '+it.issueIds.length+' ChatFeatured issue'+(it.issueIds.length>1?'s':''):'')+'</div></div>'+
       '<div class="kv"><div class="k">Page</div><div><a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+esc(pathOf(it.url))+'</a>'+(t.objectId?' <span class="small mut">('+esc(t.objectType==='term'?'category':(t.postType||'post').replace(/s$/,''))+' #'+t.objectId+')</span>':'')+'</div>'+
       '<div class="k">Why</div><div>'+esc(it.rationale||'')+'</div>'+
@@ -524,7 +588,7 @@ $('planList').addEventListener('click',async e=>{const b=e.target.closest('butto
   else if(b.dataset.a==='undo'){const en=S.log.entries.find(x=>x.itemId===it.id&&x.undo&&!x.undone);if(!en||!confirm('Undo "'+en.summary+'" on the website?'))return;
     try{await undoEntry(en);en.undone=nowIso();it.status='proposed';it.result='';it.reaudit=false;await queueCF(it,'reopen','Undone in Fix Desk: '+en.summary);await saveLog();await savePlan('undo '+it.id);flash('Undone');}catch(err){flash('Undo failed: '+err.message,true);}renderAll();}
 });
-['pStatus','pType'].forEach(id=>$(id).onchange=()=>{S.planShow=40;renderPlan();});$('pText').oninput=()=>{S.planShow=40;renderPlan();};
+['pStatus','pType','pLane'].forEach(id=>$(id).onchange=()=>{S.planShow=40;renderPlan();});$('pText').oninput=()=>{S.planShow=40;renderPlan();};
 $('btnCheckAll').onclick=async()=>{const b=$('btnCheckAll');const its=S.plan.items.filter(i=>!['applied','skipped'].includes(i.status));b.disabled=true;
   let n=0;for(const it of its){n++;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Checking '+n+' of '+its.length;await checkLive(it);renderPlan();}
   b.disabled=false;b.innerHTML='<i class="fa-solid fa-magnifying-glass"></i> Check all live';if(ghOK())await savePlanQuiet('live check of '+its.length+' fixes');flash('Live check done for '+its.length+' fixes, saved for everyone');};
@@ -535,6 +599,11 @@ async function autoCheck(){if(!S.plan||S.checking)return;const day=864e5;
   if(!its.length)return;its.splice(25);S.checking=true;renderPlan();
   for(const it of its){await checkLive(it);}
   S.checking=false;renderPlan();if(ghOK())await savePlanQuiet('automatic live check of '+its.length+' fixes');}
+$('btnApproveShown').onclick=()=>{if(!S.plan)return;const its=planFiltered().filter(i=>i.status==='proposed'&&readyToApply(i));
+  const waiting=planFiltered().filter(i=>i.status==='proposed'&&!readyToApply(i)).length;
+  if(!its.length){flash('Nothing in this filter is ready to approve'+(waiting?' ('+waiting+' still wait for wording)':''),true);return;}
+  if(!confirm('Approve '+its.length+' fix'+(its.length>1?'es':'')+' in this filter?'+(waiting?' '+waiting+' others still wait for wording and stay as they are.':'')))return;
+  const who=(S.wpUser&&S.wpUser.name)||S.who,at=nowIso();its.forEach(i=>{i.status='approved';i.approvedBy=who;i.approvedAt=at;});setDirty(true);renderPlan();flash(its.length+' approved. Click Apply all approved to change the website, or Save plan to keep the approvals.');};
 $('btnApplyApproved').onclick=()=>runApply(S.plan.items.filter(i=>i.status==='approved'));
 
 /* ---------- broken pages ---------- */
@@ -611,7 +680,8 @@ function renderSync(){const O=((S.outbox&&S.outbox.items)||[]).slice().reverse()
 /* ---------- tabs ---------- */
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===t));
   document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+t.dataset.p));});
-function renderAll(){const sel=$('pType');if(sel.options.length<2)Object.entries(TYPES).forEach(([k,v])=>sel.insertAdjacentHTML('beforeend','<option value="'+k+'">'+v+'</option>'));renderPlan();renderRecs();renderLog();renderSync();
+function renderAll(){const sel=$('pType');if(sel.options.length<2)Object.entries(TYPES).forEach(([k,v])=>sel.insertAdjacentHTML('beforeend','<option value="'+k+'">'+v+'</option>'));
+  const ls=$('pLane');if(ls.options.length<2)Object.entries(LANES).forEach(([k,v])=>ls.insertAdjacentHTML('beforeend','<option value="'+k+'">Batch '+v+'</option>'));renderPlan();renderRecs();renderLog();renderSync();
   const h=decodeURIComponent((location.hash||'').slice(1));if(h&&S.plan.items.some(i=>i.id===h)&&!S._hashDone){S._hashDone=true;$('pStatus').value='';$('pText').value=h;renderPlan();}}
 ghLoad();
 </script>

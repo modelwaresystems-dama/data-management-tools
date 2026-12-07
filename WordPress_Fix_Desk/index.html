@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.8.0">
+<meta name="version" content="1.9.0">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -175,6 +175,7 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
     <div id="recSummary"></div>
     <div class="row" style="margin:10px 0">
       <select id="rKind"><option value="">All issue types</option></select>
+      <select id="rPlan" title="Show or hide issues that already have a fix in the plan"><option value="out">Not in plan yet</option><option value="">All issues</option><option value="in">Already in plan</option></select>
       <input id="rText" placeholder="Search URL" style="flex:1;min-width:160px">
       <button class="pri" id="btnAddAll"><i class="fa-solid fa-layer-group"></i> Add all to plan</button>
     </div>
@@ -698,7 +699,8 @@ function addPlanItem(o){if(!S.plan){flash('Connect GitHub first',true);return;}
 /* ---------- recommendations ---------- */
 const FIXBY={'Page Not Returning 200':'verify_live','Meta Description Missing':'seo_meta','Title Tag Missing':'seo_meta','Duplicate Meta Descriptions':'seo_meta','Duplicate Page Titles':'seo_meta','Poor Answer Format':'answer_block','Poor Content Structure':'answer_block','Thin Content Detected':'term_description','Structured Data Incomplete':'manual'};
 function recKind(r){return r.title.replace(/^Fix:\s*/,'');}
-function recShown(){const R=(S.recs&&S.recs.items)||[];const fk=$('rKind').value,q=$('rText').value.toLowerCase();return R.filter(r=>(!fk||recKind(r)===fk)&&(!q||(r.url||'').toLowerCase().includes(q)));}
+function recPlanOK(r){const v=$('rPlan')?$('rPlan').value:'';if(!v)return true;const has=(S._inPlan||new Set()).has(r.issueId);return v==='in'?has:!has;}
+function recShown(){S._inPlan=new Set(S.plan?S.plan.items.flatMap(i=>i.issueIds||[]):[]);const R=(S.recs&&S.recs.items)||[];const fk=$('rKind').value,q=$('rText').value.toLowerCase();return R.filter(r=>recPlanOK(r)&&(!fk||recKind(r)===fk)&&(!q||(r.url||'').toLowerCase().includes(q)));}
 function recAddable(){const inPlan=new Set(S.plan?S.plan.items.flatMap(i=>i.issueIds||[]):[]);return recShown().filter(r=>r.url&&!/\.pdf$/i.test(r.url)&&!inPlan.has(r.issueId));}
 function recType(r){let t=FIXBY[recKind(r)]||'manual';if(t==='term_description'&&!/\/category\//.test(r.url||''))t='answer_block';return t;}
 function renderRecs(){const R=(S.recs&&S.recs.items)||[];$('recPill').textContent=R.length;
@@ -708,12 +710,12 @@ function renderRecs(){const R=(S.recs&&S.recs.items)||[];$('recPill').textConten
     '<div class="small mut" style="margin-top:6px">Snapshot '+esc((S.recs&&S.recs.asOf)||'')+'. PDFs (wp-content/uploads) cannot hold titles or meta descriptions; those issues are listed but not fixable in WordPress.</div>';
   const sel=$('rKind');if(sel.options.length<2)Object.keys(g).forEach(k=>sel.insertAdjacentHTML('beforeend','<option>'+esc(k)+'</option>'));
   const fk=sel.value,q=$('rText').value.toLowerCase();
-  const inPlan=new Set(S.plan?S.plan.items.flatMap(i=>i.issueIds||[]):[]);
+  const inPlan=new Set(S.plan?S.plan.items.flatMap(i=>i.issueIds||[]):[]);S._inPlan=inPlan;const nIn=R.filter(r=>inPlan.has(r.issueId)).length;const ps=$('rPlan');ps.options[0].textContent='Not in plan yet ('+(R.length-nIn)+')';ps.options[1].textContent='All issues ('+R.length+')';ps.options[2].textContent='Already in plan ('+nIn+')';
   const na=S.plan?recAddable().length:0;const ba=$('btnAddAll');if(!ba.dataset.busy){ba.disabled=!na;ba.innerHTML='<i class="fa-solid fa-layer-group"></i> Add all to plan ('+na+')';}
-  $('recTable').querySelector('tbody').innerHTML=R.filter(r=>(!fk||r.title.replace(/^Fix:\s*/,'')===fk)&&(!q||(r.url||'').toLowerCase().includes(q))).slice(0,400).map(r=>{const k=r.title.replace(/^Fix:\s*/,'');const pdf=/\.pdf$/i.test(r.url||'');
+  $('recTable').querySelector('tbody').innerHTML=R.filter(r=>recPlanOK(r)&&(!fk||r.title.replace(/^Fix:\s*/,'')===fk)&&(!q||(r.url||'').toLowerCase().includes(q))).slice(0,400).map(r=>{const k=r.title.replace(/^Fix:\s*/,'');const pdf=/\.pdf$/i.test(r.url||'');
     return '<tr><td>'+esc(k)+'</td><td><a href="'+esc(r.url)+'" target="_blank">'+esc(pathOf(r.url||''))+'</a></td><td><span class="chip p-'+esc(r.priority)+'">'+esc(r.priority)+'</span></td><td>'+(pdf?'<span class="mut">n/a (PDF)</span>':esc(TYPES[FIXBY[k]]||'Manual'))+'</td><td>'+(inPlan.has(r.issueId)?'<span class="chip s-applied">in plan</span>':(pdf||!r.url?'':'<button class="small" data-rec="'+esc(r.issueId)+'">Add to plan</button>'))+'</td></tr>';}).join('');
 }
-$('rKind').onchange=renderRecs;$('rText').oninput=renderRecs;
+$('rKind').onchange=renderRecs;$('rText').oninput=renderRecs;$('rPlan').onchange=renderRecs;
 /* Bulk add: one fix per page and fix type (e.g. Poor Answer Format + Poor Content Structure on the same page become one answer-block fix). The WordPress target is looked up later, when the fix is checked or approved. */
 $('btnAddAll').onclick=async()=>{if(!S.plan||!ghOK()){flash('Connect GitHub first',true);return;}
   const rs=recAddable();if(!rs.length){flash('Nothing to add: everything shown is already in the plan');return;}

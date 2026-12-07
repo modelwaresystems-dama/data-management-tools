@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.61.0">
+<meta name="version" content="1.62.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -2109,20 +2109,27 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var ctx={ company:compName, course:(list[0].course||"the course"), count:list.length, trainer:(list[0].trainer||"Howard Diesel") };
     return { ctx:ctx, html:{ list:listHtml, glossary:certGlossaryHtml(list) } };
   }
-  async function emailLdGroup(email){
+  async function emailLdGroup(email, testOnly){
     if(!email) return;
     var _selCoh=(document.getElementById("fCohort")||{}).value||"";
     var list=(state.certs||[]).filter(function(c){ var comp=(c.company||"").trim(); if(c.sendTo==="self"||!comp||comp.toLowerCase()==="private") return false; if(!(c.sendTo==null||c.sendTo==="ld")) return false; if(_selCoh&&c.cohort!==_selCoh) return false; return ldEmailSync(c.company,c.cohort)===email; });
     if(!list.length){ setStatus("No default-to-L&D certificates for "+esc(email)+".", true); return; }
     if(!ghCfg().token){ setStatus("Add your repo token (Moodle gear) to send.", true); return; }
     var cc=await getCcList();
+    if(testOnly){
+      var _tt=null; try{ _tt=localStorage.getItem("certTestTo")||""; }catch(e){}
+      var testTo=prompt("TEST SEND - this exact email for "+email+" ("+list.length+" PDFs) will go only to this address, with no Cc, and nothing is marked as sent:", _tt||"");
+      if(!testTo||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testTo.trim())){ if(testTo!=null) setStatus("Test not sent - enter a valid email address.", true); return; }
+      testTo=testTo.trim(); try{ localStorage.setItem("certTestTo", testTo); }catch(e){}
+      email=testTo; cc=[];
+    }
     var companies={}; list.forEach(function(c){ (companies[c.company]=companies[c.company]||[]).push(c); });
     var compName=Object.keys(companies).map(function(x){ return deEntity(x); }).join(", ");
     var bp=ldBulkParts(list, compName);
     var subject=tplSubject("ldbulk", bp.ctx);
     var bodyHtml=tplBodyHtml("ldbulk", bp.ctx, bp.html);
     var res=await certSendBundle(list, email, cc, subject, bodyHtml);
-    if(res===true){ await recordCertEmailedBatch(list, "ld"); }
+    if(res===true && !testOnly){ await recordCertEmailedBatch(list, "ld"); }
   }
   function openCertTpl(){
     var t=certTpl();
@@ -2308,7 +2315,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         inner+='<div style="margin:8px 0 2px;font-size:12.5px;color:var(--muted);font-weight:600;padding-left:2px">'+esc(deEntity(co))+' <span style="font-weight:400">&middot; '+g.companies[co].length+'</span></div>'+tbl(g.companies[co],true);
       });
       blocks+='<div style="margin:20px 0 2px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 class="cert-grp" data-key="'+esc(key)+'" data-box="'+bid+'" style="cursor:pointer;user-select:none;font-family:\'Sora\';font-size:15px;margin:0"><span class="cert-arrow">'+(coll?"▸":"▾")+'</span> '+head+' <span class="muted" style="font-weight:400">&middot; '+g.all.length+' cert'+(g.all.length===1?"":"s")+'</span></h3>'+
-        (g.email?'<button class="btn primary cert-bulkld" data-ldemail="'+esc(g.email)+'" style="padding:3px 10px;font-size:12px"'+(defaults.length?"":" disabled")+' title="Email all default-to-L&D certificates in this L&D group in one email">&#9993; Email all to L&amp;D ('+defaults.length+')</button>':'')+'</div>'+
+        (g.email?'<button class="btn primary cert-bulkld" data-ldemail="'+esc(g.email)+'" style="padding:3px 10px;font-size:12px"'+(defaults.length?"":" disabled")+' title="Email all default-to-L&D certificates in this L&D group in one email">&#9993; Email all to L&amp;D ('+defaults.length+')</button>'+'<button class="btn cert-bulktest" data-ldemail="'+esc(g.email)+'" style="padding:3px 10px;font-size:12px;margin-left:6px"'+(defaults.length?"":" disabled")+' title="Send this exact email (same subject, wording and PDFs) to an address you choose, with no Cc. Nothing is marked as sent.">&#128269; Send test to me</button>':'')+'</div>'+
         '<div class="cert-grp-box" id="'+bid+'" style="display:'+(coll?"none":"")+'">'+inner+'</div>';
     });
     if(indiv.length){ var _icoll=!!(state.certCollapse||{})["__indiv__"]; blocks+='<div style="margin:20px 0 2px"><h3 class="cert-grp" data-key="__indiv__" data-box="certgrp_indiv" style="cursor:pointer;user-select:none;font-family:\'Sora\';font-size:15px;margin:0"><span class="cert-arrow">'+(_icoll?"▸":"▾")+'</span> Individuals / Public <span class="muted" style="font-weight:400">&middot; '+indiv.length+'</span></h3></div><div class="cert-grp-box" id="certgrp_indiv" style="display:'+(_icoll?"none":"")+'">'+tbl(indiv,false)+'</div>'; }
@@ -2926,6 +2933,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var _ip=e.target.closest && e.target.closest('.individual-pick'); if(_ip){ var _dl2=document.getElementById('individualDlg'); if(_dl2) _dl2.close(); produceIndividualReport(_ip.getAttribute('data-name')); return; }
     var _cm=e.target.closest && e.target.closest('.cert-mail'); if(_cm){ certMailto(_cm.getAttribute('data-token'), _cm.getAttribute('data-who')); return; }
     var _cb=e.target.closest && e.target.closest('.cert-bulkld'); if(_cb){ emailLdGroup(_cb.getAttribute('data-ldemail')); return; }
+    var _ct=e.target.closest && e.target.closest('.cert-bulktest'); if(_ct){ emailLdGroup(_ct.getAttribute('data-ldemail'), true); return; }
     var _ctpl=e.target.closest && e.target.closest('#btnCertTpl'); if(_ctpl){ openCertTpl(); return; }
     var _cg=e.target.closest && e.target.closest('.cert-grp'); if(_cg){ var _bk=_cg.getAttribute('data-key'); var _bx=document.getElementById(_cg.getAttribute('data-box')); var _ar=_cg.querySelector('.cert-arrow'); var _open=_bx&&_bx.style.display==='none'; if(_bx) _bx.style.display=_open?'':'none'; if(_ar) _ar.textContent=_open?'▾':'▸'; state.certCollapse=state.certCollapse||{}; state.certCollapse[_bk]=!_open; try{ localStorage.setItem('ds_cert_collapse', JSON.stringify(state.certCollapse)); }catch(_e){} return; }
   });

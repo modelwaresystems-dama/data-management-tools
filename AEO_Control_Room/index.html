@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.3.0">
+<meta name="version" content="1.4.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-06 12:10 SAST">
+<meta name="build-date" content="2026-12-07 09:45 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
-<meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
+<meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, content register (pages and articles from draft to published), decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
@@ -65,6 +65,8 @@ textarea{width:100%;min-height:60px;resize:vertical}
 #statusbar.show{opacity:1}#statusbar.err{background:var(--danger)}
 .dirty{color:var(--warn);font-weight:700;font-size:.82rem}
 .links a{margin-right:8px;font-size:.8rem}
+.cs-draft{background:#eef2ef;color:var(--muted)}.cs-in-review{background:var(--warn-soft);color:var(--warn)}.cs-approved{background:var(--secondary-soft);color:var(--secondary)}.cs-published{background:var(--primary-soft);color:var(--primary)}.cs-retired{background:#eef2ef;color:var(--muted);text-decoration:line-through}
+.citem{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}.citem .t{font-weight:700;font-size:1.02rem}.citem .kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:.88rem;margin-top:8px}.citem .kv .k{color:var(--muted)}
 footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
 </style>
 </head>
@@ -108,6 +110,7 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
 <div class="tabs" id="tabs">
   <button class="tab active" data-p="brief"><i class="fa-solid fa-newspaper"></i> Weekly brief</button>
   <button class="tab" data-p="tasks"><i class="fa-solid fa-list-check"></i> Tasks <span class="pill" id="tasksPill">0</span></button>
+  <button class="tab" data-p="content"><i class="fa-solid fa-file-pen"></i> Content <span class="pill" id="contentPill">0</span></button>
   <button class="tab" data-p="decisions"><i class="fa-solid fa-circle-question"></i> Decisions <span class="pill" id="decPill">0</span></button>
   <button class="tab" data-p="visibility"><i class="fa-solid fa-chart-line"></i> Visibility</button>
   <button class="tab" data-p="prompts"><i class="fa-solid fa-comments"></i> Prompts</button>
@@ -140,6 +143,18 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
       <div class="row" style="margin-top:8px"><button class="pri" id="ntSave">Add</button><button id="ntCancel">Cancel</button></div>
     </div>
     <div style="overflow-x:auto"><table id="taskTable"><thead><tr><th>Task</th><th>Lane</th><th>Priority</th><th>Owner</th><th>Due</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<section class="panel" id="panel-content">
+  <div class="card">
+    <h2><i class="fa-solid fa-file-pen"></i> Content register: pages and articles</h2>
+    <div class="small mut" style="margin-bottom:10px">Every page and article the system writes for modelwaresystems.com and LinkedIn, from draft to published. WordPress holds the page itself; this register holds its status, approver, checks, target AI questions and links. Lachlann approves before anything is published.</div>
+    <div class="row" style="margin-bottom:10px">
+      <select id="cStatus"><option value="">All statuses</option><option>draft</option><option>in-review</option><option>approved</option><option>published</option><option>retired</option></select>
+      <input id="cText" placeholder="Search content" style="flex:1;min-width:160px">
+    </div>
+    <div id="contentList"></div>
   </div>
 </section>
 
@@ -191,7 +206,7 @@ document.getElementById('appVersion').textContent='v'+document.querySelector('me
 document.getElementById('appVersion2').textContent='v'+document.querySelector('meta[name="version"]').content;
 document.getElementById('buildDate').textContent=document.querySelector('meta[name="build-date"]').content;
 
-const S={dir:null,readOnly:true,snapshots:[],snap:null,tasks:null,decisions:null,experiments:null,dirty:new Set(),sort:{k:'visibility',d:-1}};
+const S={dir:null,readOnly:true,snapshots:[],snap:null,tasks:null,decisions:null,experiments:null,content:null,dirty:new Set(),sort:{k:'visibility',d:-1}};
 const $=id=>document.getElementById(id);
 const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=(v,d=1)=>v==null?'–':Number(v).toFixed(d);
@@ -227,7 +242,7 @@ async function ghLoad(){
     try{const u=await fetch('https://api.github.com/user',{headers:ghH()});if(u.ok)S.who=(await u.json()).login;}catch(e){}
     const files=(await ghList('ledger/snapshots')).filter(f=>f.type==='file'&&f.name.endsWith('.json')).map(f=>f.name).sort();
     S.snapshots=(await Promise.all(files.map(n=>ghJson('ledger/snapshots/'+n)))).filter(Boolean);
-    for(const k of ['tasks','decisions','experiments'])S[k]=await ghJson(k+'.json');
+    for(const k of ['tasks','decisions','experiments','content'])S[k]=await ghJson(k+'.json');
     S.wpplan=await ghJson('wpfix/plan.json');S.outbox=await ghJson('wpfix/outbox.json');
     S.readOnly=false;$('ledgerName').textContent=GH.owner()+'/'+GH.repo()+'@'+GH.branch()+' · '+GH.dir()+(S.who?' · signed in as '+S.who:'');
     S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
@@ -260,7 +275,7 @@ document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelect
   document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+t.dataset.p));});
 
 function afterLoad(){S.snap=S.snapshots[S.snapshots.length-1]||null;$('asOf').textContent=S.snap?S.snap.asOf:'no snapshot';
-  renderBrief();renderTasks();renderDecisions();renderVisibility();renderPrompts();renderExperiments();}
+  renderBrief();renderTasks();renderContent();renderDecisions();renderVisibility();renderPrompts();renderExperiments();}
 
 function rangeBar(v,lo,hi){if(v==null)return '';return `<div class="rng" title="${fmt(lo)}–${fmt(hi)}%"><div class="band" style="left:${lo}%;width:${Math.max(hi-lo,.5)}%"></div><div class="pt" style="left:${v}%"></div></div>`;}
 function delta(d){if(d==null)return '<span class="mut">new</span>';const c=d>0?'up':d<0?'down':'mut';return `<span class="${c}">${d>0?'+':''}${fmt(d)} pt</span>`;}
@@ -396,6 +411,33 @@ $('exAdd').onclick=()=>{if(!$('exHyp').value.trim()||!$('exStart').value){flash(
   const split=v=>v.split(',').map(x=>x.trim()).filter(Boolean);
   S.experiments.experiments.push({id:'EX-'+String(S.experiments.experiments.length+1).padStart(3,'0'),hypothesis:$('exHyp').value.trim(),intervention:$('exInt').value.trim(),treatedPrompts:split($('exTreat').value),controlPrompts:split($('exCtrl').value),startDate:$('exStart').value,checkAt14:add(14),checkAt28:add(28),result:'',decision:'',createdAt:nowIso()});
   ['exHyp','exInt','exTreat','exCtrl','exStart'].forEach(i=>$(i).value='');markDirty('experiments');renderExperiments();};
+
+/* ---------- content register (content.json) ---------- */
+const CSTAT=['draft','in-review','approved','published','retired'];
+function renderContent(){const C=S.content?.items||[];
+  $('contentPill').textContent=C.filter(c=>['draft','in-review','approved'].includes(c.status)).length;
+  const fs=$('cStatus').value,q=$('cText').value.toLowerCase();
+  const L=C.filter(c=>(!fs||c.status===fs)&&(!q||JSON.stringify(c).toLowerCase().includes(q)));
+  if(!S.content){$('contentList').innerHTML='<div class="notice">No content register yet (content.json in the data folder).</div>';return;}
+  if(!L.length){$('contentList').innerHTML='<div class="notice">No content matches this filter.</div>';return;}
+  const lk=(u,t)=>u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`:'';
+  $('contentList').innerHTML=L.map(c=>{const ch=c.checks||{};const tp=c.targetPrompts||[];
+    return `<div class="citem"><div class="row" style="justify-content:space-between"><div><span class="t">${esc(c.title)}</span> <span class="chip cs-${esc(c.status)}">${esc(c.status)}</span> <span class="small mut">${esc(c.id)} · ${esc(c.type||'')} · ${esc(c.channel||'')}</span></div>
+      <div class="row" style="gap:6px"><select data-cs="${esc(c.id)}"${S.readOnly?' disabled':''}>${CSTAT.map(s=>`<option${s===c.status?' selected':''}>${s}</option>`).join('')}</select></div></div>
+      <div class="kv">
+        <div class="k">Where it is</div><div class="links">${lk(c.previewUrl,'Preview draft')}${lk(c.editUrl,'Edit in WordPress')}${lk(c.liveUrl,c.status==='published'?'Live page':'Live address (after publishing)')}${c.wpId?` <span class="small mut">WordPress ${esc(c.wpType||'page')} #${esc(c.wpId)}</span>`:''}</div>
+        <div class="k">Why</div><div>${esc(c.why||'')}</div>
+        <div class="k">Approver</div><div>${esc(c.approver||'')}${c.approvedBy?` · approved by ${esc(c.approvedBy)} ${esc((c.approvedAt||'').slice(0,10))}`:''}</div>
+        <div class="k">Checks</div><div class="small">${['factGuard','voice','fluency'].filter(k=>ch[k]).map(k=>`<b>${k==='factGuard'?'Fact-guard':k[0].toUpperCase()+k.slice(1)}:</b> ${esc(ch[k])}`).join('<br>')}</div>
+        <div class="k">Target AI questions</div><div class="small">${tp.map(t=>esc(t)).join('<br>')}${c.baseline?`<div class="mut" style="margin-top:4px">Baseline: ${esc(c.baseline)}</div>`:''}</div>
+        <div class="k">Tracking</div><div class="small">${(c.taskIds||[]).map(esc).join(', ')}${(c.fixIds||[]).length?' · Fix Desk '+(c.fixIds||[]).map(esc).join(', '):''}${(c.decisionIds||[]).length?' · decisions '+(c.decisionIds||[]).map(esc).join(', '):''}${c.source?` · source <code>${esc(c.source)}</code>`:''}</div>
+        <div class="k">Next step</div><div>${esc(c.next||'')}</div>
+      </div></div>`}).join('');
+  document.querySelectorAll('[data-cs]').forEach(el=>el.onchange=()=>{const c=S.content.items.find(x=>x.id===el.dataset.cs);const was=c.status;c.status=el.value;c.updatedAt=nowIso();
+    if(el.value==='approved'){c.approvedBy=S.who||'app user';c.approvedAt=nowIso();}
+    (c.history=c.history||[]).push({at:nowIso(),by:S.who||'app user',event:'status '+was+' → '+el.value});markDirty('content');renderContent();});
+}
+$('cStatus').onchange=renderContent;$('cText').oninput=renderContent;
 </script>
 </body>
 </html>

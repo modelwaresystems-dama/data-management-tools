@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.54.0">
+<meta name="version" content="1.55.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -2022,6 +2022,73 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     Object.keys(sp).forEach(function(k){ var ks=attStrip(k), em=sp[k]; if(em&&ks.length>=3&&ck.indexOf(ks)>=0&&ks.length>best){ best=ks.length; to=em; } });
     return to;
   }
+  // ---- Certificate vs Moodle check (1.55.0) ----
+  // Matches each certificate to the cohort's Moodle snapshot (by name, then analytics/name-aliases.json,
+  // then first+last name) and lists every printed value that differs from Course Results.
+  // Attended certificates print "–" for grade and uplift by design (Howard, 2026-12-07), so those are not flagged.
+  function certSnapIndex(cohort){
+    state.certSnapIdx=state.certSnapIdx||{};
+    var e=((state.moodleData||{}).cohorts||{})[cohort];
+    if(!e||!e.detail) return null;
+    var cached=state.certSnapIdx[cohort];
+    if(cached&&cached.src===e) return cached;
+    var byKey={}, byStrip={}, byFL={}, sesBy={};
+    (e.ses||[]).forEach(function(r){ sesBy[r.userid]=r; });
+    (e.detail.students||[]).forEach(function(st){
+      if(st.roles&&st.roles.length&&st.roles.indexOf("student")<0) return;
+      var k=CORE.nameKey(st.name); byKey[k]=st; byStrip[attStrip(k)]=st; byFL[nameFL(k)]=st;
+    });
+    var idx={ src:e, byKey:byKey, byStrip:byStrip, byFL:byFL, ses:sesBy, students:e.detail.students||[] };
+    state.certSnapIdx[cohort]=idx; return idx;
+  }
+  function certSnapFind(idx, name){
+    var k=CORE.nameKey(name||""), a=attAlias(k);
+    return idx.byKey[k]||idx.byKey[a]||idx.byStrip[attStrip(k)]||idx.byStrip[attStrip(a)]||idx.byFL[nameFL(k)]||idx.byFL[nameFL(a)]||null;
+  }
+  function certExpectedLevel(post){
+    if(post==null) return "Attended";
+    var b=bandLines();
+    if(post>=b.master) return "Master Pass"; if(post>=b.practitioner) return "Practitioner"; if(post>=b.associate) return "Associate"; return "Attended";
+  }
+  function certNum(v){ if(v==null) return null; var m=String(v).replace(/[^0-9.+-]/g,""); if(m===""||m==="+"||m==="-") return null; var n=Number(m); return isFinite(n)?n:null; }
+  function certCheck(c){
+    var idx=certSnapIndex(c.cohort);
+    if(!idx) return { status:"nodata", issues:[], moodleName:null };
+    var st=certSnapFind(idx, c.student);
+    if(!st) return { status:"bad", issues:["No Moodle student matches this name"], moodleName:null };
+    var issues=[], post=(st.postAvg==null?null:Math.round(st.postAvg)), pre=(st.preAvg==null?null:Math.round(st.preAvg));
+    var expLevel=certExpectedLevel(post), level=String(c.level||"");
+    var lv=function(x){ return String(x||"").toLowerCase().replace(/\s*pass$/,""); };
+    if(lv(level)!==lv(expLevel)) issues.push("Level: cert "+(level||"–")+", Moodle post "+(post==null?"–":post+"%")+" means "+expLevel);
+    if(lv(level)!=="attended"){
+      var g=certNum(c.grade); if(post!=null && g!==post) issues.push("Grade: cert "+(c.grade||"–")+", Moodle post "+post+"%");
+      var up=(pre!=null&&post!=null)?(post-pre):null, cu=certNum(c.uplift);
+      if(up!=null && c.uplift!=null && cu!==up) issues.push("Uplift: cert "+c.uplift+", Moodle "+(up>=0?"+":"")+up+"%");
+    }
+    var sr=idx.ses[st.id], ses=(sr&&sr.ses!=null)?Math.round(sr.ses):null, cs=certNum(c.ses);
+    if(c.ses!=null && ses!=null && cs!==ses) issues.push("SES: cert "+c.ses+", snapshot "+ses);
+    var comp=(st.quizCompletion==null?null:Math.round(st.quizCompletion)), cc=certNum(c.completion);
+    if(c.completion!=null && comp!=null && cc!==comp) issues.push("Completion: cert "+c.completion+", Moodle "+comp+"%");
+    var mName=(CORE.nameKey(st.name)!==CORE.nameKey(c.student||""))? st.name : null;
+    return { status: issues.length?"bad":"ok", issues:issues, moodleName:mName };
+  }
+  function certCheckCell(c){
+    var r=certCheck(c);
+    var alias=r.moodleName?'<div class="faint" style="font-size:11px" title="Spelling differs from Moodle; matched via name aliases">Moodle: '+esc(r.moodleName)+'</div>':'';
+    if(r.status==="nodata") return '<span class="faint" title="No Moodle snapshot loaded for this cohort">–</span>';
+    if(r.status==="ok") return '<span style="color:var(--good,#1a7f37)" title="Matches Course Results">&#10003;</span>'+alias;
+    return '<span style="color:var(--bad,#c0392b);font-weight:600" title="'+esc(r.issues.join("\n"))+'">&#9888; '+r.issues.length+'</span><div style="font-size:11px;color:var(--bad,#c0392b)">'+r.issues.map(esc).join("<br>")+'</div>'+alias;
+  }
+  function certCheckSummary(certs, cohort){
+    if(!cohort) return "";
+    var idx=certSnapIndex(cohort); if(!idx) return '<p class="hint" style="margin-top:0"><b>Moodle check:</b> no snapshot for this cohort, refresh it to compare.</p>';
+    var bad=certs.filter(function(c){ return certCheck(c).status==="bad"; });
+    var have={}; certs.forEach(function(c){ var st=certSnapFind(idx,c.student); if(st) have[st.id]=1; });
+    var missing=idx.students.filter(function(st){ return !have[st.id] && (!st.roles||!st.roles.length||st.roles.indexOf("student")>=0); }).map(function(st){ return st.name; });
+    var out='<b>Moodle check:</b> '+(bad.length? '<span style="color:var(--bad,#c0392b);font-weight:600">'+bad.length+' certificate'+(bad.length===1?" differs":"s differ")+' from Course Results</span> (see the Check column)' : '<span style="color:var(--good,#1a7f37)">all '+certs.length+' match Course Results</span>');
+    if(missing.length) out+=' &middot; Moodle students with no certificate: '+missing.map(esc).join(", ");
+    return '<p class="hint" style="margin-top:0">'+out+'</p>';
+  }
   function viewCertificates(){
     var _selCoh=(document.getElementById("fCohort")||{}).value||"";
     var _allCerts=state.certs||[];
@@ -2058,9 +2125,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var dl=_pu?'<a class="btn primary" style="padding:3px 9px;font-size:12px" href="'+esc(_pu)+'" target="_blank" rel="noopener">Open PDF</a> ':'<span class="faint">No PDF yet</span> ';
       var emS='<button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||"")+'" data-who="student">Email student</button>';
       var emL=(showLd||c.sendTo==="custom")?' <button class="btn cert-mail" style="padding:3px 9px;font-size:12px" data-token="'+esc(c.token||"")+'" data-who="ld">Email L&amp;D</button>':"";
-      return '<tr><td class="name">'+esc(c.student||"-")+'</td><td class="faint">'+esc(c.cohort||"")+'</td><td>'+esc(c.level||"-")+'</td><td class="num">'+esc(c.grade||"-")+'</td><td>'+sendToSel(c)+'</td><td>'+emailedCell(c)+'</td><td style="white-space:nowrap">'+dl+emS+emL+'</td></tr>';
+      return '<tr><td class="name">'+esc(c.student||"-")+'</td><td class="faint">'+esc(c.cohort||"")+'</td><td>'+esc(c.level||"-")+'</td><td class="num">'+esc(c.grade||"-")+'</td><td>'+certCheckCell(c)+'</td><td>'+sendToSel(c)+'</td><td>'+emailedCell(c)+'</td><td style="white-space:nowrap">'+dl+emS+emL+'</td></tr>';
     }
-    function tbl(list, showLd){ return '<div class="scroll"><table><thead><tr><th>Student</th><th>Cohort</th><th>Level</th><th class="num">Grade</th><th>Send to</th><th>Emailed</th><th>Actions</th></tr></thead><tbody>'+list.map(function(c){return row(c,showLd);}).join("")+'</tbody></table></div>'; }
+    function tbl(list, showLd){ return '<div class="scroll"><table><thead><tr><th>Student</th><th>Cohort</th><th>Level</th><th class="num">Grade</th><th title="Compared with the Moodle snapshot (Course Results)">Check</th><th>Send to</th><th>Emailed</th><th>Actions</th></tr></thead><tbody>'+list.map(function(c){return row(c,showLd);}).join("")+'</tbody></table></div>'; }
     if(!state.certCollapse){ try{ state.certCollapse=JSON.parse(localStorage.getItem("ds_cert_collapse")||"{}"); }catch(e){ state.certCollapse={}; } }
     var blocks="", _gi=0;
     gOrder.sort(function(a,b){ return a.localeCompare(b); });
@@ -2077,7 +2144,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         '<div class="cert-grp-box" id="'+bid+'" style="display:'+(coll?"none":"")+'">'+inner+'</div>';
     });
     if(indiv.length){ var _icoll=!!(state.certCollapse||{})["__indiv__"]; blocks+='<div style="margin:20px 0 2px"><h3 class="cert-grp" data-key="__indiv__" data-box="certgrp_indiv" style="cursor:pointer;user-select:none;font-family:\'Sora\';font-size:15px;margin:0"><span class="cert-arrow">'+(_icoll?"▸":"▾")+'</span> Individuals / Public <span class="muted" style="font-weight:400">&middot; '+indiv.length+'</span></h3></div><div class="cert-grp-box" id="certgrp_indiv" style="display:'+(_icoll?"none":"")+'">'+tbl(indiv,false)+'</div>'; }
-    return '<div class="panel"><h2>Certificates</h2>'+_tb+_summary+'<p class="hint">Grouped by <b>L&amp;D / company</b> within the selected cohort; self-pay or overridden students sit under <b>Individuals</b>. <b>Email all to L&amp;D</b> sends a company default certificates in one email with the PDFs attached; overridden students are sent from their own row. Edit wording with <b>Email templates</b>.</p>'+blocks+'</div>';
+    return '<div class="panel"><h2>Certificates</h2>'+_tb+_summary+certCheckSummary(certs,_selCoh)+'<p class="hint">Grouped by <b>L&amp;D / company</b> within the selected cohort; self-pay or overridden students sit under <b>Individuals</b>. <b>Email all to L&amp;D</b> sends a company default certificates in one email with the PDFs attached; overridden students are sent from their own row. Edit wording with <b>Email templates</b>.</p>'+blocks+'</div>';
   }
 
   async function resolveMoodleEmail(cohort, student){

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.60.1">
+<meta name="version" content="1.61.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1963,8 +1963,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     state.certTpl=t;
   }
   function tplSubject(key, ctx){ var t=certTpl()[key]||CERT_TPL_DEFAULT[key]; var out=t.subject||""; Object.keys(ctx).forEach(function(k){ out=out.split("{{"+k+"}}").join(ctx[k]==null?"":String(ctx[k])); }); return out; }
-  function tplBodyHtml(key, ctx, htmlCtx){
-    var t=certTpl()[key]||CERT_TPL_DEFAULT[key];
+  function tplBodyHtml(key, ctx, htmlCtx, tplOverride){
+    var t=(tplOverride&&tplOverride[key])||certTpl()[key]||CERT_TPL_DEFAULT[key];
     var body=String(t.body||"");
     ["figures","glossary"].forEach(function(ph){
       if(!htmlCtx || !htmlCtx[ph] || body.indexOf("{{"+ph+"}}")>=0) return;
@@ -2002,10 +2002,10 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var preTxt=(sp&&sp.pre!=null)?(" For reference, "+your+" Pre-Assessment score was "+sp.pre+"%."):"";
     var li=[];
     li.push(certFigDash(grade)
-      ? "<b>Grade: &#8211;</b> &#8211; the grade is the Post-Assessment score, and it sets the certificate level ("+levels+"). This is an Attended certificate, so no grade is shown."+preTxt
+      ? "<b>Grade: &#8211;</b>. The grade is the Post-Assessment score, and it sets the certificate level ("+levels+"). This is an Attended certificate, so no grade is shown."+preTxt
       : "<b>Grade: "+esc(grade)+(/%$/.test(grade)?"":"%")+"</b> &#8211; "+your+" Post-Assessment score. It sets the certificate level ("+levels+").");
     li.push(certFigDash(up)
-      ? "<b>Uplift: &#8211;</b> &#8211; uplift is the Post-Assessment score minus the Pre-Assessment score, showing how much "+you+" improved during the course. It is shown on graded certificates, once both assessments are done."
+      ? "<b>Uplift: &#8211;</b>. Uplift is the Post-Assessment score minus the Pre-Assessment score, showing how much "+you+" improved during the course. It is shown on graded certificates, once both assessments are done."
       : "<b>Uplift: "+esc(up)+"</b> &#8211; "+your+" Post-Assessment score minus "+their+" Pre-Assessment score: how much "+you+" improved during the course.");
     var split="";
     if(sp && sp.own.n>0 && sp.fund.n>0){
@@ -2030,12 +2030,30 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     li.push("<b>SES: "+esc(ses)+"</b> &#8211; "+sesTxt);
     return "<p style=\"margin:0 0 4px\"><b>About the figures on "+(who==="ld"?"the":"your")+" certificate</b></p><ul style=\"margin:0 0 0 18px;padding:0\">"+li.map(function(x){ return "<li style=\"margin:0 0 6px\">"+x+"</li>"; }).join("")+"</ul>";
   }
-  function certGlossaryHtml(){
+  function certGlossaryHtml(list){
+    var sets={}; (list||[]).forEach(function(c){ sets[c.sesWeights||CORE.SES_WEIGHTS_CURRENT]=1; });
+    var keys=Object.keys(sets); if(!keys.length) keys=[CORE.SES_WEIGHTS_CURRENT];
+    var W=CORE.SES_WEIGHTS[keys[0]]||CORE.SES_WEIGHTS[CORE.SES_WEIGHTS_CURRENT];
+    var sh=certWeightShares([W.lq,W.dur,W.pers,W.teams,W.comp,W.forum].map(function(x){ return Math.round(x*100); }));
     var li=["<b>Grade</b> &#8211; the Post-Assessment score. It sets the level: Master Pass 80% and above, Practitioner 70&#8211;79%, Associate 60&#8211;69%, Attended below 60% or no Post-Assessment (Attended certificates show no grade).",
       "<b>Uplift</b> &#8211; Post-Assessment minus Pre-Assessment score: how much the delegate improved. Shown on graded certificates.",
-      "<b>Completion</b> &#8211; the share of the practice quizzes in the Moodle course the delegate completed, including optional DMBOK Fundamentals quizzes. Not a mark and not attendance.",
-      "<b>SES</b> &#8211; Student Effort Score (0&#8211;100), engagement rather than marks: live-quiz participation (30%), time-on-task (22%) and retries (17%) on the course&#8217;s own quizzes, Teams live-session engagement (13%), practice-quiz completion (10%) and forum activity (8%). Anything not measured is left out and the rest reweighted."];
+      "<b>Completion</b> &#8211; the share of the practice quizzes in the Moodle course the delegate completed. It includes the optional DMBOK Fundamentals quizzes, which cover other subject areas, so it can be low even when every course quiz was done; each delegate&#8217;s split is shown above. Not a mark and not attendance.",
+      "<b>SES</b> &#8211; Student Effort Score (0&#8211;100), engagement rather than marks: live-quiz participation ("+sh[0]+"%), time-on-task ("+sh[1]+"%) and retries ("+sh[2]+"%) on the course&#8217;s own quizzes, Teams live-session engagement ("+sh[3]+"%), practice-quiz completion ("+sh[4]+"%) and forum activity ("+sh[5]+"%). Each delegate&#8217;s own signal scores are shown above. Anything not measured is left out and the rest reweighted."+(keys.length>1?" (Some of these certificates were issued under earlier weights; their SES uses those.)":"")];
     return "<p style=\"margin:0 0 4px\"><b>About the figures on the certificates</b></p><ul style=\"margin:0 0 0 18px;padding:0\">"+li.map(function(x){ return "<li style=\"margin:0 0 6px\">"+x+"</li>"; }).join("")+"</ul>";
+  }
+  // Compact per-delegate breakdown for the L&D bulk email.
+  function certDelegateHtml(c){
+    var sp=certQuizSplit(c), parts=[];
+    if(sp && sp.pre!=null && certFigDash(c.grade)) parts.push("Pre-Assessment "+sp.pre+"%.");
+    if(sp && sp.own.n>0 && sp.fund.n>0) parts.push("Completion: "+(sp.own.done===sp.own.n?"all "+sp.own.n:sp.own.done+" of "+sp.own.n)+" course quizzes and "+sp.fund.done+" of "+sp.fund.n+" optional Fundamentals quizzes ("+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+").");
+    else if(sp && (sp.own.n+sp.fund.n)>0) parts.push("Completion: "+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+" practice quizzes.");
+    var bd=sp&&sp.bd;
+    if(bd){
+      var sig=[["live_quiz","live quiz"],["teams_engagement","Teams"],["quiz_duration","time-on-task"],["quiz_persistence","retries"],["completion_pacing","completion"],["forum_engagement","forum"]], out=[];
+      sig.forEach(function(x){ var v=bd[x[0]]; out.push(x[1]+" "+((v==null||!isFinite(Number(v)))?"not measured":Math.round(Number(v))+"%")); });
+      parts.push("SES signals: "+out.join(", ")+".");
+    }
+    return "<span style=\"font-size:12px;color:#555\">"+certFigLine(c)+(parts.length?"<br>"+parts.join(" "):"")+"</span>";
   }
   function certFigLine(c){ return "Grade "+esc(certFigVal(c.grade))+" &middot; Uplift "+esc(certFigVal(c.uplift))+" &middot; Completion "+esc(certFigVal(c.completion))+" &middot; SES "+esc(certFigVal(c.ses)); }
   function certLinkHtml(c){ var u=certPdfUrl(c)||""; if(!u) return "(no download link yet)"; return '<a href="'+esc(u)+'">'+esc((c.course||"")+" certificate")+'</a>'; }
@@ -2086,6 +2104,11 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       setStatus("Saved.", true); setTimeout(function(){ setStatus("",false); },1500);
     }catch(e){ setStatus("Could not save: "+esc((e&&e.message)||e), true); }
   }
+  function ldBulkParts(list, compName){
+    var listHtml="<ul>"+list.map(function(c){ return "<li style=\"margin:0 0 6px\">"+esc(c.student||"")+" ("+esc(deEntity(c.company||""))+", "+esc(c.level||"")+") - "+certLinkHtml(c)+"<br>"+certDelegateHtml(c)+"</li>"; }).join("")+"</ul>";
+    var ctx={ company:compName, course:(list[0].course||"the course"), count:list.length, trainer:(list[0].trainer||"Howard Diesel") };
+    return { ctx:ctx, html:{ list:listHtml, glossary:certGlossaryHtml(list) } };
+  }
   async function emailLdGroup(email){
     if(!email) return;
     var _selCoh=(document.getElementById("fCohort")||{}).value||"";
@@ -2095,10 +2118,9 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var cc=await getCcList();
     var companies={}; list.forEach(function(c){ (companies[c.company]=companies[c.company]||[]).push(c); });
     var compName=Object.keys(companies).map(function(x){ return deEntity(x); }).join(", ");
-    var listHtml="<ul>"+list.map(function(c){ return "<li>"+esc(c.student||"")+" ("+esc(deEntity(c.company||""))+", "+esc(c.level||"")+") - "+certLinkHtml(c)+"<br><span style=\"font-size:12px;color:#555\">"+certFigLine(c)+"</span></li>"; }).join("")+"</ul>";
-    var ctx={ company:compName, course:(list[0].course||"the course"), count:list.length, trainer:(list[0].trainer||"Howard Diesel") };
-    var subject=tplSubject("ldbulk", ctx);
-    var bodyHtml=tplBodyHtml("ldbulk", ctx, { list:listHtml, glossary:certGlossaryHtml() });
+    var bp=ldBulkParts(list, compName);
+    var subject=tplSubject("ldbulk", bp.ctx);
+    var bodyHtml=tplBodyHtml("ldbulk", bp.ctx, bp.html);
     var res=await certSendBundle(list, email, cc, subject, bodyHtml);
     if(res===true){ await recordCertEmailedBatch(list, "ld"); }
   }
@@ -2110,11 +2132,20 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     dlg.innerHTML='<div style="padding:18px 20px;background:var(--surface);color:var(--ink);border-radius:14px;max-height:86vh;overflow:auto">'+
       '<h3 style="margin:0 0 10px;font-family:\'Sora\'">Certificate email templates</h3>'+
       '<p class="muted" style="font-size:12.5px;margin:0 0 12px">Edit the wording sent from your Modelware mailbox. Placeholders in double braces are filled per send. Saved to <code class="k">certificates/email-templates.json</code>.</p>'+
-      blk("student","To the student","{{student}} {{course}} {{level}} {{link}} {{trainer}}")+
+      blk("student","To the student","{{student}} {{course}} {{level}} {{link}} {{figures}} {{trainer}}")+
       blk("ld","To L&amp;D - one student","{{student}} {{course}} {{level}} {{company}} {{link}} {{figures}} {{trainer}}")+
       blk("ldbulk","To L&amp;D - all of a company","{{company}} {{course}} {{count}} {{list}} {{glossary}} {{trainer}}")+
-      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="btn" id="ctCancel">Close</button><button class="btn primary" id="ctSave">Save templates</button></div></div>';
+      '<div style="border-top:1px solid var(--line);padding-top:10px;margin-top:4px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">Preview</b><select id="ctPrevCert" style="flex:1;min-width:200px">'+certPreviewOptions()+'</select><select id="ctPrevKind"><option value="student">To the student</option><option value="ld">To L&amp;D - one student</option><option value="ldbulk">To L&amp;D - all of a company</option></select><button class="btn" id="ctPrevBtn">Show preview</button></div><p class="muted" style="font-size:12px;margin:6px 0">Shows exactly what would be sent, using the wording above (saved or not) and the real figures for the chosen certificate.</p><div id="ctPrevOut" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;background:#fff;color:#222;display:none;max-height:320px;overflow:auto"></div></div>'+
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" id="ctCancel">Close</button><button class="btn primary" id="ctSave">Save templates</button></div></div>';
     if(dlg.showModal) dlg.showModal(); else dlg.setAttribute("open","");
+    document.getElementById("ctPrevBtn").onclick=function(){
+      function v(id){ var el=document.getElementById(id); return el?el.value:""; }
+      var ov={ student:{subject:v("ct_student_subj"),body:v("ct_student_body")}, ld:{subject:v("ct_ld_subj"),body:v("ct_ld_body")}, ldbulk:{subject:v("ct_ldbulk_subj"),body:v("ct_ldbulk_body")} };
+      var tok=v("ctPrevCert"), kind=v("ctPrevKind"), out=document.getElementById("ctPrevOut");
+      var c=(state.certs||[]).filter(function(x){ return x.token===tok; })[0];
+      if(!c){ out.style.display="block"; out.innerHTML="Choose a certificate first."; return; }
+      out.innerHTML=certPreviewHtml(c, kind, ov); out.style.display="block";
+    };
     document.getElementById("ctCancel").onclick=function(){ dlg.close(); };
     document.getElementById("ctSave").onclick=async function(){
       function v(id){ var el=document.getElementById(id); return el?el.value:""; }
@@ -2124,6 +2155,28 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       try{ var cur=await ghGet(DATA_PREFIX+"certificates/email-templates.json").catch(function(){ return {sha:null}; }); await ghPut(DATA_PREFIX+"certificates/email-templates.json", nt, cur&&cur.sha, "Certificates: update email templates"); setStatus("Templates saved.", true); setTimeout(function(){ setStatus("",false); },2500); }
       catch(e){ setStatus("Could not save templates: "+esc((e&&e.message)||e), true); }
     };
+  }
+  function certPreviewOptions(){
+    var sel=(document.getElementById("fCohort")||{}).value||"";
+    var list=(state.certs||[]).filter(function(c){ return c.token && (!sel||c.cohort===sel); });
+    if(!list.length) return '<option value="">No certificates loaded</option>';
+    return list.map(function(c){ return '<option value="'+esc(c.token)+'">'+esc((c.student||"")+" - "+(c.cohort||"")+" ("+(c.level||"")+")")+'</option>'; }).join("");
+  }
+  function certPreviewHtml(c, kind, ov){
+    var subject, body;
+    if(kind==="ldbulk"){
+      var comp=(c.company||"").trim();
+      var list=(state.certs||[]).filter(function(x){ return x.cohort===c.cohort && (x.company||"").trim()===comp && (x.sendTo==null||x.sendTo==="ld"); });
+      if(!list.length) list=[c];
+      var bp=ldBulkParts(list, deEntity(comp));
+      var t=(ov&&ov.ldbulk)||certTpl().ldbulk; subject=String(t.subject||""); Object.keys(bp.ctx).forEach(function(k){ subject=subject.split("{{"+k+"}}").join(String(bp.ctx[k]==null?"":bp.ctx[k])); });
+      body=tplBodyHtml("ldbulk", bp.ctx, bp.html, ov);
+    } else {
+      var ctx={ student:c.student||'', course:c.course||'your course', level:c.level||'', company:c.company||'', trainer:c.trainer||'Howard Diesel' };
+      var t2=(ov&&ov[kind])||certTpl()[kind]; subject=String(t2.subject||""); Object.keys(ctx).forEach(function(k){ subject=subject.split("{{"+k+"}}").join(String(ctx[k])); });
+      body=tplBodyHtml(kind, ctx, { link:certLinkHtml(c), figures:certFiguresHtml(c, kind==="ld"?"ld":"student") }, ov);
+    }
+    return '<div style="font-size:12px;color:#666;margin-bottom:6px"><b>Subject:</b> '+esc(subject)+'</div>'+body;
   }
   function ldEmailSync(company, cohort){
     if(!company) return "";

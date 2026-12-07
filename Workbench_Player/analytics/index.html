@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.57.1">
+<meta name="version" content="1.58.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -1969,7 +1969,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var st=certSnapFind(idx, c.student); if(!st) return null;
     var own={n:0,done:0}, fund={n:0,done:0};
     (st.quizzes||[]).forEach(function(q){ var g=DMBOK_FUND_RE.test(q.name||"")?fund:own; g.n++; if(q.graded) g.done++; });
-    return { own:own, fund:fund, pre:(st.preAvg==null?null:Math.round(st.preAvg)) };
+    var sr=idx.ses?idx.ses[st.id]:null;
+    return { own:own, fund:fund, pre:(st.preAvg==null?null:Math.round(st.preAvg)), bd:(sr&&sr.breakdown)||null };
   }
   function certFigVal(v){ v=(v==null||v==="")?"–":String(v); return v; }
   function certFigDash(v){ v=certFigVal(v); return v==="–"||v==="-"; }
@@ -1987,12 +1988,24 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       : "<b>Uplift: "+esc(up)+"</b> &#8211; "+your+" Post-Assessment score minus "+their+" Pre-Assessment score: how much "+you+" improved during the course.");
     var split="";
     if(sp && sp.own.n>0 && sp.fund.n>0){
-      var You=(who==="ld")?nm:"You", ownTxt=(sp.own.done===sp.own.n)?("all "+sp.own.n):(sp.own.done+" of the "+sp.own.n);
-      split=" "+You+" completed "+ownTxt+" of the course&#8217;s own practice quizzes and "+sp.fund.done+" of the "+sp.fund.n+" optional DMBOK Fundamentals quizzes, "+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+" in total.";
+      var You=(who==="ld")?nm:"You", ownTxt=(sp.own.done===sp.own.n)?("all "+sp.own.n+" of the course&#8217;s own practice quizzes"):(sp.own.done+" of the course&#8217;s own "+sp.own.n+" practice quizzes");
+      split=" "+You+" completed "+ownTxt+" and "+sp.fund.done+" of the "+sp.fund.n+" optional DMBOK Fundamentals quizzes, "+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+" in total.";
     }
     else if(sp && (sp.own.n+sp.fund.n)>0) split=" ("+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)+" quizzes.)";
-    li.push("<b>Completion: "+esc(comp)+"</b> &#8211; the share of the practice quizzes in the Moodle course that "+you+" completed. It is not a mark and not attendance."+split);
-    li.push("<b>SES: "+esc(ses)+"</b> &#8211; the Student Effort Score (0&#8211;100) measures engagement, not marks. It blends live-quiz participation in class (35%), time-on-task (25%) and retries (20%) on the course&#8217;s own quizzes, Teams live-session engagement (15%), practice-quiz completion (12%) and forum activity (8%). Anything we could not measure is left out and the rest are reweighted.");
+    var compN=(sp&&(sp.own.n+sp.fund.n)>0&&!(sp.own.n>0&&sp.fund.n>0))?(": "+(sp.own.done+sp.fund.done)+" of "+(sp.own.n+sp.fund.n)):"";
+    var fundNote=(sp&&sp.own.n>0&&sp.fund.n>0&&sp.own.done>0&&sp.fund.done<sp.fund.n)?" The optional Fundamentals quizzes cover other DMBOK subject areas, so skipping them brings the overall percentage down.":"";
+    li.push("<b>Completion: "+esc(comp)+"</b> &#8211; the share of the course&#8217;s practice quizzes that "+you+" completed"+compN+"."+(compN?"":split)+fundNote+" It is not a mark and not attendance.");
+    var bd=sp&&sp.bd, sesTxt;
+    if(bd){
+      var sig=[["live_quiz","live-quiz participation in class",35],["teams_engagement","Teams live-session engagement",15],["quiz_duration","time spent working through the course&#8217;s own quizzes",25],["quiz_persistence","retries on those quizzes",20],["completion_pacing","practice-quiz completion",12],["forum_engagement","forum activity",8]];
+      var have=[], miss=[], wts=[];
+      sig.forEach(function(x){ var v=bd[x[0]]; if(v==null||!isFinite(Number(v))) miss.push(x[1]); else { have.push(x[1]+" ("+(have.length?"":(who==="ld"?nm+"&#8217;s":"yours")+": ")+Math.round(Number(v))+"%)"); wts.push(x[2]); } });
+      var andJ=function(a){ return a.length>1?a.slice(0,-1).join(", ")+" and "+a[a.length-1]:a.join(""); };
+      sesTxt="the Student Effort Score (0&#8211;100) measures engagement, not marks. It combines "+andJ(have)+". The SES is a weighted average of these, with weights "+andJ(wts.map(String))+" in that order, scaled to add up to 100."+(miss.length?(" We could not measure "+miss.join(" or ")+", so "+(miss.length>1?"they are":"it is")+" left out."):"");
+    } else {
+      sesTxt="the Student Effort Score (0&#8211;100) measures engagement, not marks. It blends live-quiz participation in class (35%), time-on-task (25%) and retries (20%) on the course&#8217;s own quizzes, Teams live-session engagement (15%), practice-quiz completion (12%) and forum activity (8%). Anything we could not measure is left out and the rest are reweighted.";
+    }
+    li.push("<b>SES: "+esc(ses)+"</b> &#8211; "+sesTxt);
     return "<p style=\"margin:0 0 4px\"><b>About the figures on "+(who==="ld"?"the":"your")+" certificate</b></p><ul style=\"margin:0 0 0 18px;padding:0\">"+li.map(function(x){ return "<li style=\"margin:0 0 6px\">"+x+"</li>"; }).join("")+"</ul>";
   }
   function certGlossaryHtml(){

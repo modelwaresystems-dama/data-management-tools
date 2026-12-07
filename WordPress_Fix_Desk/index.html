@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.6.3">
+<meta name="version" content="1.7.0">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -214,6 +214,7 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
         <li><b>Captions and headings</b> (batches A and B): each "Figure N" caption line under a slide becomes that image's alt text and its real caption, and headings that skip a level move up one. No new words are written, so a whole batch can be approved at once with <b>Approve batch</b>.</li>
         <li><b>Batches</b>: pick a batch in the batch filter, click <b>Approve batch</b> (approves every fix in the filter that is ready), then <b>Apply all approved</b>. Applies run one post every 1.5 seconds and save progress every 20 fixes.</li>
         <li><b>Answer block</b>: adds a short direct-answer block (a 2&ndash;3 sentence answer plus key points) at the top of a post. This is the fix for ChatFeatured's "Poor answer format". Claude drafts these through the voice and fact checks; the content approver approves them here.</li>
+        <li><b>Direct-answer openers</b> (batch F): the first sentence under a heading that narrates the webinar ("Howard explained that...") is replaced by a sentence that states the point directly. Each fix lists Was/Now pairs you can edit. Undo restores the whole post as it was.</li>
         <li><b>Manual</b>: needs a person in WordPress admin (for example page-builder content or a plugin setting). The desk tells you exactly where.</li>
       </ul>
       <p><b>Safety.</b> Nothing is written to the website without an Apply click. Posts are never deleted. WordPress also keeps its own revision history for post content.</p>
@@ -235,7 +236,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const nowIso=()=>new Date().toISOString();
 function flash(m,err){const b=$('statusbar');b.textContent=m;b.className='show'+(err?' err':'');clearTimeout(b._t);b._t=setTimeout(()=>b.className='',4500);}
 const S={plan:null,log:null,recs:null,who:'',wpUser:null,dirty:false,live:(()=>{try{return JSON.parse(localStorage.getItem('wpfix.live')||'{}')}catch(e){return {}}})()};
-const TYPES={verify_live:'Verify live',seo_meta:'SEO title / meta description',term_description:'Category text',redirect:'Redirect (301)',restore_post:'Restore post',answer_block:'Answer block',content_fix:'Captions and headings',manual:'Manual'};
+const TYPES={verify_live:'Verify live',seo_meta:'SEO title / meta description',term_description:'Category text',redirect:'Redirect (301)',restore_post:'Restore post',answer_block:'Answer block',content_fix:'Captions and headings',lead_rewrite:'Direct-answer openers',manual:'Manual'};
 const LANES={'0':'0 Stale (re-audit resolved)',A:'A Captions to alt text',B:'B Headings and acronyms',C:'C Drafted answer',D:'D Course at a glance',E:'E Short by design'};
 
 /* ---------- content transforms (lanes A and B): reuse words already on the page, add nothing new ---------- */
@@ -425,11 +426,22 @@ async function checkLive(it){
       if(!wpOK()){out.text='Connect WordPress to read the post content.';out.error=true;}
       else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?context=edit&_fields=content,title,modified');
         const x=contentFix(t.content.raw||'',(it.proposed||{}).ops);out.text='Would apply: '+cfText(x.c)+'. Post "'+t.title.raw+'", last modified '+t.modified+'.';out.changes=x.c;}
+    }else if(it.type==='lead_rewrite'){
+      if(!wpOK()){out.text='Connect WordPress to read the post content.';out.error=true;}
+      else{const pt=(it.target&&it.target.postType)||'posts';const t=await wp('wp/v2/'+pt+'/'+it.target.objectId+'?context=edit&_fields=content,title,modified');
+        const x=leadRewrite(t.content.raw||'',(it.proposed||{}).rewritesText);out.text='Found '+x.done+' of '+x.total+' opening sentences to rewrite'+(x.missed.length?' (not found, already changed?: '+x.missed.join(' | ')+')':'')+'. Post "'+t.title.raw+'", last modified '+t.modified+'.';}
     }else out.text='Manual fix: check it in WordPress admin.';
   }catch(e){out.text='Check failed: '+e.message;out.error=true;}
   S.live[it.id]=out;try{localStorage.setItem('wpfix.live',JSON.stringify(S.live))}catch(e){}
   if(!out.error){it.liveCheck={at:out.at,text:out.text,by:(S.wpUser&&S.wpUser.name)||S.who||''};}return out;
 }
+
+/* ---------- direct-answer openers (lane F) ---------- */
+function parseRw(text){return String(text||'').split(/\n\s*\n/).map(b=>{const w=(b.match(/^\s*Was:\s*([\s\S]*?)\s*(?:\n\s*Now:|$)/)||[])[1]||'';const n=(b.match(/\n\s*Now:\s*([\s\S]*)$/)||[])[1]||'';return {from:w.trim(),to:n.trim()};}).filter(r=>r.from&&r.to);}
+function rwPattern(from){let x='';for(const ch of from){if(/['’‘]/.test(ch))x+="(?:['’‘]|&#8217;|&#8216;|&rsquo;|&lsquo;)";else if(/["“”]/.test(ch))x+='(?:["“”]|&#8220;|&#8221;|&quot;|&ldquo;|&rdquo;)';else if(/[–—]/.test(ch))x+='(?:[–—]|&#8211;|&#8212;|&ndash;|&mdash;)';else if(ch==='&')x+='(?:&|&amp;)';else if(/\s/.test(ch))x+='\\s+';else x+=ch.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');}return new RegExp(x.replace(/(\\s\+)+/g,'\\s+'));}
+function leadRewrite(raw,text){const rws=parseRw(text);let out=raw,done=0,missed=[];
+  for(const r of rws){const m=out.match(rwPattern(r.from));if(!m){missed.push(r.from.slice(0,60));continue;}out=out.slice(0,m.index)+r.to.replace(/&(?!amp;|#\d+;|[a-z]+;)/g,'&amp;')+out.slice(m.index+m[0].length);done++;}
+  return {raw:out,done,missed,total:rws.length};}
 
 /* ---------- apply / undo ---------- */
 async function applyItem(it){
@@ -465,6 +477,11 @@ async function applyItem(it){
       if(x.raw===raw){summary='Nothing to change on '+(t.postType||'post')+' '+t.objectId+' ('+cfText(x.c)+')';before=after='(unchanged)';break;}
       await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});before='('+raw.length+' characters, kept in the log for undo)';after=cfText(x.c);
       undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary=cfText(x.c)+' on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId;break;}
+    case 'lead_rewrite':{const pt=t.postType||'posts';const cur=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=edit&_fields=content');const raw=cur.content.raw||'';
+      const x=leadRewrite(raw,(it.proposed||{}).rewritesText);
+      if(!x.done)throw new Error('None of the '+x.total+' opening sentences were found on the live post (already changed?)');
+      await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});before='('+raw.length+' characters, kept in the log for undo)';after=x.done+' of '+x.total+' openers rewritten'+(x.missed.length?'; not found: '+x.missed.join(' | '):'');
+      undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary=x.done+' section openers rewritten on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId;break;}
     default:throw new Error('MANUAL');
   }
   return {before,after,undo,summary};
@@ -543,13 +560,14 @@ function fieldFor(it){
     case 'redirect':return '<div class="k">Redirect to</div><div>'+inp('to',p.to)+'</div>';
     case 'answer_block':return '<div class="k">Answer block (HTML)</div><div>'+ta('html',p.html,110)+'<div class="preview" style="margin-top:6px">'+(p.html||'<span class="mut">empty</span>')+'</div></div>';
     case 'content_fix':return '<div class="k">What changes</div><div>Each <b>Figure N</b> caption line under a slide becomes that image\'s alt text and its real caption; headings that skip a level (H2 then H4) move up one level. No new words are written. <b>Check live</b> shows the counts for this page.</div>';
+    case 'lead_rewrite':return '<div class="k">Section openers</div><div><div class="small mut" style="margin-bottom:4px">Each pair replaces the first sentence under a heading. <b>Was</b> is the live text (narrated, e.g. "Howard explained that..."); <b>Now</b> states the point directly. Edit any <b>Now</b> line before approving; delete a pair to leave that sentence as it is.</div>'+ta('rewritesText',p.rewritesText,260)+'</div>';
     case 'manual':return '<div class="k">What to do</div><div class="headline" style="font-size:.95rem">'+esc(p.instructions||'')+'</div>';
     default:return '';
   }
 }
 function planFiltered(){const fs=$('pStatus').value,ft=$('pType').value,fl=$('pLane').value,q=$('pText').value.toLowerCase();
   return S.plan.items.filter(it=>(fs==='open'?!['applied','skipped'].includes(it.status):(!fs||it.status===fs))&&(!ft||it.type===ft)&&(!fl||(it.lanes||[it.lane]).includes(fl))&&(!q||JSON.stringify(it).toLowerCase().includes(q)));}
-const readyToApply=it=>it.type==='content_fix'||it.type==='verify_live'||(it.type==='answer_block'&&it.proposed&&it.proposed.html)||(it.type==='seo_meta'&&it.proposed&&(it.proposed.title||it.proposed.description||it.proposed.robots))||(it.type==='term_description'&&it.proposed&&it.proposed.description)||(it.type==='redirect'&&it.proposed&&it.proposed.to);
+const readyToApply=it=>it.type==='content_fix'||(it.type==='lead_rewrite'&&it.proposed&&it.proposed.rewritesText)||it.type==='verify_live'||(it.type==='answer_block'&&it.proposed&&it.proposed.html)||(it.type==='seo_meta'&&it.proposed&&(it.proposed.title||it.proposed.description||it.proposed.robots))||(it.type==='term_description'&&it.proposed&&it.proposed.description)||(it.type==='redirect'&&it.proposed&&it.proposed.to);
 function renderPlan(){
   if(!S.plan)return;
   const its=planFiltered();

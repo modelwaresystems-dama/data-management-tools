@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.7.1">
+<meta name="version" content="1.8.0">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -212,7 +212,7 @@ code{background:#eef2ef;border-radius:4px;padding:0 4px;font-size:.85em}
         <li><b>Redirect (301)</b>: for a URL that belongs to a post you are retiring, sets Rank Math's redirect on that post. For a URL with no post behind it, the desk gives you the exact rule to paste in Rank Math &rarr; Redirections, or uses the Redirection plugin if it is installed.</li>
         <li><b>Restore post</b>: publishes a post that was moved to draft or trash.</li>
         <li><b>Captions and headings</b> (batches A and B): each "Figure N" caption line under a slide becomes that image's alt text and its real caption, and headings that skip a level move up one. No new words are written, so a whole batch can be approved at once with <b>Approve batch</b>.</li>
-        <li><b>Batches</b>: pick a batch in the batch filter, click <b>Approve batch</b> (approves every fix in the filter that is ready), then <b>Apply all approved</b>. Applies run one post every 1.5 seconds and save progress every 20 fixes.</li>
+        <li><b>Batches</b>: pick a batch in the batch filter, click <b>Approve batch</b> (approves every fix in the filter that is ready), then <b>Apply all approved</b>. Applies run one post every 1.5 seconds and save progress every 20 fixes. A progress panel shows which fix is running, how many are done, time left, and a <b>Stop after this one</b> button.</li>
         <li><b>Answer block</b>: adds a short direct-answer block (a 2&ndash;3 sentence answer plus key points) at the top of a post. This is the fix for ChatFeatured's "Poor answer format". Claude drafts these through the voice and fact checks; the content approver approves them here.</li>
         <li><b>Direct-answer openers</b> (batch F): the first sentence under a heading that narrates the webinar ("Howard explained that...") is replaced by a sentence that states the point directly. Each fix lists Was/Now pairs you can edit. Undo restores the whole post as it was.</li>
         <li><b>Manual</b>: needs a person in WordPress admin (for example page-builder content or a plugin setting). The desk tells you exactly where.</li>
@@ -523,20 +523,40 @@ async function closeTasks(taskIds,note){
     (t.history=t.history||[]).push({at:nowIso(),by:(S.wpUser&&S.wpUser.name)||S.who||'Fix Desk',event:(more?'Partly fixed in WordPress Fix Desk (more fixes still to apply): ':'Fixed in WordPress Fix Desk: ')+note});n++;}}
   if(n){tasks.updatedAt=nowIso();await ghPut('tasks.json',JSON.stringify(tasks,null,1),'WordPress Fix Desk: close '+taskIds.join(', '));}
 }
+/* ---------- apply progress panel ---------- */
+function progShow(){let el=$('applyProg');if(!el){el=document.createElement('div');el.id='applyProg';
+  el.style.cssText='position:sticky;top:0;z-index:50;background:#fff;border:2px solid #1f6f4a;border-radius:10px;padding:10px 14px;margin:10px 0;box-shadow:0 4px 14px rgba(0,0,0,.12)';
+  el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b id="apTitle">Applying fixes</b><button id="apStop" title="Finish the current fix, then stop and save">Stop after this one</button></div>'+
+   '<div style="background:#e8efe9;border-radius:6px;height:12px;margin:8px 0;overflow:hidden"><div id="apBar" style="background:#1f6f4a;height:100%;width:0;transition:width .3s"></div></div>'+
+   '<div id="apNow" class="small"></div><div id="apStats" class="small mut" style="margin-top:4px"></div>';
+  const pl=$('planList');pl.parentNode.insertBefore(el,pl);$('apStop').onclick=()=>{S.stopApply=true;$('apStop').disabled=true;$('apStop').textContent='Stopping after this fix…';};}
+  el.style.display='';return el;}
+function progSet(o){progShow();if(o.title!==undefined)$('apTitle').textContent=o.title;if(o.pct!==undefined)$('apBar').style.width=Math.max(0,Math.min(100,o.pct))+'%';
+  if(o.now!==undefined)$('apNow').innerHTML=o.now;if(o.stats!==undefined)$('apStats').innerHTML=o.stats;if(o.done){$('apStop').style.display='none';}}
+const fmtDur=s=>s<60?Math.round(s)+' s':Math.floor(s/60)+' min '+Math.round(s%60)+' s';
+
 async function runApply(items){
   if(!wpOK()){flash('Connect WordPress first',true);$('wpCard').style.display='';return;}
   if(!ghOK()){flash('Connect GitHub first',true);return;}
   if(!items.length){flash('Nothing approved to apply',true);return;}
   if(!confirm('Apply '+items.length+' fix'+(items.length>1?'es':'')+' to '+WP.site()+'?'))return;
-  let ok=0,bad=0,man=0;
+  let ok=0,bad=0,man=0;S.stopApply=false;S.applying=true;const t0=Date.now();
+  window.onbeforeunload=()=>S.applying?'Fixes are still being applied. Leave anyway?':undefined;
+  progSet({title:'Applying '+items.length+' fix'+(items.length>1?'es':''),pct:0,now:'Checking that the plan has not changed since you opened this page…',stats:''});
+  $('apStop').style.display='';$('apStop').disabled=false;$('apStop').textContent='Stop after this one';
   /* stale-plan guard: re-read the plan from GitHub so a tab opened before a redraft or another apply can't push old text */
-  let fresh=null;try{fresh=await ghJson('wpfix/plan.json');}catch(e){flash('Could not re-read the plan from GitHub: '+e.message,true);return;}
+  let fresh=null;try{fresh=await ghJson('wpfix/plan.json');}catch(e){S.applying=false;window.onbeforeunload=null;progSet({done:true,title:'Not started',now:'Could not re-read the plan from GitHub: '+esc(e.message)});flash('Could not re-read the plan from GitHub: '+e.message,true);return;}
   const fmap=new Map(((fresh&&fresh.items)||[]).map(x=>[x.id,x]));const stale=[];
   items=items.filter(it=>{const f=fmap.get(it.id);if(!f)return true;
     const changed=JSON.stringify(f.proposed||{})!==JSON.stringify(it.proposed||{})||(f.appliedAt||'')!==(it.appliedAt||'')||(f.status==='applied'&&it.status!=='applied');
     if(changed){stale.push(it.id);Object.assign(it,f);}return !changed;});
-  if(stale.length){renderPlan();flash('Not applied: '+stale.join(', ')+' changed since you opened this page (redrafted or already applied). The card now shows the latest version; check it and apply again.',true);if(!items.length)return;}
+  if(stale.length){renderPlan();flash('Not applied: '+stale.join(', ')+' changed since you opened this page (redrafted or already applied). The card now shows the latest version; check it and apply again.',true);if(!items.length){S.applying=false;window.onbeforeunload=null;progSet({done:true,title:'Nothing applied',now:'All selected fixes changed since you opened this page. Check the cards and apply again.'});return;}}
+  const total=items.length;let k=0;
   for(const it of items){
+    if(S.stopApply){break;}
+    k++;const el=(Date.now()-t0)/1000,left=k>1?el/(k-1)*(total-k+1):total*3;
+    progSet({pct:(k-1)/total*100,now:'<b>'+k+' of '+total+':</b> '+esc(TYPES[it.type]||it.type)+' on <a href="'+esc(it.url||'')+'" target="_blank">'+esc((it.url||'').replace(/^https?:\/\/[^\/]+/,'')||it.id)+'</a> <span class="mut">('+esc(it.id)+')</span>',
+      stats:'Done so far: <b>'+ok+'</b> applied'+(man?', '+man+' manual':'')+(bad?', <span style="color:#b42318">'+bad+' failed</span>':'')+' &middot; elapsed '+fmtDur(el)+' &middot; about '+fmtDur(left)+' left'});
     try{const r=await applyItem(it);
       it.status='applied';it.appliedAt=nowIso();it.appliedBy=(S.wpUser&&S.wpUser.name)||S.who;it.result=r.summary;it.reaudit=true;
       const lid='L-'+Date.now()+'-'+it.id;
@@ -552,10 +572,14 @@ async function runApply(items){
     renderPlan();
     // one post every 1.5 seconds keeps Wordfence calm; save progress every 20 fixes so a closed tab loses little
     if(items.length>1)await new Promise(r=>setTimeout(r,1500));
-    if((ok+bad+man)%20===0){try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
+    if((ok+bad+man)%20===0){progSet({now:'Saving progress to GitHub ('+(ok+bad+man)+' done)…'});try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
   }
+  progSet({pct:100,now:'Saving the plan and change log to GitHub…'});
   try{await saveLog();}catch(e){flash('Log save failed: '+e.message,true);}
   await savePlan('applied '+ok+' fix(es)');
+  S.applying=false;window.onbeforeunload=null;const stopped=S.stopApply&&(ok+bad+man)<total;
+  progSet({done:true,title:(stopped?'Stopped':'Finished')+' in '+fmtDur((Date.now()-t0)/1000),pct:(ok+bad+man)/total*100,
+    now:'<b>'+ok+'</b> applied'+(man?', '+man+' need a manual step':'')+(bad?', <span style="color:#b42318">'+bad+' failed (red cards below)</span>':'')+(stopped?', '+(total-ok-bad-man)+' not started (still approved: click Apply all approved to continue)':'')+'. Saved to GitHub.',stats:''});
   flash(ok+' applied'+(man?', '+man+' need a manual step':'')+(bad?', '+bad+' failed (see the red cards)':''),bad>0);renderAll();
 }
 

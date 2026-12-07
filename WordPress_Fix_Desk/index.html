@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.7.0">
+<meta name="version" content="1.7.1">
 <meta name="mw-asset" content="true">
 <meta name="build-date" content="2026-12-07">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -293,8 +293,14 @@ const ghOK=()=>!!(GH.pat()&&GH.owner()&&GH.repo());
 const ghH=()=>({'Authorization':'Bearer '+GH.pat(),'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
 const b64=x=>btoa(unescape(encodeURIComponent(x)));
 const ghUrl=p=>'https://api.github.com/repos/'+GH.owner()+'/'+GH.repo()+'/contents/'+GH.dir()+'/'+p;
-async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});
-  if(!r.ok)return null;const j=await r.json();return JSON.parse(decodeURIComponent(escape(atob(String(j.content).replace(/\s/g,'')))));}
+/* Read a JSON file from the repo. Uses the raw media type, because the normal contents API sends NO content for files over 1 MB
+   (v1.7.0 failed with "Unexpected end of JSON input" once wpfix/log.json grew past 1 MB). Missing file = null; other problems name the file. */
+async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:Object.assign(ghH(),{'Accept':'application/vnd.github.raw+json'}),cache:'no-store'});
+  if(r.status===404)return null;
+  if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(GH.dir()+'/'+p+' could not be read: '+(j.message||('HTTP '+r.status)));}
+  const txt=await r.text();
+  if(!txt.trim()){console.warn('Fix Desk: '+p+' is empty');throw new Error(GH.dir()+'/'+p+' is empty in GitHub. Nothing was changed; restore the file from its git history, then reload.');}
+  try{return JSON.parse(txt);}catch(e){throw new Error(GH.dir()+'/'+p+' is not valid JSON ('+txt.length+' characters, '+e.message+'). Nothing was changed; repair the file, then reload.');}}
 async function ghPut(p,str,msg){const body={message:msg,content:b64(str),branch:GH.branch()};
   const cur=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});if(cur.ok){body.sha=(await cur.json()).sha;}
   const r=await fetch(ghUrl(p),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;}
@@ -491,7 +497,8 @@ async function undoEntry(e){
   if(u.kind==='term_description')await wp('wp/v2/categories/'+u.objectId,{method:'POST',body:{description:u.value}});
   else if(u.kind==='seo_meta')await wp('rankmath/v1/updateMeta',{method:'POST',body:{objectType:u.objectType,objectID:u.objectId,meta:u.meta}});
   else if(u.kind==='status')await wp('wp/v2/'+u.postType+'/'+u.objectId,{method:'POST',body:{status:u.value}});
-  else if(u.kind==='content')await wp('wp/v2/'+u.postType+'/'+u.objectId,{method:'POST',body:{content:u.value}});
+  else if(u.kind==='content'){let v=u.value;if(v==null&&u.valueFile){const f=await ghJson('wpfix/'+u.valueFile);v=f&&f.value;}
+    if(typeof v!=='string')throw new Error('The saved copy of the page for this undo is missing');await wp('wp/v2/'+u.postType+'/'+u.objectId,{method:'POST',body:{content:v}});}
   else if(u.kind==='rm_redirect')await wp('rankmath/v1/updateRedirection',{method:'POST',body:{objectID:u.objectId,objectType:'post',hasRedirect:false,redirectionType:'301',redirectionID:String((u.response&&(u.response.id||u.response.redirectionID))||'')}});
 }
 
@@ -532,7 +539,12 @@ async function runApply(items){
   for(const it of items){
     try{const r=await applyItem(it);
       it.status='applied';it.appliedAt=nowIso();it.appliedBy=(S.wpUser&&S.wpUser.name)||S.who;it.result=r.summary;it.reaudit=true;
-      S.log.entries.unshift({id:'L-'+Date.now()+'-'+it.id,itemId:it.id,at:it.appliedAt,by:it.appliedBy,type:it.type,url:it.url,summary:r.summary,before:r.before,after:r.after,undo:r.undo,issueIds:it.issueIds||[],taskIds:it.taskIds||[]});
+      const lid='L-'+Date.now()+'-'+it.id;
+      /* page bodies for undo go in their own file (wpfix/undo/), so log.json stays small */
+      if(r.undo&&r.undo.kind==='content'&&typeof r.undo.value==='string'){const vf='undo/'+lid+'.json';
+        try{await ghPut('wpfix/'+vf,JSON.stringify({schema:'modelware.wpfix.undo/1',entryId:lid,itemId:it.id,postType:r.undo.postType,objectId:r.undo.objectId,value:r.undo.value}),'WordPress Fix Desk: undo copy '+it.id);
+          r.undo={kind:'content',postType:r.undo.postType,objectId:r.undo.objectId,valueFile:vf,chars:r.undo.value.length};}catch(e){flash('Applied, but saving the undo copy separately failed (kept in the log): '+e.message,true);}}
+      S.log.entries.unshift({id:lid,itemId:it.id,at:it.appliedAt,by:it.appliedBy,type:it.type,url:it.url,summary:r.summary,before:r.before,after:r.after,undo:r.undo,issueIds:it.issueIds||[],taskIds:it.taskIds||[]});
       try{await closeTasks(it.taskIds,r.summary);}catch(e){flash('Applied, but updating tasks failed: '+e.message,true);}
       try{await queueCF(it,'confirm_fix',r.summary);}catch(e){flash('Applied, but queueing the ChatFeatured confirmation failed: '+e.message,true);}
       ok++;

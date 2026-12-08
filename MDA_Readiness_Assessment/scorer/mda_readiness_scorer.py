@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.1.0"
-__updated__ = "2026-12-08 11:05 SAST"
+__version__ = "1.2.0"
+__updated__ = "2026-12-08 14:48 SAST"
 
 import argparse
 import datetime as dt
@@ -563,6 +563,8 @@ def read_mda_pack(wb, include_examples=False):
             if code == "M5" and class_text:
                 text = f"{text} | " + "; ".join(class_text)
             sr = score_requirement(code, text, r["provided"], extra)
+            if code == "D12" and norm(text).strip(" |"):
+                apply_sample_gate(sr, assess_sample(None, None, None, text=text))
             sr["response"] = r["response"]
             sr["evidence"] = r.get("evidence", "")
             reqs.append(sr)
@@ -594,73 +596,220 @@ def mda_level_checks_pack(t):
 
 
 # --------------------------------------------------------------------------
-# Sample usefulness for classification
+# Sample intake gate: Option B minimum acceptance standard (Howard, 2026-12-08)
 # --------------------------------------------------------------------------
+# A sample is accepted for DQ assessment and classification only when every
+# applicable mandatory check passes (non-compensable, no averaging). Preferred:
+# obfuscated real data, or synthetic data generated from and validated against
+# the real source profile. Invented synthetic data supports structural review
+# only. Defects in the data itself are findings, not intake failures.
 SAMPLE_MIN_ROWS = 20
 PLACEHOLDER_VAL = re.compile(r"\b(sample|example|demo|test|dummy|fictitious|fake|lorem|placeholder|xxx+|abc)\b", I)
+REDACT_VAL = re.compile(r"^\s*(\[?redacted\]?|\[?masked\]?|\[?removed\]?|\[?hidden\]?|\*{2,}|x{3,}|#{2,}|-{3,})\s*$", I)
+NRC_VAL = re.compile(r"\b\d{6}/\d{2}/\d\b")
+PHONE_VAL = re.compile(r"^\s*(\+?260|0)[ -]?[79]\d([ -]?\d){7}\s*$")
+EMAIL_VAL = re.compile(r"^\s*" + EMAIL + r"\s*$")
+PROV_FROM_REAL = re.compile(r"synthetic[^.|;]{0,80}\b(generated|derived|based|calibrated|modell?ed|built|trained|fitted)\b[^.|;]{0,30}"
+                            r"\b(from|on|against)\b[^.|;]{0,40}\b(real|production|live|actual|source|existing)\b", I)
+PROV_INVENTED = re.compile(r"synthetic|fictitious|dummy|illustrative|made[- ]up|invented|hand[- ]built|fake", I)
+PROV_OBFUSC = re.compile(r"mask|pseudonym|tokeni[sz]|de-?identif|anonymi[sz]|obfuscat|redact|hash|scrambl|format[- ]preserving|substitut", I)
+PROV_REAL = re.compile(r"\b(real|production|live|actual)\b[^.|;]{0,30}\b(extract|records?|data)\b|\bextract of\b", I)
+SECURE_MODE = re.compile(r"on[- ]site|enclave|secure (assessment|environment|room|facility)|remote (execution|profiling)|"
+                         r"profiling (code|script)|aggregate (outputs?|profiles?) only|cannot (leave|be transferred)", I)
+METHOD_TXT = re.compile(r"tokeni[sz]|pseudonym|format[- ]preserving|deterministic|keyed|hmac|substitut|lookup|date (shift|displacement)", I)
+KEYED_TXT = re.compile(r"\bkey(ed)?\b|salt|hmac|secret", I)
+PROFILE_TXT = re.compile(r"profile (comparison|report|match|preserv)|source[- ]?(vs\.?|versus|to)[- ]?(submission|sample)|"
+                         r"validated against (the )?(real|source|production)|profile[- ]preserv|fidelity (test|report)|"
+                         r"(source|real) (data )?profile", I)
+REMEDIATED_TXT = re.compile(r"\b(cleans(ed|ing)|de-?dup\w*|imput\w*|standardi[sz]ed|corrected|outliers? (removed|capped|excluded)|"
+                            r"invalid (values|records) (removed|fixed|excluded)|nulls? (replaced|filled))\b", I)
+NO_REMEDIATION_TXT = re.compile(r"\bno (cleansing|cleaning|deduplication|imputation|correction)\b|not (been )?(cleansed|cleaned|corrected|deduplicated)|as[- ]is", I)
+RELEASE_TXT = re.compile(r"approv|authori[sz]|release|signed off|sign-off", I)
+GATE_NAMES = {
+    "G02": "scope", "G03": "structure", "G05": "representative", "G06": "reference data", "G07": "no pre-assessment remediation",
+    "G08": "privacy and release authority", "G09": "obfuscation reproducible", "G10": "profile preservation"}
+
+ACCEPT, ESCALATE, STRUCTURAL, RETURN = ("Accept for DQ assessment", "Escalate to secure mode",
+                                        "Structural only", "Return for remediation")
 
 
-def assess_sample(header, data, sens_fields=None, synthetic=False):
-    """Can an assessor classify the dataset from this sample? Returns checks and a verdict."""
+def sample_provenance(text):
+    """Classify where the sample came from, from the submission's own words."""
+    t = text or ""
+    if PROV_FROM_REAL.search(t):
+        return "Synthetic from real data"
+    if PROV_INVENTED.search(t):
+        return "Invented synthetic data"
+    if PROV_OBFUSC.search(t):
+        return "Obfuscated real data"
+    if PROV_REAL.search(t):
+        return "Real data, not stated as masked"
+    return "Not stated"
+
+
+def assess_sample(header, data, sens_fields=None, text=""):
+    """Option B intake gate for one dataset's sample. header/data may be None when the
+    sample is a separate file (MDA Metadata Pack layout): then only the declared checks run."""
     sens_fields = sens_fields or []
-    hdr = [h for h in header if h]
+    text = text or ""
+    prov = sample_provenance(text)
+    synthetic = prov in ("Invented synthetic data", "Synthetic from real data")
+    invented = prov == "Invented synthetic data"
+    has_rows = header is not None
+    hdr = [h for h in (header or []) if h]
     ncol = len(hdr)
-    rows = [r[:ncol] for r in data]
+    rows = [r[:ncol] for r in (data or [])]
     checks = []
 
-    def add(name, ok, detail):
-        checks.append({"check": name, "ok": ok, "detail": detail})
+    def add(gate, name, ok, detail, mandatory=True, na=False):
+        checks.append({"gate": gate, "check": name, "ok": bool(ok), "na": na, "mandatory": mandatory, "detail": detail})
 
-    add("Enough rows to show real value patterns", len(rows) >= SAMPLE_MIN_ROWS,
-        f"{len(rows)} row(s); at least {SAMPLE_MIN_ROWS} needed to see formats, nulls and value spread.")
-    text_cells = [c for r in rows for c in r if c and not re.fullmatch(r"[\d\s.,:/+-]+", c)]
-    ph = [c for c in text_cells if PLACEHOLDER_VAL.search(c)]
-    share = (len(ph) / len(text_cells)) if text_cells else 0
-    add("Values are not placeholders", share < 0.2,
-        f"{len(ph)} of {len(text_cells)} text values are placeholders (e.g. {', '.join(sorted(set(ph))[:3]) or 'none'}).")
-    seq_cols = []
-    for j, h in enumerate(hdr):
-        nums = []
-        for r in rows:
-            v = re.sub(r"\D", "", r[j]) if j < len(r) else ""
-            if v and len(v) >= 4:
-                nums.append(int(v))
-        if len(nums) >= 3 and (all(b - a == 1 for a, b in zip(nums, nums[1:])) or
-                               any(re.fullmatch(r"(\d)\1{3,}\d*", str(n)) for n in nums)):
-            seq_cols.append(h)
-    add("Identifiers are not invented sequences", not seq_cols,
-        ("Sequential or repeated-digit identifiers in: " + ", ".join(seq_cols)) if seq_cols else "No invented sequences found.")
-    const_cols = [h for j, h in enumerate(hdr) if len(rows) >= 3 and len({r[j] for r in rows if j < len(r) and r[j]}) == 1]
-    add("Columns show value variety", len(const_cols) <= max(1, ncol // 4),
-        (f"{len(const_cols)} of {ncol} columns hold a single value: " + ", ".join(const_cols[:6])) if const_cols else "Every column varies.")
-    coded = [h for j, h in enumerate(hdr)
-             if rows and all(re.fullmatch(r"\d{1,2}", r[j]) for r in rows if j < len(r) and r[j])
-             and re.search(r"gender|status|type|sex|marital|scanned|paid|approval|ministry|code", h, I)]
-    add("Coded columns come with their code lists", not coded,
-        ("Bare codes with no code list in the pack: " + ", ".join(coded)) if coded else "No bare codes.")
-    if sens_fields:
-        hl = " ".join(hdr).lower()
-        covered = [f for f, phys in sens_fields
-                   if any(tok and tok.lower() in hl for tok in re.split(r"[/;()]| or ", phys or "") if len(tok.strip()) > 2)]
-        add("Sensitive fields from the catalogue appear in the sample", len(covered) >= len(sens_fields) / 2,
-            f"{len(covered)} of {len(sens_fields)} sensitive catalogue fields appear as sample columns.")
-    fails = [c["check"] for c in checks if not c["ok"]]
-    hard = {"Enough rows to show real value patterns", "Values are not placeholders", "Identifiers are not invented sequences"}
-    if synthetic and (hard & set(fails)):
-        verdict = "Not usable for classification"
-    elif fails:
-        verdict = "Limited"
+    # G05 provenance and representativeness
+    add("G05", "Sample provenance is stated", prov != "Not stated",
+        f"Declared as: {prov}." if prov != "Not stated" else
+        "The submission does not say whether the sample is obfuscated real data, synthetic data from real data, or invented.")
+    add("G05", "Sample is drawn from real data (obfuscated, or synthetic generated from it)", not invented,
+        "Invented synthetic data: acceptable for structural review only. It carries no real distribution, nulls or defects, "
+        "so it cannot support classification or meaningful DQ assessment." if invented else
+        f"{prov}.")
+    if has_rows:
+        add("G05", "Enough rows to show real value patterns", len(rows) >= SAMPLE_MIN_ROWS,
+            f"{len(rows)} row(s); at least {SAMPLE_MIN_ROWS} needed to see formats, nulls and value spread.")
+        text_cells = [c for r in rows for c in r if c and not re.fullmatch(r"[\d\s.,:/+-]+", c)]
+        ph = [c for c in text_cells if PLACEHOLDER_VAL.search(c)]
+        share = (len(ph) / len(text_cells)) if text_cells else 0
+        add("G05", "Values are not placeholders", share < 0.2,
+            f"{len(ph)} of {len(text_cells)} text values are placeholders (e.g. {', '.join(sorted(set(ph))[:3]) or 'none'}).")
+        seq_cols = []
+        for j, h in enumerate(hdr):
+            nums = []
+            for r in rows:
+                v = re.sub(r"\D", "", r[j]) if j < len(r) else ""
+                if v and len(v) >= 4:
+                    nums.append(int(v))
+            if len(nums) >= 3 and (all(b - a == 1 for a, b in zip(nums, nums[1:])) or
+                                   any(re.fullmatch(r"(\d)\1{3,}\d*", str(n)) for n in nums)):
+                seq_cols.append(h)
+        add("G05", "Identifiers are not invented sequences", not seq_cols,
+            ("Sequential or repeated-digit identifiers in: " + ", ".join(seq_cols)) if seq_cols else "No invented sequences found.")
+        # G09/G10 constant substitution destroys uniqueness, format and duplicate behaviour
+        red_cols = []
+        for j, h in enumerate(hdr):
+            vals = [r[j] for r in rows if j < len(r) and r[j]]
+            if vals and sum(1 for v in vals if REDACT_VAL.match(v)) >= 0.8 * len(vals):
+                red_cols.append(h)
+        add("G09", "No field is replaced by one constant (REDACTED, stars)", not red_cols,
+            ("Constant replacement in: " + ", ".join(red_cols) + ". Use a consistent, format-preserving token instead, "
+             "or formally exclude the field from scope.") if red_cols else "No constant replacement found.")
+        const_cols = [h for j, h in enumerate(hdr)
+                      if len(rows) >= 3 and h not in red_cols and len({r[j] for r in rows if j < len(r) and r[j]}) == 1]
+        add("G10", "Columns show value variety", len(const_cols) <= max(1, ncol // 4),
+            (f"{len(const_cols)} of {ncol} columns hold a single value: " + ", ".join(const_cols[:6])) if const_cols else "Every column varies.",
+            mandatory=False)
+        coded = [h for j, h in enumerate(hdr)
+                 if rows and all(re.fullmatch(r"\d{1,2}", r[j]) for r in rows if j < len(r) and r[j])
+                 and re.search(r"gender|status|type|sex|marital|scanned|paid|approval|ministry|code", h, I)]
+        add("G06", "Coded columns come with their code lists", not coded,
+            ("Bare codes with no code list in the pack: " + ", ".join(coded)) if coded else "No bare codes.")
+        if sens_fields:
+            hl = " ".join(hdr).lower()
+            covered = [f for f, phys in sens_fields
+                       if any(tok and tok.lower() in hl for tok in re.split(r"[/;()]| or ", phys or "") if len(tok.strip()) > 2)]
+            add("G03", "Sensitive fields in scope are not deleted from the sample", len(covered) >= len(sens_fields) / 2,
+                f"{len(covered)} of {len(sens_fields)} sensitive catalogue fields appear as sample columns. Field deletion "
+                "fails the gate while the field stays in scope; tokenise it instead.")
+        clear = sorted({k for r in rows for c in r if c for k, p in (("email", EMAIL_VAL), ("phone", PHONE_VAL), ("NRC", NRC_VAL)) if p.search(c)})
+        if synthetic:
+            add("G08", "No clear direct identifiers without release authority", True, "Not applicable: synthetic values.", na=True)
+        else:
+            add("G08", "No clear direct identifiers without release authority", not clear or bool(RELEASE_TXT.search(text)),
+                ("Clear " + ", ".join(clear) + " values in the sample" + (" with release approval stated; confirm the release covers them."
+                 if RELEASE_TXT.search(text) else " and no release authority stated.")) if clear else "No clear emails, phone numbers or NRCs found.")
     else:
-        verdict = "Usable"
-    return {"rows": len(rows), "columns": ncol, "synthetic": bool(synthetic), "checks": checks, "verdict": verdict,
-            "summary": (f"{verdict}: " + ("; ".join(fails) + " failed." if fails else "all checks passed.")) +
-                       (" Synthetic values carry no real distribution, so classification would rest on column names alone." if synthetic else "")}
+        add("G05", "Sample rows checked", True, "Sample is a separate file; row-level checks run when it is received.", mandatory=False, na=True)
+        add("G08", "Release authority for the sample is stated", bool(RELEASE_TXT.search(text)),
+            "Release approval stated." if RELEASE_TXT.search(text) else "No Data Owner release approval stated for the sample.")
+    # G07 no remediation before assessment
+    rem = REMEDIATED_TXT.search(text) if not NO_REMEDIATION_TXT.search(text) else None
+    add("G07", "No cleansing before submission", not rem,
+        f"The submission says the data was changed before assessment ('{rem.group(0)}'). Defects must be left in: they are the findings."
+        if rem else "No cleansing, deduplication or imputation stated. Confirm with the transformation manifest.")
+    # G09 obfuscation method and G10 profile preservation, for anything derived from real data
+    if prov == "Obfuscated real data":
+        method = METHOD_TXT.search(text)
+        hashed = re.search(r"hash", text, I)
+        unkeyed = hashed and not KEYED_TXT.search(text)
+        add("G09", "Obfuscation method is documented and keyed", bool(method or hashed) and not unkeyed,
+            "Unkeyed hashing: identifiers such as TPIN, NRC or member numbers are a small, guessable domain and can be recovered "
+            "by dictionary attack. Use keyed deterministic tokenisation (key held by the MDA, not submitted)." if unkeyed else
+            ("Method stated: " + (method or hashed).group(0) + ".") if (method or hashed) else
+            "Masking is claimed but the method is not stated (deterministic keyed tokens, one-to-one category substitution, "
+            "format-preserving substitution, entity-consistent date shift).")
+    else:
+        add("G09", "Obfuscation method is documented and keyed", True, "Not applicable: " + prov.lower() + ".", na=True)
+    if prov in ("Obfuscated real data", "Synthetic from real data"):
+        add("G10", "Profile preservation is demonstrated", bool(PROFILE_TXT.search(text)),
+            "A source-versus-submission profile comparison is referenced." if PROFILE_TXT.search(text) else
+            "No source-versus-submission profile report. Nulls, distinct counts, duplicates, formats, distributions and "
+            "DQ-rule results must be shown to match the real data within agreed tolerances; an assertion is not enough.")
+    else:
+        add("G10", "Profile preservation is demonstrated", True, "Not applicable: " + prov.lower() + ".", na=True)
+
+    fails = [c for c in checks if c["mandatory"] and not c["ok"]]
+    advisory = [c for c in checks if not c["mandatory"] and not c["ok"]]
+    if invented:
+        verdict = STRUCTURAL
+    elif fails and SECURE_MODE.search(text):
+        verdict = ESCALATE
+    elif fails:
+        verdict = RETURN
+    else:
+        verdict = ACCEPT
+    fail_txt = "; ".join(f"{c['gate']} {c['check']}" for c in fails)
+    summary = verdict + ": " + (fail_txt + " failed." if fails else "every mandatory intake check passed.")
+    if advisory:
+        summary += " Advisory: " + "; ".join(c["check"] for c in advisory) + "."
+    if invented:
+        summary += " Invented synthetic values support structural review only, not classification or DQ assessment."
+    return {"rows": len(rows) if has_rows else None, "columns": ncol if has_rows else None, "synthetic": synthetic,
+            "provenance": prov, "standard": "Option B minimum acceptance standard", "checks": checks,
+            "verdict": verdict, "summary": summary,
+            "failed_gates": sorted({c["gate"] for c in fails})}
 
 
-SAMPLE_ASK = ("Provide a masked extract of real records (at least 100 rows), keeping real formats and value "
-              "distributions, with code lists for coded columns, approved by the Data Owner; or, if no extract "
-              "can leave the MDA, a column profile per field (null %, distinct count, value pattern, min/max) "
-              "run on the real data.")
+SAMPLE_ASK = ("Option B intake standard: provide (a) an obfuscated extract of real records (at least 100 rows, covering the "
+              "periods, categories, valid and defective records in scope), with deterministic keyed tokens for identifiers, "
+              "one-to-one substitution for categories, the obfuscation manifest and a source-versus-submission profile report; "
+              "or (b) synthetic data generated from and validated against the real source profile, with that profile comparison; "
+              "or (c) if no extract can leave the MDA, a secure assessment (on site, enclave, or approved profiling code returning "
+              "aggregate profiles). Include code lists, Data Owner release approval, and confirm no cleansing was done before "
+              "submission. Invented synthetic data is accepted for structural review only.")
+
+GATE_ASKS = {
+    "G03": "Put back the in-scope fields removed from the sample, tokenised rather than deleted.",
+    "G06": "Supply the code lists for the coded columns.",
+    "G07": "Resubmit the data as held: no cleansing, deduplication, imputation or outlier removal before assessment.",
+    "G08": "Supply the Data Owner's release approval for the sample, or protect the clear direct identifiers.",
+    "G09": "Document the obfuscation method (keyed deterministic tokens; key kept by the MDA) and replace constant REDACTED values with consistent tokens.",
+    "G10": "Supply a source-versus-submission profile report (nulls, distinct and duplicate counts, formats, distributions, DQ-rule results).",
+}
+
+
+def apply_sample_gate(sr, sc):
+    """Fold the intake gate into the D12 requirement result."""
+    sr["sample_check"] = sc
+    v = sc["verdict"]
+    if v == ACCEPT:
+        return
+    asks = [SAMPLE_ASK] + [GATE_ASKS[g] for g in sc["failed_gates"] if g in GATE_ASKS]
+    if v == ESCALATE:
+        if sr["result"] == "Met":
+            sr["result"], sr["score"] = "Partial", 1
+        sr["notes"].append("Sample to be assessed in secure mode; the same gate applies there: " + sc["summary"])
+    else:
+        sr["result"], sr["score"] = "Not met", 0
+        sr["notes"].append(("Sample is structural only: " if v == STRUCTURAL else "Sample returned for remediation: ") + sc["summary"])
+    sr["asks"] = list(dict.fromkeys(sr.get("asks", []) + asks)) if v == ESCALATE else asks
 
 
 # --------------------------------------------------------------------------
@@ -774,8 +923,7 @@ def read_data_pack(wb):
                     samples[cur]["data"].append(vals)
             elif not a:
                 pass
-    synthetic_all = bool(ss) and re.search(r"synthetic|fictitious", " ".join(cover_text), I)
-
+    
     for row in rows[1:]:
         ref = norm(row[ref_col])
         if not ref or not any(norm(c) for c in row[1:]):
@@ -787,8 +935,8 @@ def read_data_pack(wb):
         smp = samples.get(ref, {"rows": 0})
         sample_check = None
         if smp.get("rows"):
-            sample_check = assess_sample(smp["header"], smp["data"], f.get("sens_fields"),
-                                         synthetic=bool(synthetic_all) or bool(re.search(r"synthetic|fictitious", get(15), I)))
+            prov_text = " | ".join([get(15)] + [c for c in cover_text if re.search(r"sample|extract|synthetic|mask", c, I)])
+            sample_check = assess_sample(smp["header"], smp["data"], f.get("sens_fields"), text=prov_text)
         extra = {k: f[k] for k in ("fields", "fields_meaning", "fields_type", "fields_key")}
         # a field catalogue with indicative fields and no datatype detail is partial evidence; keep counts honest
         extra["sample_rows"] = smp["rows"]
@@ -844,18 +992,7 @@ def read_data_pack(wb):
             if code == "D3" and sr["result"] == "Partial":
                 sr["notes"].append("This layout carries a priority only; no nomination rationale column.")
             if code == "D12" and sample_check:
-                sr["sample_check"] = sample_check
-                if sample_check["verdict"] == "Not usable for classification":
-                    sr["result"], sr["score"] = "Not met", 0
-                    sr["notes"].append("Sample not usable for classification: " + sample_check["summary"])
-                    sr["asks"] = [SAMPLE_ASK]
-                elif sample_check["verdict"] == "Limited":
-                    if sr["result"] == "Met":
-                        sr["result"], sr["score"] = "Partial", 1
-                    sr["notes"].append("Sample of limited use for classification: " + sample_check["summary"])
-                    sr["asks"].append(SAMPLE_ASK)
-            if code == "D12" and synthetic_all and sr["result"] != "Met":
-                sr["notes"].append("Synthetic sample: structure only; the request allows a substitute with owner approval.")
+                apply_sample_gate(sr, sample_check)
             if code == "C1" and sr["result"] == "Not met" and re.search(r"(privacy|data protection)[^|]*': (Available|Partial)", text, I):
                 sr["result"], sr["score"] = "Partial", 1
                 sr["notes"].append("Privacy / data-protection documents are listed as available or partial, but the DPA duties are not itemised.")
@@ -1042,14 +1179,19 @@ def write_report(res, path):
             srows.append([d["identifier"], d["title"], "No sample", "", "", "", "No sample rows supplied for this dataset."])
             continue
         for c in sc["checks"]:
-            srows.append([d["identifier"], d["title"], sc["verdict"], sc["rows"], c["check"], "Met" if c["ok"] else "Not met", c["detail"]])
+            srows.append([d["identifier"], d["title"], sc["verdict"], sc.get("provenance", ""), sc["rows"] if sc["rows"] is not None else "file",
+                          c.get("gate", ""), c["check"], "Mandatory" if c.get("mandatory", True) else "Advisory",
+                          "N/A" if c.get("na") else ("Pass" if c["ok"] else "Fail"), c["detail"]])
     if srows:
-        wsu = wb.create_sheet("Sample usefulness", 4)
-        _table(wsu, ["Ref", "Dataset", "Verdict", "Rows", "Check", "Result", "Detail"], srows, [12, 34, 24, 6, 44, 9, 80])
+        wsu = wb.create_sheet("Sample intake gate", 4)
+        _table(wsu, ["Ref", "Dataset", "Verdict", "Provenance", "Rows", "Gate", "Check", "Class", "Result", "Detail"], srows,
+               [12, 30, 24, 26, 6, 6, 44, 10, 7, 80])
         for row in wsu.iter_rows(min_row=2, min_col=3, max_col=3):
             for c in row:
-                c.fill = FILL["Not met"] if c.value in ("Not usable for classification", "No sample") else (
-                    FILL["Partial"] if c.value == "Limited" else FILL["Met"])
+                c.fill = FILL["Met"] if c.value == ACCEPT else (FILL["Partial"] if c.value == ESCALATE else FILL["Not met"])
+        for row in wsu.iter_rows(min_row=2, min_col=9, max_col=9):
+            for c in row:
+                c.fill = FILL["Not met"] if c.value == "Fail" else (FILL["Met"] if c.value == "Pass" else FILL.get("N/A", FILL["Met"]))
     if res.get("supporting_docs"):
         wsd = wb.create_sheet("Supporting docs")
         _table(wsd, ["Group", "Document", "Availability", "Notes"],
@@ -1068,9 +1210,14 @@ def write_report(res, path):
         "is Partial or any requirement is short of Met; Ready otherwise.",
         "Blocking: D4, D5, D7, D12, M2, M4 always. C1 when personal/sensitive/health data; C2 when personal/critical/health; "
         "C3 when exchanged over public networks (flags are read from the response).",
-        f"D12 sample usefulness: a sample is tested for at least {SAMPLE_MIN_ROWS} rows, placeholder values, invented sequential "
-        "identifiers, value variety, bare codes without code lists, and coverage of the catalogue's sensitive fields. A synthetic "
-        "sample that fails rows, placeholders or sequences is 'Not usable for classification' and D12 is Not met.",
+        "D12 sample intake gate (Option B minimum acceptance standard): every applicable mandatory check must pass; there is "
+        "no averaging and no conditional acceptance. Provenance is read from the submission: obfuscated real data or synthetic "
+        "data generated from real data are preferred; invented synthetic data is Structural only (D12 Not met). Checks: G05 "
+        f"provenance, at least {SAMPLE_MIN_ROWS} rows, no placeholders, no invented sequences; G09 no constant REDACTED "
+        "replacement, keyed documented method (unkeyed hashing fails); G10 source-versus-submission profile report; G06 code "
+        "lists; G03 no deletion of in-scope fields; G07 no cleansing before submission; G08 release authority for clear "
+        "identifiers. Accept = D12 unchanged; Escalate to secure mode = D12 at most Partial; Structural only or Return for "
+        "remediation = D12 Not met. Defects in the data itself are DQ findings, not intake failures.",
         "C1 uses a derived DPA checklist (registration, record of processing, DPIA, DPO, breach process); the official DPC checklist is pending.",
         "Data Pack (15-requirement) layout: columns are mapped to D/M/C codes (see 'Source / evidence' on Detail). "
         "C1, C2, C4, C5 were not asked in that request, so they draw on the Supporting Docs Tracker and usually become follow-ups.",

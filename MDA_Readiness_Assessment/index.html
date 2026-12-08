@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.5.0">
-<meta name="updated" content="2026-12-08 11:40 SAST">
+<meta name="version" content="3.6.0">
+<meta name="updated" content="2026-12-08 11:45 SAST">
 <title>MDA Readiness Assessment</title>
 <meta name="description" content="Assessor console for the MDA Dataset and Metadata Readiness Assessment, Digital Zambia Acceleration Project. Captures D1-D13 and M1-M10 evidence, computes Ready / Ready-with-gaps / Not-ready / Restricted, and scores the Metadata Fitness-for-Purpose Index (MFPI) with seven dimensions, five non-compensable gates and four fitness bands.">
 <style>
@@ -767,9 +767,10 @@ function renderQuality(){
   const m=curMda(), d=curDs();
   if(!m) return '<div class="empty">Add or select an MDA on the left to begin.</div>';
   if(!d) return `<div class="empty">Select a dataset under <b>${esc(m.name)}</b>, or add one.</div>`;
-  mfpiInit(d); save();
+  mfpiInit(d); autoFillGates(d); save();
   const cfg=getMfpiCfg(); const cq=computeMFPI(d);
   let h=`<div class="card"><div class="readout" id="mfpiReadout" style="border-top:none">${mfpiReadoutInner(d)}</div></div>`;
+  h+=autoScoreCard(d,true);
   h+=metadataFilesBar(d);
 
   // Visual: dimension scores against target
@@ -986,7 +987,7 @@ document.addEventListener('input',e=>{
   else if(t.dataset.lesson!==undefined){ const e=state.lessons&&state.lessons[+t.dataset.lesson]; if(e){ e[t.dataset.lk]=t.value; save(); } }
   else if(t.dataset.cell!==undefined){ const d=curDs(); if(d){ mfpiInit(d); const k=t.dataset.cell; d.mfpi.cells[k]=d.mfpi.cells[k]||{}; d.mfpi.cells[k][t.dataset.ck]=t.value; save();
       if(t.dataset.ck==='num'||t.dataset.ck==='den'){ updateCellRes(t); refreshMfpiReadout(); } } }
-  else if(t.dataset.gate!==undefined){ const d=curDs(); if(d){ mfpiInit(d); d.mfpi.gates[t.dataset.gate]=d.mfpi.gates[t.dataset.gate]||{}; d.mfpi.gates[t.dataset.gate][t.dataset.gk]=t.value; save();
+  else if(t.dataset.gate!==undefined){ const d=curDs(); if(d){ mfpiInit(d); d.mfpi.gates[t.dataset.gate]=d.mfpi.gates[t.dataset.gate]||{}; d.mfpi.gates[t.dataset.gate][t.dataset.gk]=t.value; if(t.dataset.gk==='status') delete d.mfpi.gates[t.dataset.gate].auto; save();
       if(t.dataset.gk==='status'){ t.className='statussel '+(t.value==='Pass'?'present':t.value==='Conditional'?'partial':t.value==='Fail'?'absent':''); refreshMfpiReadout(); } } }
   else if(t.dataset.na!==undefined){ const d=curDs(); if(d){ mfpiInit(d); d.mfpi.na[t.dataset.na]=d.mfpi.na[t.dataset.na]||{}; const v=(t.dataset.nk==='applicable')?t.checked:t.value; d.mfpi.na[t.dataset.na][t.dataset.nk]=v; save();
       if(t.dataset.nk==='applicable'){ renderMain(); } else { refreshMfpiReadout(); } } }
@@ -1340,13 +1341,20 @@ function autoChip(d,code){ const a=d.autoScore&&d.autoScore.results&&d.autoScore
   return '<div class="small" style="padding:4px 2px 0;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><span class="pill '+cls+'" style="padding:1px 8px">Auto: '+esc(a.result)+'</span>'
    +(miss.length?'<span class="muted">missing: '+esc(miss.join('; '))+'</span>':'')
    +((a.asks||[]).length&&a.result!=='Met'?'<span class="muted">· ask: '+esc([...new Set(a.asks)].join(' '))+'</span>':'')+'</div>'; }
-function autoScoreCard(d){ const a=d.autoScore; if(!a) return '';
+// Critical gates pre-filled from the auto-score where the assessor has not set them (Met=Pass, Partial=Conditional, Not met=Fail)
+function autoFillGates(d){ const a=d.autoScore; if(!a||!a.results) return; mfpiInit(d); const rank={'Met':0,'N/A':0,'Partial':1,'Not met':2}, lab=['Pass','Conditional','Fail'];
+  GATES.forEach(g=>{ if(!g.reqs.length) return; const cur=d.mfpi.gates[g.id]||{}; if(cur.status&&!cur.auto) return;
+    const rs=g.reqs.map(c=>a.results[c]).filter(Boolean); if(!rs.length) return; const worst=Math.max(...rs.map(r=>rank[r.result]??2));
+    const miss=[].concat(...g.reqs.map(c=>((a.results[c]||{}).missing||[]).filter(x=>!/\(optional\)/.test(x)).map(x=>c+' '+x)));
+    d.mfpi.gates[g.id]=Object.assign({},cur,{status:lab[worst],auto:true,evidence:'Auto-score v'+a.scorerVersion+': '+g.reqs.map(c=>c+' '+((a.results[c]||{}).result||'-')).join(', ')+(miss.length?'; missing '+miss.join('; '):'')}); }); }
+function autoScoreCard(d,onQuality){ const a=d.autoScore; if(!a) return '';
   const s=a.summary||{}; const fu=Object.keys(a.results||{}).filter(c=>['Partial','Not met'].includes(a.results[c].result));
   return '<div class="card" style="padding:10px 16px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
    +'<b>Auto-score</b><span class="pill '+detClass(s.determination)+'">'+esc(s.determination||'')+'</span><span>'+esc(s.score_pct)+'%</span>'
    +'<span class="small muted">'+esc(a.file)+' · scored '+esc(a.scoredAt)+' · scorer v'+esc(a.scorerVersion)+' · '+fu.length+' follow-up item(s)</span>'
    +'<button class="btn" data-autodl="1" style="margin-left:auto">Download follow-ups (.xlsx)</button></div>'
    +sampleLine(a)
+   +(onQuality?'<div class="small muted" style="margin-top:4px">Critical gates below are pre-filled from the auto-score (Met = Pass, Partial = Conditional, Not met = Fail) until you set them. The 167 MFPI checks are not ticked automatically: they need the assessor\'s judgement on the evidence. Requirement-level results are on the Assessment tab.</div>':'')
    +'<div class="small muted" style="margin-top:4px">'+esc(s.reasons||'')+' Statuses below were pre-filled from the workbook where you had not set them; the assessor confirms each one.</div></div>'; }
 function sampleLine(a){ const sc=a.response&&a.response.sample_check;
   if(!sc) return a.layout==='data_pack'?'<div class="small" style="margin-top:4px"><span class="pill Not-ready" style="padding:1px 8px">Sample: none supplied</span></div>':'';
@@ -1395,6 +1403,7 @@ function applyScore(i,mdaId,overwrite){ const r=_scoreRuns[i]; if(!r||r.error||!
     d.autoScore={file:r.file,scoredAt:stamp,scorerVersion:r.scorer_version,layout:r.layout,summary:sd.summary,results,response:sd};
     if(r.datasets.length===1&&r._sheets){ const entry={id:uid(),name:r.file,kind:'xlsx',at:new Date().toISOString(),sheets:r._sheets};
       if(JSON.stringify(entry).length<=FILE_CAP){ d.files=(d.files||[]).filter(f=>f.name!==r.file); d.files.push(entry); } }
+    autoFillGates(d);
     if(!first) first=d; });
   state.ui.mda=m.id; state.ui.ds=first?first.id:null; state.ui.tab='assessment'; save(); renderSide(); renderMain();
   const b=document.querySelector('[data-scoreapply="'+i+'"]'); if(b){ b.textContent='Added ✓'; b.disabled=true; }

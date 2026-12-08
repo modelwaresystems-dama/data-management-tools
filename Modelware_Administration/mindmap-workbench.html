@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.13.0">
+<meta name="version" content="2.14.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -170,6 +170,17 @@ html.embed .facetbar{display:none !important}
 .rv-st{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:4px;color:#fff}
 .rv-st.accepted{background:#15803D}.rv-st.reworded{background:#B7791F}.rv-st.rejected{background:#B4443E}
 .rv-st.pending{background:#9AA1AC}
+/* ---------- reviewer direction notes (2.14.0) ---------- */
+.rv-dir{margin-top:9px;border:1px solid #E9D8A6;background:#FFFBEF;border-radius:6px;padding:8px 10px}
+.rv-dir > b{display:block;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:#8A6100;margin-bottom:3px}
+.rv-dir .dn{border-left:3px solid #E3B341;padding:3px 0 3px 8px;margin:6px 0}
+.rv-dir .dn p{font-size:12px;line-height:1.55;white-space:pre-wrap;margin:0}
+.rv-dir .dn .m{font-size:10.5px;color:var(--ink-faint);margin-top:2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rv-dir .dn .m button{font-size:10.5px;padding:1px 7px}
+.rv-dir textarea{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;font-size:12px;
+  line-height:1.5;resize:none;overflow:hidden;min-height:48px;margin:6px 0 4px;background:#fff}
+.rv-dir .acts{display:flex;gap:6px;flex-wrap:wrap}
+.rv-dir .acts button{font-size:11px;padding:4px 9px}
 .rv-who{display:flex;gap:6px;align-items:center;margin-bottom:8px;font-size:11px;color:var(--ink-faint)}
 .rv-who input{flex:1 1 auto;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font:inherit;font-size:12px}
 svg#map{width:100%;height:100%;display:block;cursor:grab;background:var(--canvas)}
@@ -474,7 +485,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
       </div>
       <div class="sec" id="pRevSec"><h3>Review comments <span id="pRevCount" style="text-transform:none;letter-spacing:0"></span></h3>
         <div class="rv-tags" id="pRevTags"></div>
-        <div class="rv-who">Responding as <input type="text" id="pRevWho" placeholder="Author name" title="Saved with each Accept, Reword or Reject"></div>
+        <div class="rv-who">Your name <input type="text" id="pRevWho" placeholder="Author or reviewer name" title="Saved with each Accept, Reword or Reject and with each direction note"></div>
         <div id="pRev"></div>
         <div class="rv-new">
           <div class="row">
@@ -1141,12 +1152,17 @@ function commentsOf(id){ return ((view.comments || {})[id] || []); }
 let facetSel = {};
 const FACET_FALLBACK = [{key:"type",label:"Type"},{key:"axis",label:"Axis"},{key:"criterion",label:"Criterion"},
   {key:"severity",label:"Severity"},{key:"priority",label:"Priority"},{key:"agreement",label:"Agreement"},
-  {key:"outcome",label:"Section outcome"},{key:"response",label:"Author response"},{key:"status",label:"Status"}];
+  {key:"outcome",label:"Section outcome"},{key:"response",label:"Author response"},{key:"direction",label:"Direction"},{key:"status",label:"Status"}];
 function facetDefs(){ const t = view.review_taxonomy;
-  return (t && t.facets && t.facets.length) ? t.facets : FACET_FALLBACK; }
+  const fs = (t && t.facets && t.facets.length) ? t.facets : FACET_FALLBACK;
+  if(fs.some(f => f.key === "direction")) return fs;                      /* 2.14.0: direction notes facet on every overlay */
+  const dir = {key:"direction", label:"Direction", description:"Whether a reviewer has added direction for the fix", values:["Has direction","No direction yet"]};
+  const at = fs.findIndex(f => f.key === "status");
+  return at < 0 ? fs.concat([dir]) : fs.slice(0, at).concat([dir], fs.slice(at)); }
 function facetValsOf(c, k){
   if(k === "status") return [c.status === "resolved" ? "Resolved" : "Open"];
   if(k === "response") return [responseLabel(c)];
+  if(k === "direction") return [(c.direction || []).length ? "Has direction" : "No direction yet"];
   const v = (c.facets || {})[k];
   return v == null || v === "" ? [] : (Array.isArray(v) ? v : [v]);
 }
@@ -1162,6 +1178,26 @@ function setResponse(cid, resp){
     if(resp) c.response = Object.assign({}, resp); else delete c.response;
     c.updated_at = new Date().toISOString();
   }
+}
+/* 2.14.0: direction notes. comment.direction = [{by, at, text, edited_at?}], applied to every copy of the comment */
+function setDirection(cid, fn){
+  for(const nid in (view.comments || {})) for(const c of view.comments[nid]) if(c.id === cid){
+    const arr = (c.direction || []).slice(); fn(arr);
+    if(arr.length) c.direction = arr; else delete c.direction;
+    c.updated_at = new Date().toISOString();
+  }
+}
+let dirEditing = null;
+function confirmDel(){ return true; }   /* no browser dialogs: the note can be re-added; the repo keeps history */
+function dirBlock(c, i){
+  const arr = c.direction || [], ed = dirEditing && dirEditing.i === i ? dirEditing : null;
+  const notes = arr.map((d, k) => (ed && ed.k === k) ? "" : `<div class="dn"><p>${escapeHtml(d.text)}</p>
+      <div class="m"><span>${escapeHtml(d.by || "")}${d.at ? " · " + escapeHtml(d.at.slice(0,10)) : ""}${d.edited_at ? " · edited" : ""}</span>
+      <button class="s" data-dir-edit="${i}:${k}">Edit</button><button class="s warn" data-dir-del="${i}:${k}">Remove</button></div></div>`).join("");
+  const cur = ed && ed.k != null && arr[ed.k] ? arr[ed.k].text : "";
+  return `<div class="rv-dir"><b>Direction for the fix${arr.length ? " · " + arr.length : ""}</b>${notes}
+    <textarea data-dir-new="${i}" placeholder="Add direction for whoever makes this fix: what to change, what to keep, who to ask, priority">${escapeHtml(cur)}</textarea>
+    <div class="acts"><button class="s" data-dir-add="${i}">${ed && ed.k != null ? "Save direction" : "Add direction"}</button>${ed ? `<button class="s" data-dir-cancel="${i}">Cancel</button>` : ""}</div></div>`;
 }
 const WHO_KEY = "mindmap.reviewer.name";
 function whoAmI(){ try { return localStorage.getItem(WHO_KEY) || ""; } catch(e){ return ""; } }
@@ -1291,7 +1327,7 @@ function renderReviewPanel(id){
       ${origBlock(c)}${rvPart("Why it should change", c.why_change)}
       ${rvPart("Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
       ${rvPart("Where in the draft", c.where)}${rvPart("How the other reviews saw it", c.alignment)}${rvPart("Author decision", c.decision)}${rvPart("Source", c.source)}
-      ${recBlock(c, i)}
+      ${recBlock(c, i)}${dirBlock(c, i)}
       <div class="rv-acts"><button class="s" data-rv-res="${i}">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
         <button class="s warn" data-rv-del="${i}">Delete</button></div>
     </div>`).join("")
@@ -1317,6 +1353,24 @@ function renderReviewPanel(id){
     const i = +b.dataset.rvSave, t = $("pRev").querySelector(`[data-rv-edit="${i}"]`), v = (t.value || "").trim();
     if(!v){ toast(rvEditing.mode === "reworded" ? "Type your wording first." : "Give a reason for rejecting."); return; }
     respond(i, rvEditing.mode === "reworded" ? { decision:"reworded", text:v } : { decision:"rejected", reason:v });
+  });
+  /* 2.14.0: reviewer direction notes - guidance for the fixing process, kept on the comment (all its copies) */
+  $("pRev").querySelectorAll("[data-dir-new]").forEach(t => { autoGrow(t); t.addEventListener("input", () => autoGrow(t)); });
+  $("pRev").querySelectorAll("[data-dir-add]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.dirAdd, c = commentsOf(id)[i]; if(!c) return;
+    const t = $("pRev").querySelector(`[data-dir-new="${i}"]`), v = (t.value || "").trim();
+    if(!v){ toast("Type your direction first."); return; }
+    const k = dirEditing && dirEditing.i === i ? dirEditing.k : null;
+    setDirection(c.id, arr => { if(k == null) arr.push({ by: who(), at: new Date().toISOString(), text: v });
+                                else { arr[k] = Object.assign({}, arr[k], { text: v, edited_at: new Date().toISOString() }); } });
+    dirEditing = null; reviewChanged(id);
+  });
+  $("pRev").querySelectorAll("[data-dir-edit]").forEach(b => b.onclick = () => { const [i, k] = b.dataset.dirEdit.split(":").map(Number); dirEditing = { i, k }; renderReviewPanel(id); });
+  $("pRev").querySelectorAll("[data-dir-cancel]").forEach(b => b.onclick = () => { dirEditing = null; renderReviewPanel(id); });
+  $("pRev").querySelectorAll("[data-dir-del]").forEach(b => b.onclick = () => {
+    const [i, k] = b.dataset.dirDel.split(":").map(Number), c = commentsOf(id)[i]; if(!c) return;
+    if(!confirmDel()) return;
+    setDirection(c.id, arr => arr.splice(k, 1)); dirEditing = null; reviewChanged(id);
   });
   $("pRev").querySelectorAll("[data-rv-del]").forEach(b => b.onclick = () => {
     const arr = commentsOf(id); arr.splice(+b.dataset.rvDel, 1);
@@ -1369,7 +1423,7 @@ function recBlock(c, i){
 let rvEditing = null;
 function facetLine(c){
   const bits = [];
-  for(const f of facetDefs()){ if(f.key === "type" || f.key === "status" || f.key === "response") continue;
+  for(const f of facetDefs()){ if(f.key === "type" || f.key === "status" || f.key === "response" || f.key === "direction") continue;
     const v = facetValsOf(c, f.key); if(v.length) bits.push((f.label || f.key) + ": " + v.join(", ")); }
   return bits.length ? `<div class="rv-facets">${escapeHtml(bits.join(" · "))}</div>` : "";
 }

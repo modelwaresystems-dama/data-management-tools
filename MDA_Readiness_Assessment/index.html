@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.4.0">
-<meta name="updated" content="2026-12-08 11:30 SAST">
+<meta name="version" content="3.5.0">
+<meta name="updated" content="2026-12-08 11:40 SAST">
 <title>MDA Readiness Assessment</title>
 <meta name="description" content="Assessor console for the MDA Dataset and Metadata Readiness Assessment, Digital Zambia Acceleration Project. Captures D1-D13 and M1-M10 evidence, computes Ready / Ready-with-gaps / Not-ready / Restricted, and scores the Metadata Fitness-for-Purpose Index (MFPI) with seven dimensions, five non-compensable gates and four fitness bands.">
 <style>
@@ -1181,6 +1181,13 @@ function contentsUrl(rel){ return repoBase()+'/contents/'+cpath(rel).split('/').
 async function ghGetFile(rel){ const r=await ghApi('GET',contentsUrl(rel)+'?ref='+encodeURIComponent(ghCfg.branch)); if(!r||!r.content) return null; return {sha:r.sha,text:b64dec(r.content)}; }
 async function ghPutFile(rel,text,msg){ const cur=await ghGetFile(rel); if(cur&&cur.text===text) return 'unchanged'; const body={message:msg||('Update '+rel),content:b64enc(text),branch:ghCfg.branch}; if(cur) body.sha=cur.sha; await ghApi('PUT',contentsUrl(rel),body); return cur?'updated':'created'; }
 async function ghDeleteFile(rel,sha,msg){ await ghApi('DELETE',contentsUrl(rel),{message:msg||('Delete '+rel),sha,branch:ghCfg.branch}); }
+// v3.5.0 speed-ups: one tree listing, then parallel blob reads; Publish writes only files whose git blob sha changed.
+async function ghTreeMap(){ const info=await ghApi('GET',repoBase()+'/git/trees/'+encodeURIComponent(ghCfg.branch)+'?recursive=1'); const map={}; const b=basePath(); const pre=b?b+'/':'';
+  ((info&&info.tree)||[]).forEach(t=>{ if(t.type==='blob'&&t.path.startsWith(pre)) map[t.path.slice(pre.length)]=t.sha; }); return map; }
+async function ghBlobText(sha){ const r=await ghApi('GET',repoBase()+'/git/blobs/'+sha); return r&&r.content?b64dec(r.content):null; }
+async function pool(items,n,fn){ const out=new Array(items.length); let i=0; await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{ while(i<items.length){ const k=i++; out[k]=await fn(items[k],k); } })); return out; }
+async function gitBlobSha(text){ if(!(window.crypto&&crypto.subtle)) return null; const body=new TextEncoder().encode(text); const head=new TextEncoder().encode('blob '+body.length+'\0'); const all=new Uint8Array(head.length+body.length); all.set(head); all.set(body,head.length);
+  const h=await crypto.subtle.digest('SHA-1',all); return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
 async function ghListJson(){ const info=await ghApi('GET',repoBase()+'/git/trees/'+encodeURIComponent(ghCfg.branch)+'?recursive=1'); if(!info||!info.tree) return []; const b=basePath(); if(!b) return []; const pre=b+'/'; return info.tree.filter(t=>t.type==='blob'&&t.path.startsWith(pre)&&t.path.endsWith('.json')).map(t=>({rel:t.path.slice(pre.length),sha:t.sha})); }
 
 function buildFileMap(){
@@ -1214,8 +1221,11 @@ async function ghPublish(){
     }
     setGhStatus('publishing...','busy');
     const files=buildFileMap(); const want=new Set(Object.keys(files));
-    let changed=0; for(const rel of Object.keys(files)){ const r=await ghPutFile(rel,files[rel],'MDA readiness: update '+rel); if(r!=='unchanged') changed++; }
-    let removed=0; const existing=await ghListJson(); for(const e of existing){ if(!want.has(e.rel)){ await ghDeleteFile(e.rel,e.sha,'MDA readiness: remove '+e.rel); removed++; } }
+    const tree=await ghTreeMap(); const rels=Object.keys(files); const shas=await Promise.all(rels.map(r=>gitBlobSha(files[r])));
+    const todo=rels.filter((r,k)=>tree[r]!==shas[k]); let changed=0;
+    for(const rel of todo){ setGhStatus('publishing... '+(changed+1)+'/'+todo.length+' changed file(s)','busy');
+      const body={message:'MDA readiness: update '+rel,content:b64enc(files[rel]),branch:ghCfg.branch}; if(tree[rel]) body.sha=tree[rel]; await ghApi('PUT',contentsUrl(rel),body); changed++; }
+    let removed=0; for(const rel of Object.keys(tree)){ if(rel.endsWith('.json')&&!want.has(rel)){ await ghDeleteFile(rel,tree[rel],'MDA readiness: remove '+rel); removed++; } }
     const after=await ghGetFile('index.json'); if(after) ghSetMarker(after.sha);
     setGhStatus('published · '+changed+' file(s) changed'+(removed?', '+removed+' removed':'')+' · '+new Date().toLocaleTimeString(),'ok');
   }catch(e){ setGhStatus('error: '+e.message,'err'); }
@@ -1227,13 +1237,16 @@ async function ghPull(){
   try{
     const idxF=await ghGetFile('index.json'); if(!idxF){ setGhStatus('nothing to pull, no index.json at this path','err'); ghBusy(false); return false; }
     ghSetMarker(idxF.sha);
+    const tree=await ghTreeMap();
     const index=JSON.parse(idxF.text); const ns={meta:index.meta||state.meta, mdas:[], inception:index.inception||{}, lessons:index.lessons||[], mfpiCfg:(index.mfpiCfg&&typeof index.mfpiCfg==='object')?index.mfpiCfg:defaultMfpiCfg(), ui:state.ui||{tab:'assessment'}};
-    for(const mi of (index.mdas||[])){
-      const mf=await ghGetFile(mi.slug+'/_mda.json'); const md=mf?JSON.parse(mf.text):{};
+    const jobs=[]; (index.mdas||[]).forEach((mi,mx)=>{ jobs.push({mx,rel:mi.slug+'/_mda.json',kind:'mda'}); (mi.datasets||[]).forEach((di,dx)=>jobs.push({mx,dx,rel:mi.slug+'/'+di.slug+'.json',kind:'ds'})); });
+    const want=jobs.filter(j=>tree[j.rel]); let done=0;
+    const texts=await pool(want,8,async j=>{ const t=await ghBlobText(tree[j.rel]); done++; setGhStatus('pulling... '+done+'/'+want.length+' files','busy'); return t; });
+    const got={}; want.forEach((j,k)=>{ got[j.rel]=texts[k]; });
+    (index.mdas||[]).forEach(mi=>{ const md=got[mi.slug+'/_mda.json']?JSON.parse(got[mi.slug+'/_mda.json']):{};
       const m={id:mi.id,name:mi.name,area:mi.area||md.area||'',provisional:!!mi.provisional,pack:md.pack||{},packNotes:md.packNotes||{},datasets:[]}; if(Array.isArray(md.imports)) m.imports=md.imports;
-      for(const di of (mi.datasets||[])){ const df=await ghGetFile(mi.slug+'/'+di.slug+'.json'); if(df) m.datasets.push(JSON.parse(df.text)); }
-      ns.mdas.push(m);
-    }
+      (mi.datasets||[]).forEach(di=>{ const t=got[mi.slug+'/'+di.slug+'.json']; if(t) m.datasets.push(JSON.parse(t)); });
+      ns.mdas.push(m); });
     ns.ui.mda = ns.mdas[0]?ns.mdas[0].id:null; ns.ui.ds = (ns.mdas[0]&&ns.mdas[0].datasets[0])?ns.mdas[0].datasets[0].id:null;
     state=ns; save(); syncTopMeta(); renderSide(); renderMain();
     setGhStatus('pulled from repo · '+state.mdas.length+' MDA(s) · '+new Date().toLocaleTimeString(),'ok'); ghBusy(false); return true;

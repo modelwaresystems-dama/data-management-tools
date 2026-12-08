@@ -791,7 +791,7 @@ def read_data_pack(wb):
     mda["mda_checks"] = [{"check": c, "ok": ok} for c, ok in [
         ("Institution named", bool(mda["mda_name"])),
         ("Submission version and date", bool(re.search(r"version\s*\d", ct, I) and re.search(YEAR, ct))),
-        ("Nominated representative named", bool(re.search(r"representative|submitted by|prepared by", ct, I))),
+        ("Nominated representative named", bool(re.search(r"nominated representative|submitted by|prepared by|contact person|focal point", ct, I))),
         ("Authorised contact with email/phone", bool(re.search(EMAIL + "|" + PHONE, ct))),
         ("Restrictions / assumptions stated", bool(re.search(r"assumption|restriction|limitation", ct, I))),
         ("Completeness declaration signed", bool(re.search(r"signature|signed|declar", ct, I))),

@@ -1,5 +1,13 @@
 # MDA Readiness Scorer v1.0.0 (2026-12-08)
 
+Three ways to run the same rules:
+- `index.html`: standalone scorer page (Navigator card "MDA Readiness Scorer"). Drop workbooks, download the scored workbook.
+- Assessor console `../index.html` v3.2.0: **Import & score** pre-fills each requirement's status and evidence note.
+- `mda_readiness_scorer.py`: batch run over the Responses folder (below).
+
+The browser engine is `scorer.js`, shared by both pages; it gives the same results as the Python script on the template, the completed example and the PSPF submission.
+
+
 Scores completed MDA response workbooks against D1-D13, M1-M10 and C1-C5 and writes an
 automated first-pass readiness result per dataset. An assessor confirms every result.
 

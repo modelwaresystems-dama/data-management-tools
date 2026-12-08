@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="1.0.0">
+<meta name="updated" content="2026-12-08 10:55 SAST">
+<title>MDA Readiness Scorer</title>
+<meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
+<style>
+:root{--bg:#f4f6f8;--panel:#fff;--ink:#1b2733;--muted:#5b6b7b;--line:#dde4ea;--brand:#0b5d8a;--brand2:#0a7ab0;
+ --ok:#157f4b;--okbg:#e5f4ec;--warn:#9a6700;--warnbg:#fdf3dc;--bad:#b4232a;--badbg:#fbe7e7;--na:#64748b;--nabg:#eef1f4}
+@media (prefers-color-scheme: dark){:root{--bg:#0f1720;--panel:#16202b;--ink:#e7eef5;--muted:#9fb0c0;--line:#263341;--brand:#4db3e6;--brand2:#6cc5f0;
+ --ok:#5fd499;--okbg:#10352a;--warn:#e8c777;--warnbg:#3a2f12;--bad:#f09a9e;--badbg:#3a1f20;--na:#9fb0c0;--nabg:#1d2733}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{background:linear-gradient(90deg,#0b5d8a,#0a7ab0);color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{margin:0;font-size:17px}
+header .sub{font-size:12px;opacity:.9}
+.badge{font-size:11px;background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.35);padding:2px 8px;border-radius:20px;white-space:nowrap}
+main{max-width:1200px;margin:0 auto;padding:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:26px;text-align:center;cursor:pointer;color:var(--muted)}
+.drop.over{border-color:var(--brand);background:rgba(11,93,138,.06)}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:6px 12px;cursor:pointer;font-size:13px}
+.btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+.pill{font-size:12px;font-weight:700;padding:2px 10px;border-radius:20px;white-space:nowrap;display:inline-block}
+.Ready,.Met{background:var(--okbg);color:var(--ok)} .Ready-with-gaps,.Partial{background:var(--warnbg);color:var(--warn)}
+.Not-ready,.Not-met{background:var(--badbg);color:var(--bad)} .NA{background:var(--nabg);color:var(--na)}
+.muted{color:var(--muted)} .small{font-size:12px}
+details summary{cursor:pointer;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;margin:8px 0}
+.grid span{font-size:11px;text-align:center;border-radius:5px;padding:3px 0}
+.err{color:var(--bad)}
+footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+ <div><h1>MDA Readiness Scorer <span class="badge" id="appVersion"></span></h1>
+ <div class="sub">Digital Zambia Acceleration Project · auto-scores MDA response workbooks against D1-D13, M1-M10, C1-C5</div></div>
+ <div><a class="btn" style="color:#fff;background:transparent;border-color:rgba(255,255,255,.5);text-decoration:none" href="../index.html">↩ Assessor console</a></div>
+</header>
+<main>
+ <div class="card">
+  <div class="drop" id="drop">Drop MDA response workbooks (.xlsx) here, or click to choose.<br>
+   <span class="small">Reads the MDA Metadata Pack template and the 15-requirement Initial Data Pack. Files are read in this browser only; nothing is uploaded.</span></div>
+  <input type="file" id="fileIn" accept=".xlsx,.xls" multiple hidden>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+   <label class="small"><input type="checkbox" id="incEx"> Also score "Example" sheets (validation)</label>
+   <button class="btn primary" id="btnDl" disabled>Download scored workbook (.xlsx)</button>
+   <button class="btn" id="btnJson" disabled>Download JSON</button>
+   <button class="btn" id="btnClear">Clear</button>
+   <span class="small muted" id="status"></span>
+  </div>
+ </div>
+ <div id="out"></div>
+</main>
+<footer>Automated first pass: an assessor confirms every result in the console before it is reported. To load results into an assessment, use <b>Import &amp; score</b> in the assessor console. Definitions source: DM Artefact Metamodel (5W1H), the property of Modelware Systems. <span id="engine"></span></footer>
+<script src="scorer.js"></script>
+<script>
+const meta=n=>{const m=document.querySelector('meta[name="'+n+'"]');return m?m.content:'';};
+document.getElementById('appVersion').textContent='v'+meta('version')+' · updated '+meta('updated');
+document.getElementById('engine').textContent='Scoring engine v'+MDAScorer.version+'.';
+let results=[];
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cls=s=>String(s||'').replace(/\//g,'').replace(/ /g,'-');
+let _x; function loadX(){ if(window.XLSX) return Promise.resolve(window.XLSX); if(_x) return _x;
+ _x=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=()=>res(window.XLSX);s.onerror=()=>rej(new Error('Could not load the spreadsheet reader (needs internet).'));document.head.appendChild(s);}); return _x; }
+async function handle(files){
+ const st=document.getElementById('status'); st.textContent='Reading...';
+ let XLSX; try{ XLSX=await loadX(); }catch(e){ st.innerHTML='<span class="err">'+esc(e.message)+'</span>'; return; }
+ for(const f of files){
+  try{ const sheets=MDAScorer.sheetsFromArrayBuffer(XLSX,await f.arrayBuffer());
+   const r=MDAScorer.scoreSheets(sheets,f.name,{includeExamples:document.getElementById('incEx').checked});
+   results=results.filter(x=>x.file!==f.name); results.push(r);
+  }catch(e){ results.push({file:f.name,error:e.message,datasets:[]}); }
+ }
+ st.textContent=results.length+' workbook(s) scored'; render();
+}
+function render(){
+ const ok=results.filter(r=>!r.error);
+ document.getElementById('btnDl').disabled=!ok.length; document.getElementById('btnJson').disabled=!ok.length;
+ document.getElementById('out').innerHTML=results.map(r=>{
+  if(r.error) return '<div class="card"><b>'+esc(r.file)+'</b><div class="err">'+esc(r.error)+'</div></div>';
+  const o=r.overall;
+  let h='<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><div><b>'+esc(r.mda_name||'(institution not named)')+'</b> <span class="small muted">'+esc(r.file)+' · '+(r.layout==='data_pack'?'15-requirement Data Pack':'MDA Metadata Pack')+' · scored '+esc(MDAScorer.sastStamp(r.scored_at))+'</span></div>'
+   +'<div class="small">'+o.datasets+' dataset(s): <span class="pill Ready">'+o.ready+' Ready</span> <span class="pill Ready-with-gaps">'+o.ready_with_gaps+' With gaps</span> <span class="pill Not-ready">'+o.not_ready+' Not ready</span> · mean '+(o.mean_score_pct??'-')+'%</div></div>';
+  h+='<table><thead><tr><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
+  r.datasets.forEach((d,i)=>{ const s=d.summary;
+   h+='<tr><td>'+esc(d.identifier)+'</td><td><details><summary>'+esc(d.title)+'</summary><div class="grid">'
+    +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+'">'+q.code+'</span>').join('')
+    +'</div><div class="small muted">'+esc(s.reasons)+'</div><ul class="small">'
+    +d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').map(q=>'<li><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+'): '+esc([...new Set(q.asks)].join(' '))+'</li>').join('')
+    +'</ul></details></td><td><span class="pill '+cls(s.determination)+'">'+s.determination+'</span></td><td>'+s.score_pct+'%</td><td class="small">'
+    +esc([].concat(s.blocking_not_met.map(c=>c+' not met'),s.blocking_partial.map(c=>c+' partial')).join(', '))+'</td><td class="small">'+esc(s.flags_on.join(', '))+'</td></tr>'; });
+  h+='</tbody></table>';
+  if(r.mda_checks) h+='<div class="small" style="margin-top:8px"><b>Institution checks:</b> '+r.mda_checks.map(c=>'<span class="pill '+(c.ok?'Met':'Not-met')+'">'+esc(c.check)+'</span>').join(' ')+'</div>';
+  return h+'</div>'; }).join('');
+}
+const drop=document.getElementById('drop'), fin=document.getElementById('fileIn');
+drop.onclick=()=>fin.click(); fin.onchange=e=>{ handle([...e.target.files]); e.target.value=''; };
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');}; drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');handle([...e.dataTransfer.files].filter(f=>/\.xlsx?$/i.test(f.name)));};
+document.getElementById('btnDl').onclick=async()=>{ const X=await loadX(); const stamp=MDAScorer.sastStamp().replace(/[: ]/g,'').replace('SAST','');
+ X.writeFile(MDAScorer.buildScoredWorkbook(X,results.filter(r=>!r.error)),'MDA_Readiness_SCORED_'+stamp+'.xlsx'); };
+document.getElementById('btnJson').onclick=()=>{ const b=new Blob([JSON.stringify(results.filter(r=>!r.error),null,2)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='MDA_Readiness_SCORED.json'; a.click(); };
+document.getElementById('btnClear').onclick=()=>{ results=[]; render(); document.getElementById('status').textContent=''; };
+</script>
+</body>
+</html>

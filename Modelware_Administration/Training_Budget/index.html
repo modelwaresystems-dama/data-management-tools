@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.1">
-<meta name="released" content="2026-12-08 16:55 SAST">
+<meta name="version" content="1.2.0">
+<meta name="released" content="2026-12-08 17:25 SAST">
 <meta name="mw-asset" content="true">
 <title>Training Budget &amp; PAX Pricing</title>
 <style>
@@ -54,6 +54,7 @@
   details summary{cursor:pointer;font-weight:600}
   .note{font-size:12.5px;color:var(--muted)}
   ol.method li{margin-bottom:4px}
+  .noper .per{display:none}
   td.hit{background:var(--goodbg)} td.miss{background:var(--badbg)} td.plan{outline:2px solid var(--brand);outline-offset:-2px;font-weight:700}
   #simTbl td{font-size:12.5px} #simTbl td small{display:block;color:var(--muted);font-size:11px}
   footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 24px}
@@ -117,6 +118,9 @@
     <label class="f">Exchange rate (ZAR per 1 USD)<input type="number" id="fx" step="0.01"><span class="h" id="fxNote">Editable</span></label>
     <label class="f">International delegates (paying USD), %<input type="number" id="intlPct" step="1"><span class="h" id="intlNote">Edit for next year's expected mix</span></label>
     <label class="f">USD price premium over ZAR equivalent, %<input type="number" id="intlPrem" step="1"><span class="h">0 = same value in both currencies</span></label>
+    <label class="f">Jan to Mar 2027 (not in SAGE yet)
+      <select id="janMar"><option value="ly">Same quarter last year (Jan–Mar 2026)</option><option value="avg">Average quarter of Apr–Dec 2026</option><option value="none">Leave out (9 months only)</option></select>
+      <span class="h">How the missing quarter of FY 2026/27 is estimated. Changing it resets amounts in section 6.</span></label>
     <label class="f">Cost growth for next year, %<input type="number" id="growth" step="0.5"><span class="h">Applied to the whole cost base</span></label>
     <label class="f">Extra other revenue, ZAR<input type="number" id="otherRev" step="10000"><span class="h">Added to the revenue lines marked "continues" in section 6</span></label>
     <label class="f">Spread remaining overheads by
@@ -193,7 +197,7 @@
   <h3>Costs</h3>
   <div class="scroll">
   <table id="expTbl">
-    <thead><tr><th class="l">Entity</th><th class="l">Category</th><th class="l">Account</th><th>Base year (ZAR)</th><th class="l">Behaviour</th><th>Next year (ZAR)</th></tr></thead>
+    <thead><tr><th class="l">Entity</th><th class="l">Category</th><th class="l">Account</th><th class="per">Apr–Dec actual</th><th class="per">Jan–Mar est.</th><th>Base year (ZAR)</th><th class="l">Behaviour</th><th>Next year (ZAR)</th></tr></thead>
     <tbody></tbody>
     <tfoot></tfoot>
   </table>
@@ -202,7 +206,7 @@
   <p class="sub">"Public course" revenue is what the price list above replaces. "Continues" revenue (exams, in-house contracts, royalties, consulting) reduces what public courses must earn. Set next year's amount for each.</p>
   <div class="scroll">
   <table id="revTbl">
-    <thead><tr><th class="l">Entity</th><th class="l">Revenue line</th><th>Base year (ZAR)</th><th class="l">Next year</th><th>Next year amount (ZAR)</th></tr></thead>
+    <thead><tr><th class="l">Entity</th><th class="l">Revenue line</th><th class="per">Apr–Dec actual</th><th class="per">Jan–Mar est.</th><th>Base year (ZAR)</th><th class="l">Next year</th><th>Next year amount (ZAR)</th></tr></thead>
     <tbody></tbody>
     <tfoot></tfoot>
   </table>
@@ -247,16 +251,24 @@ var REPO = {owner:"modelwaresystems-dama", repo:"modelware_app_storage", branch:
 try{ Object.assign(REPO, JSON.parse(localStorage.getItem(CFG_KEY))||{}); }catch(e){}
 var BASE = null, S = null, LAST = null;
 
-var SCALARS = ["profitPct","profitBasis","fx","intlPct","intlPrem","growth","otherRev","ohBasis","rZar","rUsd","curCD","curPAX","otherCD","otherPAX"];
+var SCALARS = ["profitPct","profitBasis","fx","intlPct","intlPrem","janMar","growth","otherRev","ohBasis","rZar","rUsd","curCD","curPAX","otherCD","otherPAX"];
 function defaults(){
   var d = BASE.defaults || {};
-  var s = {profitPct:20,profitBasis:"margin",fx:17,intlPct:0,intlPrem:0,growth:0,otherRev:0,ohBasis:"sd",rZar:"50",rUsd:"5",curCD:0,curPAX:0,otherCD:0,otherPAX:0,specDaily:true};
+  var s = {profitPct:20,profitBasis:"margin",fx:17,intlPct:0,intlPrem:0,growth:0,otherRev:0,ohBasis:"sd",rZar:"50",rUsd:"5",curCD:0,curPAX:0,otherCD:0,otherPAX:0,specDaily:true,janMar:"ly"};
   Object.keys(s).forEach(function(k){ if(d[k]!==undefined) s[k]=d[k]; });
   s.base = BASE.id;
   s.lines = (BASE.lines||[]).map(function(l){ return Object.assign({},l); });
   s.revenue = (BASE.revenue||[]).map(function(r){ return Object.assign({next:r.k==="K"?r.amt:0},r); });
   s.products = (BASE.products||[]).map(function(p){ return Object.assign({group:""},p); });
+  applyPeriods(s);
   return s;
+}
+function hasPeriods(){ return !!(BASE && BASE.lines && BASE.lines.length && BASE.lines[0].ad!==undefined); }
+function est(x, how){ return how==="ly" ? num(x.ly) : how==="avg" ? num(x.ad)/3 : 0; }
+function applyPeriods(s){
+  if(!hasPeriods()) return;
+  s.lines.forEach(function(l){ l.amt = Math.round(num(l.ad) + est(l, s.janMar)); });
+  s.revenue.forEach(function(r){ r.amt = Math.round(num(r.ad) + est(r, s.janMar)); if(r.k==="K") r.next = r.amt; });
 }
 function save(){ try{ if(S) localStorage.setItem(STORE, JSON.stringify(S)); }catch(e){} }
 
@@ -271,7 +283,9 @@ function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){retur
 function bindScalars(){
   SCALARS.forEach(function(k){
     var el = $(k);
-    el.addEventListener("input", function(){ if(!S) return; S[k] = (el.tagName==="SELECT") ? el.value : num(el.value); save(); calc(); });
+    el.addEventListener("input", function(){ if(!S) return; S[k] = (el.tagName==="SELECT") ? el.value : num(el.value);
+      if(k==="janMar"){ applyPeriods(S); renderLines(); renderRevenue(); }
+      save(); calc(); });
   });
   $("specDaily").addEventListener("change", function(){ if(!S) return; S.specDaily = $("specDaily").checked; save(); calc(); });
   ["simProd","simUnit","simLo","simHi","simPaxLo","simPaxHi"].forEach(function(id){ $(id).addEventListener("input", function(){ if(S) calc(); }); });
@@ -309,7 +323,8 @@ function renderLines(){
   S.lines.forEach(function(l){
     if(f && l.t!==f) return;
     var tr = document.createElement("tr");
-    tr.innerHTML = '<td class="l">'+esc(l.e)+'</td><td class="l">'+esc(l.g)+'</td><td class="l">'+esc(l.a)+'</td>'+
+    tr.innerHTML = '<td class="l">'+esc(l.e)+'</td><td class="l">'+esc(l.g)+'</td><td class="l" title="'+esc(l.pbi?"Power BI sub-category: "+l.pbi:"")+'">'+esc(l.a)+'</td>'+
+      '<td class="per">'+zar(num(l.ad))+'</td><td class="per">'+zar(est(l,S.janMar))+'</td>'+
       '<td><input type="number" step="100" value="'+l.amt+'"></td>'+
       '<td class="l"><select><option value="F">Fixed</option><option value="D">Per course-day</option><option value="P">Per PAX</option><option value="X">Exclude</option></select></td>'+
       '<td data-o="ny"></td>';
@@ -324,7 +339,7 @@ function renderRevenue(){
   var tb = $("revTbl").tBodies[0]; tb.innerHTML = "";
   (S.revenue||[]).forEach(function(r){
     var tr = document.createElement("tr");
-    tr.innerHTML = '<td class="l">'+esc(r.e)+'</td><td class="l">'+esc(r.a)+'</td><td>'+zar(r.amt)+'</td>'+
+    tr.innerHTML = '<td class="l">'+esc(r.e)+'</td><td class="l">'+esc(r.a)+'</td><td class="per">'+zar(num(r.ad))+'</td><td class="per">'+zar(est(r,S.janMar))+'</td><td>'+zar(r.amt)+'</td>'+
       '<td class="l"><select><option value="C">Public course (priced here)</option><option value="K">Continues</option><option value="N">Not expected</option></select></td>'+
       '<td><input type="number" step="1000" value="'+(r.k==="K"?r.next:0)+'"></td>';
     var sel = tr.querySelector("select"), inp = tr.querySelector("input");
@@ -444,7 +459,7 @@ function calc(){
     ["Direct costs", zar(sg.dir), "as categorised in the base file"],
     ["Indirect costs", zar(sg.ind), "as categorised in the base file"],
     ["P&L", '<span class="'+(sg.rev-cost>=0?"pos":"neg")+'">'+zar(sg.rev-cost)+'</span>', "Revenue − Direct − Indirect, before forex"],
-    ["P&L margin", pct(sg.rev>0?(sg.rev-cost)/sg.rev:NaN), "Forex "+zar(-sg.fx)+" not included"]
+    ["P&L margin", pct(sg.rev>0?(sg.rev-cost)/sg.rev:NaN), "Forex "+zar(-sg.fx)+" not included"+(hasPeriods()?" · Jan–Mar 2027: "+({ly:"same quarter last year",avg:"average quarter",none:"left out"}[S.janMar]):"")]
   ] : [["Costs in base", zar(cost+sg.fx), "This base file has no revenue lines; enter other revenue in section 2"]];
   $("sageKpis").innerHTML = kp0.map(function(x){ return '<div class="kpi"><div class="k">'+x[0]+'</div><div class="v">'+x[1]+'</div><div class="s">'+esc(x[2])+'</div></div>'; }).join("");
 
@@ -507,17 +522,18 @@ function calc(){
   Array.prototype.forEach.call($("expTbl").tBodies[0].rows, function(tr){
     var l = tr._line; tr.querySelector('[data-o="ny"]').textContent = l.t==="X" ? "excluded" : zar(num(l.amt)*m.g);
   });
-  var t = m.tot;
+  var t = m.tot, pc = '<td class="per"></td><td class="per"></td>';
+  document.body.classList.toggle("noper", !hasPeriods());
   $("expTbl").tFoot.innerHTML =
-    '<tr><td class="l" colspan="3">Fixed</td><td>'+zar(t.F)+'</td><td></td><td>'+zar(m.F)+'</td></tr>'+
-    '<tr><td class="l" colspan="3">Per course-day</td><td>'+zar(t.D)+'</td><td></td><td>'+zar(m.Dc)+'</td></tr>'+
-    '<tr><td class="l" colspan="3">Per PAX</td><td>'+zar(t.P)+'</td><td></td><td>'+zar(m.Vc)+'</td></tr>'+
-    '<tr><td class="l" colspan="3">Excluded</td><td>'+zar(t.X)+'</td><td></td><td>–</td></tr>';
+    '<tr><td class="l" colspan="3">Fixed</td>'+pc+'<td>'+zar(t.F)+'</td><td></td><td>'+zar(m.F)+'</td></tr>'+
+    '<tr><td class="l" colspan="3">Per course-day</td>'+pc+'<td>'+zar(t.D)+'</td><td></td><td>'+zar(m.Dc)+'</td></tr>'+
+    '<tr><td class="l" colspan="3">Per PAX</td>'+pc+'<td>'+zar(t.P)+'</td><td></td><td>'+zar(m.Vc)+'</td></tr>'+
+    '<tr><td class="l" colspan="3">Excluded</td>'+pc+'<td>'+zar(t.X)+'</td><td></td><td>–</td></tr>';
   var rv = S.revenue||[];
   $("revTbl").tFoot.innerHTML =
-    '<tr><td class="l" colspan="2">Public course revenue (replaced by the price list)</td><td>'+zar(rv.reduce(function(a,r){return a+(r.k==="C"?num(r.amt):0);},0))+'</td><td></td><td>'+zar(m.revPublic)+'</td></tr>'+
-    '<tr><td class="l" colspan="2">Continues as other revenue (incl. extra '+zar(num(S.otherRev))+')</td><td>'+zar(rv.reduce(function(a,r){return a+(r.k==="K"?num(r.amt):0);},0))+'</td><td></td><td>'+zar(m.otherRevenue)+'</td></tr>'+
-    '<tr><td class="l" colspan="2">Not expected next year</td><td>'+zar(rv.reduce(function(a,r){return a+(r.k==="N"?num(r.amt):0);},0))+'</td><td></td><td>–</td></tr>';
+    '<tr><td class="l" colspan="2">Public course revenue (replaced by the price list)</td>'+pc+'<td>'+zar(rv.reduce(function(a,r){return a+(r.k==="C"?num(r.amt):0);},0))+'</td><td></td><td>'+zar(m.revPublic)+'</td></tr>'+
+    '<tr><td class="l" colspan="2">Continues as other revenue (incl. extra '+zar(num(S.otherRev))+')</td>'+pc+'<td>'+zar(rv.reduce(function(a,r){return a+(r.k==="K"?num(r.amt):0);},0))+'</td><td></td><td>'+zar(m.otherRevenue)+'</td></tr>'+
+    '<tr><td class="l" colspan="2">Not expected next year</td>'+pc+'<td>'+zar(rv.reduce(function(a,r){return a+(r.k==="N"?num(r.amt):0);},0))+'</td><td></td><td>–</td></tr>';
   $("rates").innerHTML =
     '<div class="kpi"><div class="k">Delivery cost per course-day</div><div class="v">'+zar(m.rateCD)+'</div><div class="s">'+zar(m.Dc)+' ÷ '+num(S.curCD)+' course-days</div></div>'+
     '<div class="kpi"><div class="k">Variable cost per delegate</div><div class="v">'+zar(m.rateP)+'</div><div class="s">'+zar(m.Vc)+' ÷ '+num(S.curPAX)+' PAX</div></div>'+

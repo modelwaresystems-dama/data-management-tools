@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.3.0">
-<meta name="updated" content="2026-12-08 11:15 SAST">
+<meta name="version" content="3.4.0">
+<meta name="updated" content="2026-12-08 11:30 SAST">
 <title>MDA Readiness Assessment</title>
 <meta name="description" content="Assessor console for the MDA Dataset and Metadata Readiness Assessment, Digital Zambia Acceleration Project. Captures D1-D13 and M1-M10 evidence, computes Ready / Ready-with-gaps / Not-ready / Restricted, and scores the Metadata Fitness-for-Purpose Index (MFPI) with seven dimensions, five non-compensable gates and four fitness bands.">
 <style>
@@ -1189,7 +1189,7 @@ function buildFileMap(){
     const ms=slug(m.name)+'-'+m.id.slice(0,4);
     const dss=(m.datasets||[]).map(d=>({id:d.id,slug:slug(d.name)+'-'+d.id.slice(0,4),name:d.name}));
     index.mdas.push({id:m.id,slug:ms,name:m.name,area:m.area||'',provisional:!!m.provisional,datasets:dss});
-    files[ms+'/_mda.json']=JSON.stringify({id:m.id,name:m.name,area:m.area||'',provisional:!!m.provisional,pack:m.pack||{},packNotes:m.packNotes||{}},null,2);
+    files[ms+'/_mda.json']=JSON.stringify(Object.assign({id:m.id,name:m.name,area:m.area||'',provisional:!!m.provisional,pack:m.pack||{},packNotes:m.packNotes||{}},m.imports&&m.imports.length?{imports:m.imports}:{}),null,2);
     (m.datasets||[]).forEach((d,i)=>{ files[ms+'/'+dss[i].slug+'.json']=JSON.stringify(Object.assign({},d,{results:datasetResults(d)}),null,2); });
   });
   index.inception=state.inception||{}; index.lessons=state.lessons||[]; index.mfpiCfg=getMfpiCfg();
@@ -1230,7 +1230,7 @@ async function ghPull(){
     const index=JSON.parse(idxF.text); const ns={meta:index.meta||state.meta, mdas:[], inception:index.inception||{}, lessons:index.lessons||[], mfpiCfg:(index.mfpiCfg&&typeof index.mfpiCfg==='object')?index.mfpiCfg:defaultMfpiCfg(), ui:state.ui||{tab:'assessment'}};
     for(const mi of (index.mdas||[])){
       const mf=await ghGetFile(mi.slug+'/_mda.json'); const md=mf?JSON.parse(mf.text):{};
-      const m={id:mi.id,name:mi.name,area:mi.area||md.area||'',provisional:!!mi.provisional,pack:md.pack||{},packNotes:md.packNotes||{},datasets:[]};
+      const m={id:mi.id,name:mi.name,area:mi.area||md.area||'',provisional:!!mi.provisional,pack:md.pack||{},packNotes:md.packNotes||{},datasets:[]}; if(Array.isArray(md.imports)) m.imports=md.imports;
       for(const di of (mi.datasets||[])){ const df=await ghGetFile(mi.slug+'/'+di.slug+'.json'); if(df) m.datasets.push(JSON.parse(df.text)); }
       ns.mdas.push(m);
     }
@@ -1384,7 +1384,16 @@ function applyScore(i,mdaId,overwrite){ const r=_scoreRuns[i]; if(!r||r.error||!
       if(JSON.stringify(entry).length<=FILE_CAP){ d.files=(d.files||[]).filter(f=>f.name!==r.file); d.files.push(entry); } }
     if(!first) first=d; });
   state.ui.mda=m.id; state.ui.ds=first?first.id:null; state.ui.tab='assessment'; save(); renderSide(); renderMain();
-  const b=document.querySelector('[data-scoreapply="'+i+'"]'); if(b){ b.textContent='Added ✓'; b.disabled=true; } }
+  const b=document.querySelector('[data-scoreapply="'+i+'"]'); if(b){ b.textContent='Added ✓'; b.disabled=true; }
+  if(ghGetPat()){ ghPutScored(r).then(x=>{ if(b) b.textContent='Added ✓ · scored JSON saved to GitHub'; }).catch(e=>{ if(b) b.textContent='Added ✓ · GitHub save failed: '+e.message; }); }
+  else if(b){ b.textContent='Added ✓ (set GitHub to keep the scored JSON in the repo; Publish sends the assessment)'; } }
+// Scored results live beside the database folder (MDA-Readiness/scored/), outside the path Publish manages,
+// so the standalone Scorer page and later sessions can read them from GitHub.
+function scoredPath(name){ const b=basePath(); const parent=b.includes('/')?b.slice(0,b.lastIndexOf('/')):''; return (parent?parent+'/':'')+'scored/'+name; }
+async function ghPutScored(r){ const name=r.file.replace(/\.xlsx?$/i,'')+'__SCORED.json'; const rel=scoredPath(name);
+  const url=repoBase()+'/contents/'+rel.split('/').map(encodeURIComponent).join('/'); const text=JSON.stringify(Object.assign({},r,{_sheets:undefined}),null,2);
+  const cur=await ghApi('GET',url+'?ref='+encodeURIComponent(ghCfg.branch)); if(cur&&cur.content&&b64dec(cur.content)===text) return 'unchanged';
+  const body={message:'MDA readiness: scored '+r.file,content:b64enc(text),branch:ghCfg.branch}; if(cur&&cur.sha) body.sha=cur.sha; await ghApi('PUT',url,body); return rel; }
 function downloadScored(runs){ loadXlsxLib().then(XLSX=>{ const nm=(runs.length===1?runs[0].file.replace(/\.xlsx?$/i,''):'MDA_Readiness')+'__SCORED_'+MDAScorer.sastStamp().replace(/[: ]/g,'').replace('SAST','')+'.xlsx';
   XLSX.writeFile(MDAScorer.buildScoredWorkbook(XLSX,runs),nm); }).catch(e=>alert(e.message)); }
 function downloadDatasetFollowups(d){ const a=d.autoScore; if(!a||!a.response) return; const m=curMda();

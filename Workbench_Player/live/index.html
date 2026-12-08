@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.30.2">
+<meta name="version" content="1.31.0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -290,6 +290,11 @@
 </style>
 </head>
 <body>
+<div id="notSaving" role="alert" hidden style="position:sticky;top:0;z-index:9999;background:#C44536;color:#fff;font-weight:700;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.25)">
+  <span style="font-size:15px;letter-spacing:.04em">⚠ NOT SAVING</span>
+  <span id="notSavingMsg" style="font-weight:500;flex:1;min-width:220px">This browser is not connected to the private repo. Quiz results stay on this computer only and will not reach the engagement analytics.</span>
+  <button type="button" id="notSavingBtn" style="background:#fff;color:#C44536;border:0;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer">Connect GitHub now</button>
+</div>
 <div class="app">
   <div class="bar">
     <div class="brand"><span class="mk">ds</span> <span id="brandName">datasherpa</span> <span style="color:var(--faint);font-weight:500">· Live Quiz</span></div>
@@ -392,6 +397,7 @@ let hostClassId="", hostClassName="";
 let PLAN=null; // {id, title, items:[{path,title,weight}], idx} when running a session/course
 let SOLO=null; // {path,title} when running a single quiz (still pausable/resumable)
 let COURSE_DAYS=[], COURSE_NAME="", DAY_DOCS={}; // Days of the current course, and their saved status
+let SEED_PLAYERS=null;   // 1.31.0: players from this browser's saved progress, written to the repo as soon as the room opens
 let RESUME_SCORES={}, LASTSAVE=null, RESUME_QI=null, RESUME_HOSTMAX=-1;   // name->{score,quizTotals} for resuming; RESUME_QI = last scored question when resuming a single quiz; RESUME_HOSTMAX = furthest quiz the host reached
 let hostAdhoc=false, COHORT_CHOICES=null, REMEMBERED_COHORT="";   // cohort-gate state: ad-hoc = deliberately untagged; COHORT_CHOICES = classes offered in the gate; REMEMBERED_COHORT = last-used classId
 function cohortMissing(){ return (typeof role!=="undefined"&&role==="host") && !hostClassName && !hostAdhoc; }   // true -> block Start and show the cohort gate (never save as "open" by accident)
@@ -421,7 +427,16 @@ function sessionSnapshot(){
   }
   return base;
 }
-function setRepoStat(kind){ const b=document.getElementById("repoBadge"); if(!b)return;
+/* 1.31.0: loud warning when a host is not saving to the repo (silent no-save lost DMC_PLUS results, Dec 2026). */
+function showNotSaving(why){ const el=document.getElementById("notSaving"); if(!el)return;
+  const m=document.getElementById("notSavingMsg");
+  if(m) m.textContent = why ? ("Repo save failed ("+why+"). Quiz results are NOT reaching the private repo or the engagement analytics. Check GitHub settings.")
+                            : "This browser is not connected to the private repo. Quiz results stay on this computer only and will not reach the engagement analytics.";
+  const b=document.getElementById("notSavingBtn"); if(b) b.onclick=openRepoCfg;
+  el.hidden=false; el.style.display="flex"; }
+function hideNotSaving(){ const el=document.getElementById("notSaving"); if(el){ el.hidden=true; el.style.display="none"; } }
+function setRepoStat(kind){ if(kind&&kind.indexOf("failed")===0) showNotSaving(kind.slice(7)||"check GitHub settings"); else if(kind==="saved") hideNotSaving();
+  const b=document.getElementById("repoBadge"); if(!b)return;
   if(kind==="saving") b.textContent="· saving…";
   else if(kind==="queued") b.textContent="· save queued";
   else if(kind==="saved") b.textContent="· saved to repo";
@@ -485,7 +500,11 @@ function closeRepoCfg(){ const m=document.getElementById("repoModal"); if(m)m.hi
 function saveRepoCfg(){ const prev=ghRawCfg(); const tok=document.getElementById("gr_token").value.trim();
   const c={ owner:document.getElementById("gr_owner").value.trim()||"modelwaresystems-dama", repo:document.getElementById("gr_repo").value.trim()||"modelware_app_storage",
     branch:(document.getElementById("gr_branch").value.trim()||"main"), folder:(prev.folder||"Workbench_Player/data/sessions"), token:(tok||prev.token||"") };
-  try{ localStorage.setItem("ds_gh_cfg", JSON.stringify(c)); }catch(e){} closeRepoCfg(); renderLanding(""); }
+  try{ localStorage.setItem("ds_gh_cfg", JSON.stringify(c)); }catch(e){} closeRepoCfg();
+  if(role==="host"){   // mid-room: keep the room running, save what we have now
+    if(REPO.on()){ hideNotSaving(); try{ if(PLAN||SOLO) REPO.save(sessionSnapshot()); }catch(e){} } else showNotSaving("");
+    return; }
+  renderLanding(""); }
 let ably=null, chState=null, chAns=null, chBase=null;
 
 /* host authoritative model */
@@ -825,6 +844,7 @@ async function renderHostSetup(body){
     SOLO=null; RESUME_QI=null;
     PLAN={ id:sx.id, title:sx.title, course:(sx.course||null), items:sx.quizzes.map(p=>({path:p,title:(quizzes.find(x=>x.path===p)||{}).title||p,weight:1})), idx:saved.resumeIdx };
     RESUME_SCORES={}; (saved.players||[]).forEach(pl=>{ if(pl&&pl.name) RESUME_SCORES[pl.name.toLowerCase()]={score:pl.score||0, quizTotals:(pl.quizTotals||[]).slice(), qStats:(pl.qStats||[]).slice()}; });
+    SEED_PLAYERS=(saved.players||[]).slice();
     try{ QUIZ=normalizeQuiz(await fetchAsset(PLAN.items[saved.resumeIdx].path,"quiz.sample.json")); }catch(e){ QUIZ={error:e.message}; }
     hostClassId=saved.classId||""; hostClassName=saved.className||""; SESSION=makeSession(sx.title);
     role="host"; startHost();
@@ -907,7 +927,7 @@ async function renderHostSetup(body){
     const rs=document.getElementById("repoState"), ru=document.getElementById("repoUnfinished");
     if(rs){ rs.innerHTML = REPO.on()
         ? '<span id="repoHealth" style="color:var(--faint)">Checking private repo\u2026</span> \u00b7 <button class="tinylink" type="button" id="repoCfgBtn">GitHub settings</button>'
-        : '<button class="tinylink" type="button" id="repoCfgBtn">\u2699 Connect private repo to save &amp; resume sessions anywhere</button>';
+        : '<span style="color:var(--bad);font-weight:700">\u2717 NOT SAVING \u2014 results from rooms hosted in this browser will not reach the analytics.</span> <button class="tinylink" type="button" id="repoCfgBtn">\u2699 Connect private repo to save &amp; resume sessions anywhere</button>';
       const b=document.getElementById("repoCfgBtn"); if(b) b.onclick=openRepoCfg;
       if(REPO.on()){ REPO.check().then(function(res){ const h=document.getElementById("repoHealth"); if(!h)return; if(res.repo){ h.innerHTML='<span style="color:var(--good)">\u2713 Private repo connected &amp; saving</span> \u00b7 '+esc(res.repo)+' \u00b7 branch '+esc(res.branch||"main")+(res.fixed?' <span style="color:var(--gold)">(fixed from a wrong value)</span>':'')+(res.write?'':' <span style="color:var(--gold)">(token may be read-only)</span>'); } else { h.innerHTML='<span style="color:var(--bad)">\u2717 Repo not reachable \u2014 '+esc(res.reason||"check GitHub settings")+'</span>'; } }); } }
     if(!ru) return; ru.innerHTML="";
@@ -1070,10 +1090,15 @@ function startHost(){
   room=PRESET_ROOM||newCode();
   H={phase:"lobby",qi:-1,players:new Map(),answers:new Map(),counts:[0,0,0,0],startTs:0,endsAt:0,timer:null,hostMax:-1};
   if(typeof RESUME_HOSTMAX==="number"&&RESUME_HOSTMAX>=0){ H.hostMax=RESUME_HOSTMAX; } RESUME_HOSTMAX=-1;
-  if(SOLO && RESUME_QI!=null && RESUME_QI>=0){ H.qi=RESUME_QI; }   // resume a single quiz just past the last scored question
+  if(SOLO && RESUME_QI!=null && RESUME_QI>=0){ H.qi=RESUME_QI; }
+  if(PLAN && SEED_PLAYERS){   // resumed from this browser's saved progress: carry every player, not only those who rejoin, so the repo gets their scores
+    SEED_PLAYERS.forEach(pl=>{ const k=nameKey(pl&&pl.name); if(!k||pl.name==="Guest"||H.players.has(k)) return;
+      H.players.set(k,{name:pl.name, score:pl.score||0, quizTotals:(pl.quizTotals||[]).slice(), qStats:(pl.qStats||[]).slice(), _resumed:true, present:false}); }); }
+  SEED_PLAYERS=null;   // resume a single quiz just past the last scored question
   connect();
   codePill.hidden=false; codePill.textContent="Room "+room;
   rolePill.hidden=false; rolePill.textContent="Projector / Host";
+  if(!REPO.on()) showNotSaving("");
   hostbar.hidden=false;
   // presence roster
   chBase.presence.subscribe(["enter","present","leave","update"],()=>refreshRoster());

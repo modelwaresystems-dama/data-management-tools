@@ -24,9 +24,9 @@ Output in `<Responses>/Scored/`: `<workbook>__SCORED.xlsx` (Summary, Matrix, Det
 Supporting docs, Method), `<workbook>__SCORED.json`, and `Scoring_Register.xlsx` across all responses.
 Every output carries the scorer version and a SAST timestamp. Needs Python 3 and openpyxl.
 
-Validated (v1.1.0): the completed TPIN example scored Ready (100%); the NOT READY Vehicle Registry example
-scores Not ready with blocking D4, D7, D12, M2, M4, as the template states. Under v1.2.0 the TPIN example's
-D12 ("TPIN hashed", no profile report) fails the Option B gate (G09 unkeyed hash, G10), so it scores Not ready.
+Validated: the completed TPIN example (pack v1.1.0, reworded 2026-12-08 for Option B) scores Ready (100%); the NOT READY Vehicle Registry example
+scores Not ready with blocking D4, D7, D12, M2, M4, as the template states. The TPIN example now describes keyed
+tokens, no cleansing, an obfuscation manifest (MASK-01) and a profile comparison report (PROFILE-01).
 
 ## v1.1.0: sample usefulness for classification
 D12 now tests whether the sample can support classification: at least 20 rows, no placeholder values (SAMPLE, DEMO, Sample Road), no invented sequential identifiers, value variety, code lists for coded columns, and the catalogue's sensitive fields present as columns. A synthetic sample that fails rows, placeholders or sequences is "Not usable for classification" and D12 is Not met (blocking). Reported on a "Sample usefulness" sheet.

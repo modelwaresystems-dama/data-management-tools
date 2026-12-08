@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.8.0">
+<meta name="version" content="2.9.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -148,6 +148,22 @@ html.embed .facetbar{display:none !important}
 .fchip.on .n{color:#B9C0CC}
 .fchip.zero{opacity:.4}
 .rv-facets{font-size:10.5px;color:var(--ink-faint);margin:-2px 0 4px}
+/* ---------- recommended resolution + author response (2.9.0) ---------- */
+.rv-rec{margin-top:9px;border:1px solid #CFE0F5;background:#F4F8FD;border-radius:6px;padding:8px 10px}
+.rv-rec > b{display:block;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:#2F6FD0;margin-bottom:3px}
+.rv-rec .rt{font-size:12px;font-weight:700;line-height:1.45;margin-bottom:3px}
+.rv-rec p{font-size:12px;line-height:1.55;white-space:pre-wrap}
+.rv-rec .refs{font-size:10.5px;color:#2F6FD0;font-weight:700;margin-bottom:2px}
+.rv-resp{margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+.rv-resp .acts{display:flex;gap:6px;flex-wrap:wrap}
+.rv-resp .acts button{font-size:11px;padding:4px 9px}
+.rv-resp textarea{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;font-size:12px;
+  line-height:1.5;resize:none;overflow:hidden;min-height:56px;margin:6px 0}
+.rv-st{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:4px;color:#fff}
+.rv-st.accepted{background:#15803D}.rv-st.reworded{background:#B7791F}.rv-st.rejected{background:#B4443E}
+.rv-st.pending{background:#9AA1AC}
+.rv-who{display:flex;gap:6px;align-items:center;margin-bottom:8px;font-size:11px;color:var(--ink-faint)}
+.rv-who input{flex:1 1 auto;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font:inherit;font-size:12px}
 svg#map{width:100%;height:100%;display:block;cursor:grab;background:var(--canvas)}
 svg#map.drag{cursor:grabbing}
 .zoom{position:absolute;left:14px;bottom:14px;display:flex;gap:6px;background:#fff;
@@ -404,6 +420,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
       </div>
       <div class="sec" id="pRevSec"><h3>Review comments <span id="pRevCount" style="text-transform:none;letter-spacing:0"></span></h3>
         <div class="rv-tags" id="pRevTags"></div>
+        <div class="rv-who">Responding as <input type="text" id="pRevWho" placeholder="Author name" title="Saved with each Accept, Reword or Reject"></div>
         <div id="pRev"></div>
         <div class="rv-new">
           <div class="row">
@@ -1015,14 +1032,29 @@ function commentsOf(id){ return ((view.comments || {})[id] || []); }
 let facetSel = {};
 const FACET_FALLBACK = [{key:"type",label:"Type"},{key:"axis",label:"Axis"},{key:"criterion",label:"Criterion"},
   {key:"severity",label:"Severity"},{key:"priority",label:"Priority"},{key:"agreement",label:"Agreement"},
-  {key:"outcome",label:"Section outcome"},{key:"status",label:"Status"}];
+  {key:"outcome",label:"Section outcome"},{key:"response",label:"Author response"},{key:"status",label:"Status"}];
 function facetDefs(){ const t = view.review_taxonomy;
   return (t && t.facets && t.facets.length) ? t.facets : FACET_FALLBACK; }
 function facetValsOf(c, k){
   if(k === "status") return [c.status === "resolved" ? "Resolved" : "Open"];
+  if(k === "response") return [responseLabel(c)];
   const v = (c.facets || {})[k];
   return v == null || v === "" ? [] : (Array.isArray(v) ? v : [v]);
 }
+function responseLabel(c){
+  if(!c.recommendation) return "No recommendation";
+  const d = (c.response || {}).decision;
+  return d === "accepted" ? "Accepted" : d === "reworded" ? "Reworded" : d === "rejected" ? "Rejected" : "Pending";
+}
+/* a comment can sit on several nodes as copies with one id: an answer applies to all of them */
+function setResponse(cid, resp){
+  for(const id in (view.comments || {})) for(const c of view.comments[id]) if(c.id === cid){
+    if(resp) c.response = Object.assign({}, resp); else delete c.response;
+    c.updated_at = new Date().toISOString();
+  }
+}
+const WHO_KEY = "mindmap.reviewer.name";
+function whoAmI(){ try { return localStorage.getItem(WHO_KEY) || ""; } catch(e){ return ""; } }
 function facetActive(){ return Object.values(facetSel).some(a => a && a.length); }
 function strandFilter(){ return isReviewTag(filter) ? filter : null; }
 function commentPasses(c, strand, skipKey){
@@ -1121,7 +1153,8 @@ let rvPanelTag = null, rvPanelFor = null;
 function renderReviewPanel(id){
   const cs = commentsOf(id);
   /* the panel follows the map filter: filtering the map by Technical shows Technical first */
-  if(rvPanelFor !== id){ rvPanelFor = id; rvPanelTag = isReviewTag(filter) ? filter : null; }
+  if(rvPanelFor !== id){ rvPanelFor = id; rvPanelTag = isReviewTag(filter) ? filter : null; rvEditing = null; }
+  if($("pRevWho") && !$("pRevWho").value) $("pRevWho").value = whoAmI();
   const defs = reviewTagDefs();
   $("panel").classList.toggle("wide", cs.length > 0);
   const nMatch = facetActive() ? cs.filter(c => commentPasses(c, null)).length : cs.length;
@@ -1147,6 +1180,7 @@ function renderReviewPanel(id){
       ${c.title ? `<div class="rv-title">${escapeHtml(c.title)}</div>` : ""}
       ${rvPart("Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
       ${rvPart("Where in the draft", c.where)}${rvPart("How the other reviews saw it", c.alignment)}${rvPart("Author decision", c.decision)}${rvPart("Source", c.source)}
+      ${recBlock(c, i)}
       <div class="rv-acts"><button class="s" data-rv-res="${i}">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
         <button class="s warn" data-rv-del="${i}">Delete</button></div>
     </div>`).join("")
@@ -1158,15 +1192,62 @@ function renderReviewPanel(id){
     c.status = c.status === "resolved" ? "open" : "resolved"; c.updated_at = new Date().toISOString();
     reviewChanged(id);
   });
+  const who = () => (($("pRevWho").value || "").trim() || "Author");
+  const respond = (i, resp) => { const c = commentsOf(id)[i]; if(!c) return;
+    setResponse(c.id, resp ? Object.assign({ by: who(), at: new Date().toISOString() }, resp) : null);
+    rvEditing = null; reviewChanged(id); };
+  $("pRev").querySelectorAll("[data-rv-acc]").forEach(b => b.onclick = () => respond(+b.dataset.rvAcc, { decision:"accepted" }));
+  $("pRev").querySelectorAll("[data-rv-rew]").forEach(b => b.onclick = () => { rvEditing = { i:+b.dataset.rvRew, mode:"reworded" }; renderReviewPanel(id); });
+  $("pRev").querySelectorAll("[data-rv-rej]").forEach(b => b.onclick = () => { rvEditing = { i:+b.dataset.rvRej, mode:"rejected" }; renderReviewPanel(id); });
+  $("pRev").querySelectorAll("[data-rv-change]").forEach(b => b.onclick = () => respond(+b.dataset.rvChange, null));
+  $("pRev").querySelectorAll("[data-rv-cancel]").forEach(b => b.onclick = () => { rvEditing = null; renderReviewPanel(id); });
+  $("pRev").querySelectorAll("[data-rv-edit]").forEach(t => { autoGrow(t); t.addEventListener("input", () => autoGrow(t)); });
+  $("pRev").querySelectorAll("[data-rv-save]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.rvSave, t = $("pRev").querySelector(`[data-rv-edit="${i}"]`), v = (t.value || "").trim();
+    if(!v){ toast(rvEditing.mode === "reworded" ? "Type your wording first." : "Give a reason for rejecting."); return; }
+    respond(i, rvEditing.mode === "reworded" ? { decision:"reworded", text:v } : { decision:"rejected", reason:v });
+  });
   $("pRev").querySelectorAll("[data-rv-del]").forEach(b => b.onclick = () => {
     const arr = commentsOf(id); arr.splice(+b.dataset.rvDel, 1);
     if(!arr.length) delete view.comments[id];
     reviewChanged(id);
   });
 }
+function recBlock(c, i){
+  const r = c.recommendation; if(!r) return "";
+  const resp = c.response || null, st = responseLabel(c).toLowerCase();
+  const why = (r.why || []).length ? `<div class="rv-part"><b>Why</b><ul>${r.why.map(w => "<li>" + escapeHtml(w) + "</li>").join("")}</ul></div>` : "";
+  const dw = r.done_when ? `<div class="rv-part"><b>Done when</b><p>${escapeHtml(r.done_when)}</p></div>` : "";
+  let respHtml;
+  if(rvEditing && rvEditing.i === i){
+    const isRe = rvEditing.mode === "reworded";
+    respHtml = `<div class="rv-part"><b>${isRe ? "Your wording" : "Reason for rejecting"}</b></div>
+      <textarea data-rv-edit="${i}" placeholder="${isRe ? "Edit the recommended wording" : "Why this recommendation is rejected"}">${escapeHtml(isRe ? ((resp && resp.text) || r.text || "") : ((resp && resp.reason) || ""))}</textarea>
+      <div class="acts"><button class="s" data-rv-save="${i}">Save ${isRe ? "reworded resolution" : "rejection"}</button>
+        <button class="s" data-rv-cancel="${i}">Cancel</button></div>`;
+  } else if(resp){
+    respHtml = `<div><span class="rv-st ${st}">${escapeHtml(responseLabel(c))}</span>
+        <span style="font-size:10.5px;color:var(--ink-faint);margin-left:6px">${escapeHtml(resp.by || "")}${resp.at ? " · " + escapeHtml(resp.at.slice(0,10)) : ""}</span></div>
+      ${resp.decision === "reworded" ? rvPart("Author's wording", resp.text) : ""}
+      ${resp.decision === "rejected" ? rvPart("Reason", resp.reason) : ""}
+      <div class="acts" style="margin-top:6px"><button class="s" data-rv-change="${i}">Change response</button></div>`;
+  } else {
+    respHtml = `<div class="acts"><span class="rv-st pending" style="align-self:center">Pending</span>
+      <button class="s" data-rv-acc="${i}" title="Accept the recommended resolution as written">Accept</button>
+      <button class="s" data-rv-rew="${i}" title="Accept with your own wording">Reword</button>
+      <button class="s warn" data-rv-rej="${i}" title="Reject, with a reason">Reject</button></div>`;
+  }
+  return `<div class="rv-rec"><b>Recommended resolution</b>
+    ${(r.refs || []).filter(Boolean).length ? `<div class="refs">${escapeHtml(r.refs.filter(Boolean).join(" · "))}</div>` : ""}
+    ${r.title ? `<div class="rt">${escapeHtml(r.title)}</div>` : ""}
+    ${r.text ? `<p>${escapeHtml(r.text)}</p>` : ""}${why}${dw}
+    ${r.source ? `<div class="rv-part"><b>From</b><p>${escapeHtml(r.source)}</p></div>` : ""}
+    <div class="rv-resp"><div class="rv-part" style="margin-top:0"><b>Author response</b></div>${respHtml}</div></div>`;
+}
+let rvEditing = null;
 function facetLine(c){
   const bits = [];
-  for(const f of facetDefs()){ if(f.key === "type" || f.key === "status") continue;
+  for(const f of facetDefs()){ if(f.key === "type" || f.key === "status" || f.key === "response") continue;
     const v = facetValsOf(c, f.key); if(v.length) bits.push((f.label || f.key) + ": " + v.join(", ")); }
   return bits.length ? `<div class="rv-facets">${escapeHtml(bits.join(" · "))}</div>` : "";
 }
@@ -3258,6 +3339,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
   };
   $("pRevText").addEventListener("input", e => autoGrow(e.target));
+  $("pRevWho").addEventListener("change", e => { try { localStorage.setItem(WHO_KEY, (e.target.value || "").trim()); } catch(_){} });
   $("pRevAdd").onclick = () => {
     if(!selected) return;
     const text = ($("pRevText").value || "").trim();

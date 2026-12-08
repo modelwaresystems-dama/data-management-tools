@@ -1,10 +1,10 @@
-/* MDA Readiness Scorer engine, scorer.js v1.0.0 (updated 2026-12-08 10:55 SAST).
+/* MDA Readiness Scorer engine, scorer.js v1.1.0 (updated 2026-12-08 11:05 SAST).
    Shared by the MDA Readiness Assessment console (Import & score) and the standalone scorer page.
-   Same rules as mda_readiness_scorer.py v1.0.0. Ingests MDA response workbooks (MDA Metadata Pack
+   Same rules as mda_readiness_scorer.py v1.1.0. Ingests MDA response workbooks (MDA Metadata Pack
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.0.0';
+const SCORER_VERSION='1.1.0';
 const TITLES={D1:'Dataset identity',D2:'Purpose and mandate use',D3:'Nomination rationale',D4:'Ownership and contacts',D5:'Source and authoritativeness',D6:'Subject/entity coverage',D7:'Structure and schema',D8:'Representation and volume',D9:'Coverage and history',D10:'Origination',D11:'Refresh and timeliness',D12:'Representative sample',D13:'Sharing and dependency context',M1:'Business metadata',M2:'Technical metadata',M3:'Operational metadata',M4:'Governance / stewardship',M5:'Data sensitivity classification',M6:'Data-quality metadata',M7:'Lifecycle / retention',M8:'Reference / master / identifier',M9:'Interoperability / exchange',M10:'Provenance / lineage',C1:'Privacy and DPC readiness',C2:'Hosting / data residency',C3:'Machine-readable + metadata',C4:'Data-sharing basis',C5:'Statutory registers maintained'};
 const AS=(function(){
  const EMAIL='[\\w.+-]+@[\\w-]+\\.[\\w.]+', PHONE='\\+?\\d[\\d \\-]{7,}\\d', YEAR='\\b(19|20)\\d\\d\\b';
@@ -207,6 +207,28 @@ const AS=(function(){
   return out;
  }
  // ---- layout 2: 15-requirement Initial Data Pack (Dataset Register) ----
+ const SAMPLE_MIN_ROWS=20, PH_VAL=/\b(sample|example|demo|test|dummy|fictitious|fake|lorem|placeholder|xxx+|abc)\b/i;
+ const SAMPLE_ASK='Provide a masked extract of real records (at least 100 rows), keeping real formats and value distributions, with code lists for coded columns, approved by the Data Owner; or, if no extract can leave the MDA, a column profile per field (null %, distinct count, value pattern, min/max) run on the real data.';
+ function assessSample(header,data,sensFields,synthetic){
+  sensFields=sensFields||[]; const hdr=header.filter(Boolean), n=hdr.length; const rows=data.map(r=>r.slice(0,n)); const checks=[];
+  const add=(c,ok,detail)=>checks.push({check:c,ok,detail});
+  add('Enough rows to show real value patterns',rows.length>=SAMPLE_MIN_ROWS,rows.length+' row(s); at least '+SAMPLE_MIN_ROWS+' needed to see formats, nulls and value spread.');
+  const tc=[]; rows.forEach(r=>r.forEach(c=>{ if(c&&!/^[\d\s.,:\/+-]+$/.test(c)) tc.push(c); })); const ph=tc.filter(c=>PH_VAL.test(c));
+  add('Values are not placeholders',(tc.length?ph.length/tc.length:0)<0.2,ph.length+' of '+tc.length+' text values are placeholders (e.g. '+([...new Set(ph)].sort().slice(0,3).join(', ')||'none')+').');
+  const seq=[]; hdr.forEach((h,j)=>{ const nums=[]; rows.forEach(r=>{ const v=String(r[j]||'').replace(/\D/g,''); if(v&&v.length>=4) nums.push(+v); });
+   if(nums.length>=3&&(nums.every((x,i)=>i===0||x-nums[i-1]===1)||nums.some(x=>/^(\d)\1{3,}\d*$/.test(String(x))))) seq.push(h); });
+  add('Identifiers are not invented sequences',!seq.length,seq.length?'Sequential or repeated-digit identifiers in: '+seq.join(', '):'No invented sequences found.');
+  const cst=hdr.filter((h,j)=>rows.length>=3&&new Set(rows.map(r=>r[j]).filter(Boolean)).size===1);
+  add('Columns show value variety',cst.length<=Math.max(1,Math.floor(n/4)),cst.length?cst.length+' of '+n+' columns hold a single value: '+cst.slice(0,6).join(', '):'Every column varies.');
+  const coded=hdr.filter((h,j)=>rows.length&&rows.filter(r=>r[j]).every(r=>/^\d{1,2}$/.test(r[j]))&&/gender|status|type|sex|marital|scanned|paid|approval|ministry|code/i.test(h));
+  add('Coded columns come with their code lists',!coded.length,coded.length?'Bare codes with no code list in the pack: '+coded.join(', '):'No bare codes.');
+  if(sensFields.length){ const hl=hdr.join(' ').toLowerCase();
+   const cov=sensFields.filter(([f,ph])=>String(ph||'').split(/[\/;()]| or /).some(t=>t.trim().length>2&&hl.includes(t.toLowerCase())));
+   add('Sensitive fields from the catalogue appear in the sample',cov.length>=sensFields.length/2,cov.length+' of '+sensFields.length+' sensitive catalogue fields appear as sample columns.'); }
+  const fails=checks.filter(c=>!c.ok).map(c=>c.check); const hard=['Enough rows to show real value patterns','Values are not placeholders','Identifiers are not invented sequences'];
+  const verdict=(synthetic&&fails.some(f=>hard.includes(f)))?'Not usable for classification':(fails.length?'Limited':'Usable');
+  return {rows:rows.length,columns:n,synthetic:!!synthetic,checks,verdict,summary:verdict+': '+(fails.length?fails.join('; ')+' failed.':'all checks passed.')+(synthetic?' Synthetic values carry no real distribution, so classification would rest on column names alone.':'')};
+ }
  const MAP15={D1:[1],D2:[2],D3:['priority'],D4:[3],D5:[4],D6:[5],D7:[6],D8:[6,7],D9:[7],D10:[8],D11:[9],D12:[15],D13:[14],
   M1:[1,2],M2:[6],M3:[4,7,9],M4:[3],M5:[10],M6:[12],M7:[11],M8:[13],M9:[14],M10:[4,8,14],
   C1:[10,'docs:privacy|data protection'],C2:['docs:cloud|hosting|hosted'],C3:[6,14],C4:[14,'docs:agreement|data-sharing|mou'],C5:['docs:register']};
@@ -224,19 +246,22 @@ const AS=(function(){
    const cRef=ci('dataset ref'),cF=ci('field'),cT=ci('type'),cS=ci('sensitivity'),cP=ci('physical');
    fr.slice(1).forEach(r=>{ const ref=cRef>=0?norm(r[cRef]):''; if(!ref) return; const f=fields[ref]=fields[ref]||{fields:0,fields_meaning:0,fields_type:0,fields_key:0,physical:0,sens:[]};
     f.fields++; f.fields_meaning+=norm(r[cF])?1:0; const ty=cT>=0?norm(r[cT]):''; f.fields_type+=ty?1:0; f.fields_key+=ty.toLowerCase()==='identifier'?1:0;
-    const ph=cP>=0?norm(r[cP]):''; f.physical+=(ph&&!ph.startsWith('-'))?1:0; if(cS>=0&&norm(r[cS])) f.sens.push(norm(r[cS])); }); }
+    const ph=cP>=0?norm(r[cP]):''; f.physical+=(ph&&!ph.startsWith('-'))?1:0; if(cS>=0&&norm(r[cS])){ f.sens.push(norm(r[cS]));
+     if(/pii|personal|sensitive|restricted|confidential|financial|biometric|health/i.test(norm(r[cS]))) (f.sens_fields=f.sens_fields||[]).push([norm(r[cF]),ph]); } }); }
   const docs=[]; const dt=by(t=>t.includes('doc')&&(t.includes('tracker')||t.includes('support')));
   if(dt) rowsOf(dt).slice(1).forEach(r=>{ const v=(r||[]).map(norm); if(v.some(Boolean)) docs.push(v); });
   const clsWs=by(t=>t.includes('classification')); const labels=[];
   if(clsWs) rowsOf(clsWs).slice(1).forEach(r=>{ const a=norm((r||[])[0]); if(a&&a.split(' ').length<=3) labels.push(a); });
   const samples={}; const ss=by(t=>t.includes('sample'));
   if(ss){ let cur=null,hs=false; rowsOf(ss).forEach(r=>{ const a=norm((r||[])[0]); const mm=a.match(/^([A-Z]+-D\d+)\b/);
-    if(mm){ cur=mm[1]; hs=false; samples[cur]=samples[cur]||{rows:0}; return; } if(cur&&a){ if(!hs) hs=true; else samples[cur].rows++; } }); }
+    if(mm){ cur=mm[1]; hs=false; samples[cur]=samples[cur]||{rows:0,header:[],data:[]}; return; }
+    if(cur&&a){ const vals=(r||[]).map(norm); if(!hs){ hs=true; samples[cur].header=vals; } else { samples[cur].rows++; samples[cur].data.push(vals); } } }); }
   const synthAll=!!ss&&/synthetic|fictitious/i.test(coverText.join(' '));
   rows.slice(1).forEach(row=>{ const ref=norm(row[0]); if(!ref||!row.slice(1).some(c=>norm(c))) return;
    const get=n=>(colReq[n]||[]).map(i=>norm(row[i])).filter(Boolean).join(' ');
    const lab=n=>(colReq[n]||[]).filter(i=>norm(row[i])).map(i=>hdr[i].split('[')[0].trim()+': '+norm(row[i])).join(' | ');
    const f=fields[ref]||{fields:0,fields_meaning:0,fields_type:0,fields_key:0,physical:0,sens:[]}; const smp=samples[ref]||{rows:0};
+   const sampleCheck=smp.rows?assessSample(smp.header,smp.data,f.sens_fields,synthAll||/synthetic|fictitious/i.test(get(15))):null;
    const extra={fields:f.fields,fields_meaning:f.fields_meaning,fields_type:f.fields_type,fields_key:f.fields_key,sample_rows:smp.rows,identifier:true,description:!!get(1),flags_set:f.sens.length>0};
    const reqs=R.map(([code])=>{ const src=MAP15[code], texts=[];
     src.forEach(s=>{ if(typeof s==='number'){ const v=lab(s); if(v) texts.push(v); }
@@ -254,6 +279,9 @@ const AS=(function(){
     if(code==='M2'&&x.result==='Met'&&/TBC|partial|not yet/i.test(get(6))){ x.result='Partial'; x.score=1; x.notes.push('Schema only partly extracted; full technical metadata TBC.'); x.asks.push('Supply the full technical schema (types, lengths, keys, encoding).'); }
     if(code==='D12'&&!smp.rows){ x.result='Not met'; x.score=0; x.notes.push('Sample plan only: no sample rows for this dataset in the Synthetic Samples sheet.');
      x.asks=['Supply the masked or synthetic sample for this dataset, with record count, masking method and Data Owner approval.']; }
+    if(code==='D12'&&sampleCheck){ x.sample_check=sampleCheck;
+     if(sampleCheck.verdict==='Not usable for classification'){ x.result='Not met'; x.score=0; x.notes.push('Sample not usable for classification: '+sampleCheck.summary); x.asks=[SAMPLE_ASK]; }
+     else if(sampleCheck.verdict==='Limited'){ if(x.result==='Met'){ x.result='Partial'; x.score=1; } x.notes.push('Sample of limited use for classification: '+sampleCheck.summary); x.asks.push(SAMPLE_ASK); } }
     if(code==='D3'&&x.result==='Partial') x.notes.push('This layout carries a priority only; no nomination rationale column.');
     if(code==='D12'&&synthAll&&x.result!=='Met') x.notes.push('Synthetic sample: structure only; the request allows a substitute with owner approval.');
     if(code==='C1'&&x.result==='Not met'&&/(privacy|data protection)[^|]*': (Available|Partial)/i.test(text)){ x.result='Partial'; x.score=1; x.notes.push('Privacy / data-protection documents are listed as available or partial, but the DPA duties are not itemised.'); }
@@ -262,7 +290,7 @@ const AS=(function(){
     x.source_columns=src.map(s=>typeof s==='number'?'Req '+s:s).join(', ');
     return x; });
    const flags=detectFlags(row.map(norm).concat(f.sens));
-   out.datasets.push(rollup({title:norm(row[1]),identifier:ref,source_sheet:reg.name,flags,requirements:reqs,priority:pri>=0?norm(row[pri]):'',nomination:'',sample_rows:smp.rows}));
+   out.datasets.push(rollup({title:norm(row[1]),identifier:ref,source_sheet:reg.name,flags,requirements:reqs,priority:pri>=0?norm(row[pri]):'',nomination:'',sample_rows:smp.rows,sample_check:sampleCheck}));
   });
   const ct=coverText.join(' ');
   out.mda_checks=[['Institution named',!!out.mda_name],['Submission version and date',/version\s*\d/i.test(ct)&&re(YEAR).test(ct)],
@@ -283,10 +311,11 @@ const AS=(function(){
    not_ready:ds.filter(d=>d.summary.determination==='Not ready').length,mean_score_pct:Math.round(10*ds.reduce((a,d)=>a+d.summary.score_pct,0)/ds.length)/10}:{datasets:0};
   return out;
  }
- return {scoreSheets, REQS:R, ALWAYS};
+ return {scoreSheets, REQS:R, ALWAYS, assessSample, SAMPLE_MIN_ROWS};
 })();
 
 // ---- workbook I/O (needs SheetJS as XLSX) ----
+const SAMPLE_MIN_ROWS_EXPORT=AS.SAMPLE_MIN_ROWS;
 function sheetsFromArrayBuffer(XLSX,buf){
   const wb=XLSX.read(buf,{type:'array',cellDates:true});
   return wb.SheetNames.map(n=>({name:n,rows:XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,blankrows:true,defval:'',raw:false,dateNF:'yyyy-mm-dd'})}));
@@ -317,11 +346,16 @@ function buildScoredWorkbook(XLSX,results){
   add('Matrix',mat,[26,12,36,16].concat(CODES.map(()=>8)));
   add('Detail',det,[24,12,6,26,20,8,9,14,18,70,34,34,40]);
   add('Follow-ups',fu,[20,24,12,34,6,26,9,90]);
+  const su=[['Institution','Ref','Dataset','Verdict','Rows','Check','Result','Detail']];
+  results.forEach(res=>res.datasets.forEach(d=>{ const sc=d.sample_check; if(!sc){ if(res.layout==='data_pack') su.push([res.mda_name||'',d.identifier,d.title,'No sample','','','','No sample rows supplied for this dataset.']); return; }
+    sc.checks.forEach(c=>su.push([res.mda_name||'',d.identifier,d.title,sc.verdict,sc.rows,c.check,c.ok?'Met':'Not met',c.detail])); }));
+  if(su.length>1) add('Sample usefulness',su,[24,12,34,26,6,44,9,80]);
   add('Institution checks',chk,[30,40,40,10]);
   add('Method',[['Scorer v'+SCORER_VERSION+'. Each requirement is checked for the elements its acceptance criterion asks for.'],
     ['Met = every required element present with no TBC wording. Partial = some elements, or TBC wording. Not met = blank, placeholder, or no required element. N/A = Not applicable with a reason, where allowed.'],
     ['Score % = points / (2 x applicable requirements). Determination: Not ready if an applicable blocking requirement is Not met; Ready with gaps if any requirement is short of Met; Ready otherwise.'],
     ['Blocking: D4, D5, D7, D12, M2, M4 always; C1 for personal/sensitive/health; C2 for personal/critical/health; C3 for public-network exchange.'],
+    ['D12 sample usefulness: at least '+SAMPLE_MIN_ROWS_EXPORT+' rows, no placeholder values, no invented sequential identifiers, value variety, code lists for coded columns, and coverage of the sensitive catalogue fields. A synthetic sample failing rows, placeholders or sequences is Not usable for classification and D12 is Not met.'],
     ['C1 uses a derived DPA checklist; the official DPC checklist is pending. Data Pack (15-requirement) columns are mapped onto D/M/C.'],
     ['Automated first pass: an assessor confirms each result. Definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.']],[150]);
   return wb;

@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.0.0"
-__updated__ = "2026-12-08 10:20 SAST"
+__version__ = "1.1.0"
+__updated__ = "2026-12-08 11:05 SAST"
 
 import argparse
 import datetime as dt
@@ -594,6 +594,76 @@ def mda_level_checks_pack(t):
 
 
 # --------------------------------------------------------------------------
+# Sample usefulness for classification
+# --------------------------------------------------------------------------
+SAMPLE_MIN_ROWS = 20
+PLACEHOLDER_VAL = re.compile(r"\b(sample|example|demo|test|dummy|fictitious|fake|lorem|placeholder|xxx+|abc)\b", I)
+
+
+def assess_sample(header, data, sens_fields=None, synthetic=False):
+    """Can an assessor classify the dataset from this sample? Returns checks and a verdict."""
+    sens_fields = sens_fields or []
+    hdr = [h for h in header if h]
+    ncol = len(hdr)
+    rows = [r[:ncol] for r in data]
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({"check": name, "ok": ok, "detail": detail})
+
+    add("Enough rows to show real value patterns", len(rows) >= SAMPLE_MIN_ROWS,
+        f"{len(rows)} row(s); at least {SAMPLE_MIN_ROWS} needed to see formats, nulls and value spread.")
+    text_cells = [c for r in rows for c in r if c and not re.fullmatch(r"[\d\s.,:/+-]+", c)]
+    ph = [c for c in text_cells if PLACEHOLDER_VAL.search(c)]
+    share = (len(ph) / len(text_cells)) if text_cells else 0
+    add("Values are not placeholders", share < 0.2,
+        f"{len(ph)} of {len(text_cells)} text values are placeholders (e.g. {', '.join(sorted(set(ph))[:3]) or 'none'}).")
+    seq_cols = []
+    for j, h in enumerate(hdr):
+        nums = []
+        for r in rows:
+            v = re.sub(r"\D", "", r[j]) if j < len(r) else ""
+            if v and len(v) >= 4:
+                nums.append(int(v))
+        if len(nums) >= 3 and (all(b - a == 1 for a, b in zip(nums, nums[1:])) or
+                               any(re.fullmatch(r"(\d)\1{3,}\d*", str(n)) for n in nums)):
+            seq_cols.append(h)
+    add("Identifiers are not invented sequences", not seq_cols,
+        ("Sequential or repeated-digit identifiers in: " + ", ".join(seq_cols)) if seq_cols else "No invented sequences found.")
+    const_cols = [h for j, h in enumerate(hdr) if len(rows) >= 3 and len({r[j] for r in rows if j < len(r) and r[j]}) == 1]
+    add("Columns show value variety", len(const_cols) <= max(1, ncol // 4),
+        (f"{len(const_cols)} of {ncol} columns hold a single value: " + ", ".join(const_cols[:6])) if const_cols else "Every column varies.")
+    coded = [h for j, h in enumerate(hdr)
+             if rows and all(re.fullmatch(r"\d{1,2}", r[j]) for r in rows if j < len(r) and r[j])
+             and re.search(r"gender|status|type|sex|marital|scanned|paid|approval|ministry|code", h, I)]
+    add("Coded columns come with their code lists", not coded,
+        ("Bare codes with no code list in the pack: " + ", ".join(coded)) if coded else "No bare codes.")
+    if sens_fields:
+        hl = " ".join(hdr).lower()
+        covered = [f for f, phys in sens_fields
+                   if any(tok and tok.lower() in hl for tok in re.split(r"[/;()]| or ", phys or "") if len(tok.strip()) > 2)]
+        add("Sensitive fields from the catalogue appear in the sample", len(covered) >= len(sens_fields) / 2,
+            f"{len(covered)} of {len(sens_fields)} sensitive catalogue fields appear as sample columns.")
+    fails = [c["check"] for c in checks if not c["ok"]]
+    hard = {"Enough rows to show real value patterns", "Values are not placeholders", "Identifiers are not invented sequences"}
+    if synthetic and (hard & set(fails)):
+        verdict = "Not usable for classification"
+    elif fails:
+        verdict = "Limited"
+    else:
+        verdict = "Usable"
+    return {"rows": len(rows), "columns": ncol, "synthetic": bool(synthetic), "checks": checks, "verdict": verdict,
+            "summary": (f"{verdict}: " + ("; ".join(fails) + " failed." if fails else "all checks passed.")) +
+                       (" Synthetic values carry no real distribution, so classification would rest on column names alone." if synthetic else "")}
+
+
+SAMPLE_ASK = ("Provide a masked extract of real records (at least 100 rows), keeping real formats and value "
+              "distributions, with code lists for coded columns, approved by the Data Owner; or, if no extract "
+              "can leave the MDA, a column profile per field (null %, distinct count, value pattern, min/max) "
+              "run on the real data.")
+
+
+# --------------------------------------------------------------------------
 # Reader 2: 15-requirement Initial Data Pack layout (Dataset Register)
 # --------------------------------------------------------------------------
 # Column [Req N] -> D/M/C codes it evidences
@@ -661,6 +731,8 @@ def read_data_pack(wb):
             f["physical"] += bool(phys) and not phys.startswith("-")
             if c_sens is not None and norm(row[c_sens]):
                 f["sens"].append(norm(row[c_sens]))
+                if re.search(r"pii|personal|sensitive|restricted|confidential|financial|biometric|health", norm(row[c_sens]), I):
+                    f.setdefault("sens_fields", []).append((norm(row[c_fld]), phys))
 
     # Supporting docs tracker
     docs = []
@@ -690,13 +762,16 @@ def read_data_pack(wb):
             mm = re.match(r"([A-Z]+-D\d+)\b", a)
             if mm:
                 cur, hdr_seen = mm.group(1), False
-                samples.setdefault(cur, {"rows": 0, "title": a})
+                samples.setdefault(cur, {"rows": 0, "title": a, "header": [], "data": []})
                 continue
             if cur and a:
+                vals = [norm(c) for c in row]
                 if not hdr_seen:
                     hdr_seen = True
+                    samples[cur]["header"] = vals
                 else:
                     samples[cur]["rows"] += 1
+                    samples[cur]["data"].append(vals)
             elif not a:
                 pass
     synthetic_all = bool(ss) and re.search(r"synthetic|fictitious", " ".join(cover_text), I)
@@ -710,6 +785,10 @@ def read_data_pack(wb):
                                          for i in col_req.get(n, []) if norm(row[i]))
         f = fields.get(ref, {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0, "physical": 0, "sens": []})
         smp = samples.get(ref, {"rows": 0})
+        sample_check = None
+        if smp.get("rows"):
+            sample_check = assess_sample(smp["header"], smp["data"], f.get("sens_fields"),
+                                         synthetic=bool(synthetic_all) or bool(re.search(r"synthetic|fictitious", get(15), I)))
         extra = {k: f[k] for k in ("fields", "fields_meaning", "fields_type", "fields_key")}
         # a field catalogue with indicative fields and no datatype detail is partial evidence; keep counts honest
         extra["sample_rows"] = smp["rows"]
@@ -764,6 +843,17 @@ def read_data_pack(wb):
                 sr["asks"] = ["Supply the masked or synthetic sample for this dataset, with record count, masking method and Data Owner approval."]
             if code == "D3" and sr["result"] == "Partial":
                 sr["notes"].append("This layout carries a priority only; no nomination rationale column.")
+            if code == "D12" and sample_check:
+                sr["sample_check"] = sample_check
+                if sample_check["verdict"] == "Not usable for classification":
+                    sr["result"], sr["score"] = "Not met", 0
+                    sr["notes"].append("Sample not usable for classification: " + sample_check["summary"])
+                    sr["asks"] = [SAMPLE_ASK]
+                elif sample_check["verdict"] == "Limited":
+                    if sr["result"] == "Met":
+                        sr["result"], sr["score"] = "Partial", 1
+                    sr["notes"].append("Sample of limited use for classification: " + sample_check["summary"])
+                    sr["asks"].append(SAMPLE_ASK)
             if code == "D12" and synthetic_all and sr["result"] != "Met":
                 sr["notes"].append("Synthetic sample: structure only; the request allows a substitute with owner approval.")
             if code == "C1" and sr["result"] == "Not met" and re.search(r"(privacy|data protection)[^|]*': (Available|Partial)", text, I):
@@ -785,6 +875,7 @@ def read_data_pack(wb):
             "priority": norm(row[pri_col]) if pri_col is not None else "",
             "field_catalogue": {k: f[k] for k in ("fields", "physical", "fields_type")},
             "sample_rows": smp["rows"],
+            "sample_check": sample_check,
         }))
 
     ct = " ".join(cover_text)
@@ -944,6 +1035,21 @@ def write_report(res, path):
            [20, 12, 34, 6, 26, 10, 90])
     wf.auto_filter.ref = f"A1:G{len(frows) + 1}"
 
+    srows = []
+    for d in res["datasets"]:
+        sc = d.get("sample_check")
+        if not sc:
+            srows.append([d["identifier"], d["title"], "No sample", "", "", "", "No sample rows supplied for this dataset."])
+            continue
+        for c in sc["checks"]:
+            srows.append([d["identifier"], d["title"], sc["verdict"], sc["rows"], c["check"], "Met" if c["ok"] else "Not met", c["detail"]])
+    if srows:
+        wsu = wb.create_sheet("Sample usefulness", 4)
+        _table(wsu, ["Ref", "Dataset", "Verdict", "Rows", "Check", "Result", "Detail"], srows, [12, 34, 24, 6, 44, 9, 80])
+        for row in wsu.iter_rows(min_row=2, min_col=3, max_col=3):
+            for c in row:
+                c.fill = FILL["Not met"] if c.value in ("Not usable for classification", "No sample") else (
+                    FILL["Partial"] if c.value == "Limited" else FILL["Met"])
     if res.get("supporting_docs"):
         wsd = wb.create_sheet("Supporting docs")
         _table(wsd, ["Group", "Document", "Availability", "Notes"],
@@ -962,6 +1068,9 @@ def write_report(res, path):
         "is Partial or any requirement is short of Met; Ready otherwise.",
         "Blocking: D4, D5, D7, D12, M2, M4 always. C1 when personal/sensitive/health data; C2 when personal/critical/health; "
         "C3 when exchanged over public networks (flags are read from the response).",
+        f"D12 sample usefulness: a sample is tested for at least {SAMPLE_MIN_ROWS} rows, placeholder values, invented sequential "
+        "identifiers, value variety, bare codes without code lists, and coverage of the catalogue's sensitive fields. A synthetic "
+        "sample that fails rows, placeholders or sequences is 'Not usable for classification' and D12 is Not met.",
         "C1 uses a derived DPA checklist (registration, record of processing, DPIA, DPO, breach process); the official DPC checklist is pending.",
         "Data Pack (15-requirement) layout: columns are mapped to D/M/C codes (see 'Source / evidence' on Detail). "
         "C1, C2, C4, C5 were not asked in that request, so they draw on the Supporting Docs Tracker and usually become follow-ups.",

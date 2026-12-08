@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.14.0">
+<meta name="version" content="2.14.1">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -3415,18 +3415,42 @@ function deepestLevel(){ return Math.max(0, ...data.nodes.map(n => n.level)); }
 
 /* ============ Taxonomy & Tag Manager (idx3) ============ */
 function b64utf8(x){ return btoa(unescape(encodeURIComponent(x))); }
-async function ghPut(path, obj, message){
+/* 2.14.1: saves no longer fail with "does not match" after an earlier save. The sha is read uncached (the browser
+   kept GitHub's 60-second cached answer, so a second save sent a stale sha), the sha from each successful save is
+   remembered, saves to one file run one at a time, and a sha conflict is retried once with a fresh read. */
+const ghShaCache = {}; let ghPutChain = Promise.resolve();
+async function ghFreshSha(enc){
+  const url = "https://api.github.com/repos/" + repoCfg.owner + "/" + repoCfg.repo + "/contents/" + enc +
+              "?ref=" + encodeURIComponent(repoCfg.branch) + "&t=" + Date.now();
+  const h = { "Accept":"application/vnd.github.object+json" };
+  if(repoCfg.token) h["Authorization"] = "Bearer " + repoCfg.token;
+  try { const r = await fetch(url, { headers:h, cache:"no-store" }); if(!r.ok) return null; const j = await r.json(); return j.sha || null; }
+  catch(e){ return null; }
+}
+async function ghPutOnce(path, obj, message, fresh){
   const enc = path.split("/").map(encodeURIComponent).join("/");
-  let sha = null;
-  try { const r = await gh("/contents/" + enc + "?ref=" + encodeURIComponent(repoCfg.branch)); const j = await r.json(); sha = j.sha; } catch(e){}
+  let sha = (!fresh && ghShaCache[path]) || await ghFreshSha(enc);
   const body = { message: message, branch: repoCfg.branch, content: b64utf8(JSON.stringify(obj, null, 1)) };
   if(sha) body.sha = sha;
   const url = "https://api.github.com/repos/" + repoCfg.owner + "/" + repoCfg.repo + "/contents/" + enc;
-  const res = await fetch(url, { method:"PUT",
+  const res = await fetch(url, { method:"PUT", cache:"no-store",
     headers:{ "Accept":"application/vnd.github+json", "Authorization":"Bearer " + repoCfg.token, "Content-Type":"application/json" },
     body: JSON.stringify(body) });
-  if(!res.ok){ let m = res.status + " " + res.statusText; try { const e = await res.json(); if(e.message) m = e.message; } catch(_){} throw new Error(m); }
-  return res.json();
+  if(!res.ok){ let m = res.status + " " + res.statusText; try { const e = await res.json(); if(e.message) m = e.message; } catch(_){}
+    const err = new Error(m); err.status = res.status; throw err; }
+  const j = await res.json();
+  if(j && j.content && j.content.sha) ghShaCache[path] = j.content.sha;
+  return j;
+}
+function ghPut(path, obj, message){
+  const run = async () => {
+    try { return await ghPutOnce(path, obj, message, false); }
+    catch(err){
+      if(err.status === 409 || err.status === 422 || /does not match|sha/i.test(err.message)){ delete ghShaCache[path]; return await ghPutOnce(path, obj, message, true); }
+      throw err;
+    }
+  };
+  const p = ghPutChain.then(run, run); ghPutChain = p.catch(() => {}); return p;
 }
 function tmFindNode(ns,id){ for(const n of ns){ if(n.id===id) return n; if(n.children){ const r=tmFindNode(n.children,id); if(r) return r; } } return null; }
 function tmRemoveNode(ns,id){ for(let i=0;i<ns.length;i++){ if(ns[i].id===id){ ns.splice(i,1); return true; } if(ns[i].children && tmRemoveNode(ns[i].children,id)) return true; } return false; }

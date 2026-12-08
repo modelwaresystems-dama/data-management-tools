@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.6.0">
+<meta name="version" content="2.7.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -192,6 +192,26 @@ button.s:hover{background:#F7F6F4}
 button.s.warn{color:#B4443E;border-color:#EBD3D1}
 .tagpill{display:inline-block;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   padding:3px 8px;border-radius:4px;font-weight:700}
+/* ---------- review comments (2.7.0) ---------- */
+aside.wide{width:440px}
+.rv-tags{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}
+.rv-tags .tagpill{color:#fff}
+.rv-card{border:1px solid var(--line);border-left:4px solid #888;border-radius:7px;padding:9px 11px;margin-bottom:8px;background:#fff}
+.rv-card.done{opacity:.55}
+.rv-head{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:5px}
+.rv-head .tagpill{color:#fff;font-size:9px;padding:2px 6px}
+.rv-ref{font-size:11px;font-weight:700;color:var(--ink-soft)}
+.rv-sev{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#B4443E}
+.rv-title{font-size:12.5px;line-height:1.45;font-weight:700;margin-bottom:4px}
+.rv-part{margin-top:6px}
+.rv-part b{display:block;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:2px}
+.rv-part p{font-size:12px;line-height:1.55;color:var(--ink);white-space:pre-wrap}
+.rv-part ul{margin:0 0 0 16px;font-size:12px;line-height:1.55}
+.rv-acts{display:flex;gap:6px;margin-top:8px}
+.rv-acts button{font-size:11px;padding:4px 8px}
+.rv-new select,.rv-new input[type=text]{border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;font-size:12px}
+.rv-new textarea{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;font-size:12.5px;
+  line-height:1.5;resize:none;overflow:hidden;min-height:60px;margin:7px 0}
 
 /* ---------- overlay dialogs ---------- */
 .scrim{position:fixed;inset:0;background:rgba(30,34,41,.35);display:none;z-index:9;
@@ -364,6 +384,21 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
           <datalist id="tagList"></datalist>
           <button class="s" id="pTagSave">Set</button>
           <button class="s" id="pTagClear" title="Remove a hand-assigned tag">Clear</button>
+        </div>
+      </div>
+      <div class="sec" id="pRevSec"><h3>Review comments <span id="pRevCount" style="text-transform:none;letter-spacing:0"></span></h3>
+        <div class="rv-tags" id="pRevTags"></div>
+        <div id="pRev"></div>
+        <div class="rv-new">
+          <div class="row">
+            <select id="pRevTag" title="Review tag for the new comment"></select>
+            <input type="text" id="pRevRef" placeholder="Ref, e.g. TX-01" style="flex:0 1 120px">
+          </div>
+          <textarea id="pRevText" placeholder="Add a review comment on this node"></textarea>
+          <div class="row">
+            <button class="s" id="pRevAdd">Add comment</button>
+            <button class="s" id="pRevSave" title="Write this map's overlay (review tags, comments and curation) to the repository">Save overlay to repository</button>
+          </div>
         </div>
       </div>
       <div class="sec"><h3>Sources behind this branch</h3><div id="pSrc"></div></div>
@@ -558,6 +593,14 @@ function detectTags(){
   for(const id in tagOf) counts[tagOf[id]] = (counts[tagOf[id]] || 0) + 1;
   tags = Object.keys(counts).map(key => ({ key, label:key, count:counts[key] }))
               .sort((a,b) => b.count - a.count || a.key.localeCompare(b.key));
+  /* 5. review tags (2.7.0): carried by the comments in view.comments. A node can hold
+     several (Fluency, Technical, Scorecard), so they sit beside the single tag above. */
+  buildReviewTags();
+  const rcount = {};
+  for(const id in revTagsOf) for(const t of revTagsOf[id]) rcount[t] = (rcount[t] || 0) + 1;
+  const rtags = reviewTagKeys().filter(k => rcount[k])
+    .map(key => ({ key, label:key, count:rcount[key], review:true }));
+  tags = rtags.concat(tags.filter(t => !rcount[t.key]));
 }
 function branchOf(n){ let c=n; while(c && c.level>1) c = byId[c.parent_id]; return c || n; }
 function displayLabel(n){
@@ -604,9 +647,14 @@ function nodeMatches(n){
   if(filter){
     /* branches are never tagged, so they must not satisfy a tag filter on their own -
        they survive only if something beneath them matches (B10c) */
-    if(n.level < 2) return false;
-    if(filter === "__untagged__"){ if(tagOf[n.id]) return false; }
-    else if(tagOf[n.id] !== filter) return false;
+    if(isReviewTag(filter)){
+      /* review tags can sit on any level, including sections and the root */
+      if(!(revTagsOf[n.id] || []).includes(filter)) return false;
+    } else {
+      if(n.level < 2) return false;
+      if(filter === "__untagged__"){ if(tagOf[n.id]) return false; }
+      else if(tagOf[n.id] !== filter) return false;
+    }
   }
   if(keyword && !rawLabel(n).toLowerCase().includes(keyword)) return false;
   return true;
@@ -813,6 +861,7 @@ function drawRoot(it){
       "font-family":"MMSans, sans-serif", "font-size":T.rootSize, "font-weight":"700", fill:"#2E3440" });
     t.textContent = ln; g.appendChild(t);
   });
+  reviewMarks(g, it);
   return keyable(g, it.node.id);
 }
 
@@ -827,6 +876,7 @@ function drawBranch(it){
     t.textContent = ln; g.appendChild(t);
   });
   if(it.kidCount) g.appendChild(badge(it));
+  reviewMarks(g, it);
   return keyable(g, it.node.id);
 }
 
@@ -848,6 +898,7 @@ function drawLeaf(it){
     t.textContent = ln; g.appendChild(t);
   });
   if(it.kidCount) g.appendChild(badge(it));
+  reviewMarks(g, it);
   return keyable(g, it.node.id);
 }
 
@@ -871,6 +922,7 @@ function drawDeep(it){
     t.textContent = ln; g.appendChild(t);
   });
   if(it.kidCount) g.appendChild(badge(it));
+  reviewMarks(g, it);
   return keyable(g, it.node.id);
 }
 
@@ -913,6 +965,128 @@ function fit(){
   applyTransform();
 }
 
+/* ============ review tags + comments (2.7.0) ============
+   Peer-review feedback laid over a map. Lives in the VIEW overlay, never in the
+   extraction:  view.review_tags = [{key, colour, description}]
+                view.comments    = { nodeId: [{id, tag, ref, kind, severity, title,
+                                    text, action, done_when, where, source, status}] }
+   Loaded from the repository like any mindmap.view.v1 file and written back with
+   "Save overlay to repository". */
+const REVIEW_DEFAULTS = [
+  { key:"Fluency",   colour:"#2F6FD0" },
+  { key:"Technical", colour:"#C2410C" },
+  { key:"Scorecard", colour:"#15803D" }];
+let revTagsOf = {};
+function reviewTagDefs(){
+  const defs = (view.review_tags && view.review_tags.length) ? view.review_tags.slice() : REVIEW_DEFAULTS.slice();
+  const seen = new Set(defs.map(d => d.key));
+  for(const id in (view.comments || {})) for(const c of view.comments[id]||[])
+    if(c.tag && !seen.has(c.tag)){ seen.add(c.tag); defs.push({ key:c.tag, colour:"#6B7280" }); }
+  return defs;
+}
+function reviewTagKeys(){ return reviewTagDefs().map(d => d.key); }
+function isReviewTag(k){ return !!k && reviewTagKeys().includes(k) &&
+  Object.values(revTagsOf).some(a => a.includes(k)); }
+function reviewColour(k){ const d = reviewTagDefs().find(x => x.key === k); return (d && d.colour) || "#6B7280"; }
+function commentsOf(id){ return ((view.comments || {})[id] || []); }
+function buildReviewTags(){
+  revTagsOf = {};
+  const order = reviewTagKeys();
+  for(const id in (view.comments || {})){
+    if(!byId[id]) continue;
+    const ts = [...new Set((view.comments[id] || []).map(c => c.tag).filter(Boolean))];
+    if(ts.length) revTagsOf[id] = ts.sort((a,b) => order.indexOf(a) - order.indexOf(b));
+  }
+}
+/* small coloured counters above the node's top-right corner, one per review tag.
+   Attributes, not CSS, so SVG/PNG exports keep them. */
+function reviewMarks(g, it){
+  const ts = revTagsOf[it.node.id]; if(!ts || !ts.length) return;
+  const cs = commentsOf(it.node.id);
+  ts.forEach((t, i) => {
+    const n = cs.filter(c => c.tag === t && c.status !== "resolved").length;
+    const cx = it.x + it.w - 8 - i * 19, cy = it.y - 3;
+    const m = svgEl("g", { "class":"rvmark" });
+    m.appendChild(svgEl("circle", { cx, cy, r:8, fill: n ? reviewColour(t) : "#B8BEC7", stroke:"#fff", "stroke-width":1.5 }));
+    const tx = svgEl("text", { x:cx, y:cy + 3.3, "text-anchor":"middle", "font-family":"MMSans, sans-serif",
+      "font-size":9, "font-weight":"700", fill:"#fff", "pointer-events":"none" });
+    tx.textContent = t.charAt(0) + (n > 1 ? n : "");
+    const tip = svgEl("title", {}); tip.textContent = t + ": " + n + " open comment" + (n === 1 ? "" : "s");
+    m.appendChild(tx); m.appendChild(tip); g.appendChild(m);
+  });
+}
+function rvPart(label, v){
+  if(v == null || v === "" || (Array.isArray(v) && !v.length)) return "";
+  const body = Array.isArray(v) ? "<ul>" + v.map(x => "<li>" + escapeHtml(x) + "</li>").join("") + "</ul>"
+                                : "<p>" + escapeHtml(v) + "</p>";
+  return `<div class="rv-part"><b>${escapeHtml(label)}</b>${body}</div>`;
+}
+let rvPanelTag = null, rvPanelFor = null;
+function renderReviewPanel(id){
+  const cs = commentsOf(id);
+  /* the panel follows the map filter: filtering the map by Technical shows Technical first */
+  if(rvPanelFor !== id){ rvPanelFor = id; rvPanelTag = isReviewTag(filter) ? filter : null; }
+  const defs = reviewTagDefs();
+  $("panel").classList.toggle("wide", cs.length > 0);
+  $("pRevCount").textContent = cs.length ? "· " + cs.length : "";
+  const nOf = t => cs.filter(c => c.tag === t).length;
+  $("pRevTags").innerHTML = (revTagsOf[id] || []).length > 1 || rvPanelTag
+    ? [`<button class="tagpill" data-rv-show="" style="border:0;cursor:pointer;background:${rvPanelTag ? "#B8BEC7" : "#2E3440"}">All ${cs.length}</button>`]
+        .concat((revTagsOf[id] || []).map(t => `<button class="tagpill" data-rv-show="${escapeHtml(t)}" title="Show only ${escapeHtml(t)} comments"
+          style="border:0;cursor:pointer;background:${reviewColour(t)};opacity:${!rvPanelTag || rvPanelTag === t ? 1 : .4}">${escapeHtml(t)} ${nOf(t)}</button>`)).join("")
+    : (revTagsOf[id] || []).map(t => `<span class="tagpill" style="background:${reviewColour(t)}">${escapeHtml(t)} ${nOf(t)}</span>`).join("");
+  $("pRevTags").querySelectorAll("[data-rv-show]").forEach(b => b.onclick = () => {
+    rvPanelTag = b.dataset.rvShow || null; renderReviewPanel(id); });
+  const ord = defs.map(d => d.key);
+  const sorted = cs.map((c, i) => ({ c, i })).filter(x => !rvPanelTag || x.c.tag === rvPanelTag).sort((a, b) =>
+    (ord.indexOf(a.c.tag) - ord.indexOf(b.c.tag)) || (a.i - b.i));
+  $("pRev").innerHTML = sorted.length ? sorted.map(({ c, i }) => `
+    <div class="rv-card${c.status === "resolved" ? " done" : ""}" style="border-left-color:${reviewColour(c.tag)}">
+      <div class="rv-head"><span class="tagpill" style="background:${reviewColour(c.tag)}">${escapeHtml(c.tag || "")}</span>
+        ${c.ref ? `<span class="rv-ref">${escapeHtml(c.ref)}</span>` : ""}
+        ${c.kind ? `<span class="rv-ref" style="font-weight:400">${escapeHtml(c.kind)}</span>` : ""}
+        ${c.severity ? `<span class="rv-sev">${escapeHtml(c.severity)}</span>` : ""}</div>
+      ${c.title ? `<div class="rv-title">${escapeHtml(c.title)}</div>` : ""}
+      ${rvPart("Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
+      ${rvPart("Where in the draft", c.where)}${rvPart("How the other reviews saw it", c.alignment)}${rvPart("Author decision", c.decision)}${rvPart("Source", c.source)}
+      <div class="rv-acts"><button class="s" data-rv-res="${i}">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
+        <button class="s warn" data-rv-del="${i}">Delete</button></div>
+    </div>`).join("")
+    : '<p class="note">No review comments on this node yet.</p>';
+  $("pRevTag").innerHTML = defs.map(d => `<option${d.key === rvPanelTag ? " selected" : ""}>${escapeHtml(d.key)}</option>`).join("");
+  $("pRev").querySelectorAll("[data-rv-res]").forEach(b => b.onclick = () => {
+    const c = commentsOf(id)[+b.dataset.rvRes]; if(!c) return;
+    c.status = c.status === "resolved" ? "open" : "resolved"; c.updated_at = new Date().toISOString();
+    reviewChanged(id);
+  });
+  $("pRev").querySelectorAll("[data-rv-del]").forEach(b => b.onclick = () => {
+    const arr = commentsOf(id); arr.splice(+b.dataset.rvDel, 1);
+    if(!arr.length) delete view.comments[id];
+    reviewChanged(id);
+  });
+}
+function autoGrow(el){ el.style.height = "auto"; el.style.height = (el.scrollHeight + 2) + "px"; }
+let rvSaveTimer = null;
+function reviewChanged(id){
+  syncView(); detectTags(); render(); chips(); select(id);
+  if(repoCfg.token){ clearTimeout(rvSaveTimer); rvSaveTimer = setTimeout(() => saveViewToRepo(true), 1500); }
+  else toast("Saved in this browser. Connect the repository to save the overlay there.");
+}
+function viewRepoPath(){
+  if(view.repo_path) return view.repo_path;
+  return String(repoCfg.folder || "").replace(/\/+$/,"") + "/_views/" + view.map_id + ".view.json";
+}
+async function saveViewToRepo(quiet){
+  if(!repoReady() || !repoCfg.token){ toast("Set the repository and token (Repository) before saving to it."); return; }
+  view.repo_path = viewRepoPath();
+  view.updated_at = new Date().toISOString();
+  try {
+    await ghPut(view.repo_path, view, "Mind map overlay: " + (data.map.title || view.map_id) + " (Mind Map Workbench v" + BUILD + ")");
+    syncView();
+    toast((quiet ? "Saved to " : "Overlay saved to ") + repoCfg.repo + "/" + view.repo_path);
+  } catch(err){ toast("Could not save the overlay: " + err.message); }
+}
+
 /* ============ selection + panel ============ */
 function select(id){
   selected = id; render();
@@ -929,7 +1103,8 @@ function select(id){
   pill.style.background = tg ? mix(hue,.18) : "#F1EFEC";
   pill.style.color = tg ? darken(hue,.36) : "#9AA1AC";
   $("pTagIn").value = (view.manual_tags||{})[n.id] || "";
-  $("tagList").innerHTML = tags.map(t=>`<option value="${escapeHtml(t.key)}">`).join("");
+  $("tagList").innerHTML = tags.filter(t=>!t.review).map(t=>`<option value="${escapeHtml(t.key)}">`).join("");
+  renderReviewPanel(n.id);
   const ids = (br.source_ids || n.source_ids || []);
   const srcs = ids.map(i=>(data.sources||[]).find(s=>s.id===i)).filter(Boolean);
   const noteHtml = n.note
@@ -977,15 +1152,16 @@ function chips(){
     return;
   }
   const lbl = document.createElement("span"); lbl.className = "lbl"; lbl.textContent = "Filter"; bar.appendChild(lbl);
-  const mk = (key, label, count) => {
+  const mk = (key, label, count, colour) => {
     const b = document.createElement("button");
     b.className = "chip" + (filter===key ? " on" : "");
+    if(colour) b.style.cssText = "border-color:" + colour + ";" + (filter===key ? "background:" + colour + ";color:#fff" : "color:" + colour);
     b.innerHTML = escapeHtml(label) + (count!=null ? ` <span class="n">${count}</span>` : "");
     b.onclick = () => { filter = (filter===key ? null : key); selected = null;
       $("panel").classList.remove("open"); render(); chips(); fit(); };
     bar.appendChild(b);
   };
-  for(const t of tags) mk(t.key, t.label, t.count);
+  for(const t of tags) mk(t.key, t.label, t.count, t.review ? reviewColour(t.key) : null);
   const untagged = data.nodes.filter(n=>n.level>=2 && !tagOf[n.id]).length;
   if(untagged) mk("__untagged__", "Untagged", untagged);
   if(filter){
@@ -1602,13 +1778,13 @@ function adaptRaw(j, filename, folder){
 
 /* Run fn with a different map installed, then put everything back. */
 function withMap(d, v, fn){
-  const s = { data, view, filter, selected, laid, byId, kids, tags, tagOf, colourCache };
+  const s = { data, view, filter, selected, laid, byId, kids, tags, tagOf, colourCache, revTagsOf };
   data = d; view = v || blankView(d.map.id); filter = null; selected = null;
   let out;
   try { index(); out = fn(); }
   finally {
     data = s.data; view = s.view; filter = s.filter; selected = s.selected;
-    laid = s.laid; byId = s.byId; kids = s.kids; tags = s.tags; tagOf = s.tagOf;
+    laid = s.laid; byId = s.byId; kids = s.kids; tags = s.tags; tagOf = s.tagOf; revTagsOf = s.revTagsOf;
     colourCache = s.colourCache;
   }
   return out;
@@ -2973,6 +3149,20 @@ document.addEventListener("DOMContentLoaded", () => {
         toast('Tag "' + label + '" saved — filter by it from the chips.');
       });
   };
+  $("pRevText").addEventListener("input", e => autoGrow(e.target));
+  $("pRevAdd").onclick = () => {
+    if(!selected) return;
+    const text = ($("pRevText").value || "").trim();
+    if(!text){ toast("Type the comment first."); return; }
+    view.comments = view.comments || {};
+    if(!view.review_tags || !view.review_tags.length) view.review_tags = clone(REVIEW_DEFAULTS);
+    (view.comments[selected] = view.comments[selected] || []).push({
+      id: "c" + Date.now().toString(36), tag: $("pRevTag").value, ref: ($("pRevRef").value || "").trim() || null,
+      text, status:"open", by:"author", at:new Date().toISOString() });
+    $("pRevText").value = ""; $("pRevRef").value = ""; autoGrow($("pRevText"));
+    reviewChanged(selected);
+  };
+  $("pRevSave").onclick = () => saveViewToRepo(false);
   $("pTagSave").onclick = () => {
     if(!selected) return;
     const v = ($("pTagIn").value || "").trim();

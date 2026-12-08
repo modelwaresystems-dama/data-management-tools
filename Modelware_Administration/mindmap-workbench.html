@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.7.0">
+<meta name="version" content="2.8.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -133,6 +133,21 @@ body.dropping::after{content:"Drop mindmap.v1.json files to add them";position:f
 #stage:fullscreen{width:100vw;height:100vh;background:#fff}
 #stage:-webkit-full-screen{width:100vw;height:100vh;background:#fff}
 html.taxohidden .chipbar{display:none !important}
+/* ---------- review taxonomy facets (2.8.0) ---------- */
+.facetbar{display:none;flex-wrap:wrap;align-items:flex-start;gap:6px 18px;padding:8px 16px 9px;background:#FBFAF8;
+  border-bottom:1px solid var(--line);flex:0 0 auto;max-height:34vh;overflow-y:auto}
+body.view-map .facetbar.on{display:flex}
+html.taxohidden .facetbar{display:none !important}
+html.embed .facetbar{display:none !important}
+.facet{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.facet .lbl{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-faint);margin-right:2px;white-space:nowrap}
+.fchip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;font:inherit;font-size:11.5px;
+  color:var(--ink);cursor:pointer;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.fchip .n{color:var(--ink-faint);font-size:10.5px}
+.fchip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.fchip.on .n{color:#B9C0CC}
+.fchip.zero{opacity:.4}
+.rv-facets{font-size:10.5px;color:var(--ink-faint);margin:-2px 0 4px}
 svg#map{width:100%;height:100%;display:block;cursor:grab;background:var(--canvas)}
 svg#map.drag{cursor:grabbing}
 .zoom{position:absolute;left:14px;bottom:14px;display:flex;gap:6px;background:#fff;
@@ -324,6 +339,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
   <button id="dlClear">Clear link and show everything</button></div>
 
 <div class="chipbar" id="chipbar"></div>
+<div class="facetbar" id="facetbar" aria-label="Review taxonomy filters"></div>
 
 <section id="inventory">
   <div class="tiles" id="tiles"></div>
@@ -649,18 +665,19 @@ function nodeMatches(n){
        they survive only if something beneath them matches (B10c) */
     if(isReviewTag(filter)){
       /* review tags can sit on any level, including sections and the root */
-      if(!(revTagsOf[n.id] || []).includes(filter)) return false;
+      if(!commentsOf(n.id).some(c => commentPasses(c, filter))) return false;
     } else {
       if(n.level < 2) return false;
       if(filter === "__untagged__"){ if(tagOf[n.id]) return false; }
       else if(tagOf[n.id] !== filter) return false;
     }
   }
+  if(!isReviewTag(filter) && facetActive() && !commentsOf(n.id).some(c => commentPasses(c, null))) return false;
   if(keyword && !rawLabel(n).toLowerCase().includes(keyword)) return false;
   return true;
 }
 function computeKeep(){
-  if(!filter && !keyword){ keepSet = null; return; }
+  if(!filter && !keyword && !facetActive()){ keepSet = null; return; }
   keepSet = new Set();
   const hit = data.nodes.filter(n => n.level >= 1 && nodeMatches(n));
   for(const n of hit){
@@ -989,6 +1006,84 @@ function isReviewTag(k){ return !!k && reviewTagKeys().includes(k) &&
   Object.values(revTagsOf).some(a => a.includes(k)); }
 function reviewColour(k){ const d = reviewTagDefs().find(x => x.key === k); return (d && d.colour) || "#6B7280"; }
 function commentsOf(id){ return ((view.comments || {})[id] || []); }
+
+/* ---- review taxonomy facets (2.8.0) ----
+   Each comment carries facets {type, axis, criterion, severity, priority, agreement, outcome};
+   status comes from the comment itself. view.review_taxonomy names the facets, orders and
+   explains their values. Within a facet values OR; across facets they AND; the strand chip
+   (Fluency / Technical / Scorecard) ANDs with them. */
+let facetSel = {};
+const FACET_FALLBACK = [{key:"type",label:"Type"},{key:"axis",label:"Axis"},{key:"criterion",label:"Criterion"},
+  {key:"severity",label:"Severity"},{key:"priority",label:"Priority"},{key:"agreement",label:"Agreement"},
+  {key:"outcome",label:"Section outcome"},{key:"status",label:"Status"}];
+function facetDefs(){ const t = view.review_taxonomy;
+  return (t && t.facets && t.facets.length) ? t.facets : FACET_FALLBACK; }
+function facetValsOf(c, k){
+  if(k === "status") return [c.status === "resolved" ? "Resolved" : "Open"];
+  const v = (c.facets || {})[k];
+  return v == null || v === "" ? [] : (Array.isArray(v) ? v : [v]);
+}
+function facetActive(){ return Object.values(facetSel).some(a => a && a.length); }
+function strandFilter(){ return isReviewTag(filter) ? filter : null; }
+function commentPasses(c, strand, skipKey){
+  if(strand && c.tag !== strand) return false;
+  for(const k in facetSel){
+    if(k === skipKey) continue;
+    const want = facetSel[k]; if(!want || !want.length) continue;
+    if(!facetValsOf(c, k).some(x => want.includes(x))) return false;
+  }
+  return true;
+}
+function reviewFiltering(){ return !!strandFilter() || facetActive(); }
+function allComments(){ const out = [];
+  for(const id in (view.comments || {})) if(byId[id]) for(const c of view.comments[id]) out.push(c);
+  return out; }
+function facetbar(){
+  const bar = $("facetbar"); if(!bar) return;
+  const cs = allComments();
+  bar.textContent = "";
+  bar.classList.toggle("on", cs.length > 0);
+  if(!cs.length) return;
+  const strand = strandFilter();
+  for(const f of facetDefs()){
+    const seen = {};
+    for(const c of cs) for(const v of facetValsOf(c, f.key)) seen[v] = 0;
+    for(const c of cs) if(commentPasses(c, strand, f.key)) for(const v of facetValsOf(c, f.key)) seen[v]++;
+    const order = (f.values || []).map(v => typeof v === "string" ? v : v.key);
+    const vals = Object.keys(seen).sort((a, b) => {
+      const ia = order.indexOf(a), ib = order.indexOf(b);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b); });
+    if(!vals.length) continue;
+    if(!vals.some(v => seen[v] || (facetSel[f.key] || []).includes(v))) continue;
+    const g = document.createElement("div"); g.className = "facet";
+    const l = document.createElement("span"); l.className = "lbl"; l.textContent = f.label || f.key;
+    if(f.description) l.title = f.description;
+    g.appendChild(l);
+    const sel = facetSel[f.key] || [];
+    const sel0 = facetSel[f.key] || [];
+    const shown = vals.filter(v => seen[v] || sel0.includes(v));   /* hide values nothing else can reach */
+    if(!shown.length) continue;
+    for(const v of shown){
+      const d = (f.values || []).find(x => typeof x === "object" && x.key === v);
+      const b = document.createElement("button");
+      b.className = "fchip" + (sel.includes(v) ? " on" : "") + (seen[v] ? "" : " zero");
+      b.innerHTML = escapeHtml((d && d.label) || v) + ` <span class="n">${seen[v]}</span>`;
+      if(d && d.description) b.title = d.description;
+      b.onclick = () => {
+        const cur = facetSel[f.key] || [];
+        facetSel[f.key] = cur.includes(v) ? cur.filter(x => x !== v) : cur.concat([v]);
+        selected = null; $("panel").classList.remove("open"); render(); chips(); fit();
+      };
+      g.appendChild(b);
+    }
+    bar.appendChild(g);
+  }
+  if(facetActive()){
+    const c = document.createElement("button"); c.className = "fchip"; c.textContent = "Clear refinements";
+    c.onclick = () => { facetSel = {}; render(); chips(); fit(); };
+    bar.appendChild(c);
+  }
+}
 function buildReviewTags(){
   revTagsOf = {};
   const order = reviewTagKeys();
@@ -1004,14 +1099,15 @@ function reviewMarks(g, it){
   const ts = revTagsOf[it.node.id]; if(!ts || !ts.length) return;
   const cs = commentsOf(it.node.id);
   ts.forEach((t, i) => {
-    const n = cs.filter(c => c.tag === t && c.status !== "resolved").length;
-    const cx = it.x + it.w - 8 - i * 19, cy = it.y - 3;
+    const n = cs.filter(c => c.tag === t && (reviewFiltering() ? commentPasses(c, t) : c.status !== "resolved")).length;
+    if(reviewFiltering() && !n) return;
+    const cx = it.x + it.w - 8 - g.querySelectorAll(".rvmark").length * 19, cy = it.y - 3;
     const m = svgEl("g", { "class":"rvmark" });
     m.appendChild(svgEl("circle", { cx, cy, r:8, fill: n ? reviewColour(t) : "#B8BEC7", stroke:"#fff", "stroke-width":1.5 }));
     const tx = svgEl("text", { x:cx, y:cy + 3.3, "text-anchor":"middle", "font-family":"MMSans, sans-serif",
       "font-size":9, "font-weight":"700", fill:"#fff", "pointer-events":"none" });
     tx.textContent = t.charAt(0) + (n > 1 ? n : "");
-    const tip = svgEl("title", {}); tip.textContent = t + ": " + n + " open comment" + (n === 1 ? "" : "s");
+    const tip = svgEl("title", {}); tip.textContent = t + ": " + n + (reviewFiltering() ? " matching" : " open") + " comment" + (n === 1 ? "" : "s");
     m.appendChild(tx); m.appendChild(tip); g.appendChild(m);
   });
 }
@@ -1028,7 +1124,8 @@ function renderReviewPanel(id){
   if(rvPanelFor !== id){ rvPanelFor = id; rvPanelTag = isReviewTag(filter) ? filter : null; }
   const defs = reviewTagDefs();
   $("panel").classList.toggle("wide", cs.length > 0);
-  $("pRevCount").textContent = cs.length ? "· " + cs.length : "";
+  const nMatch = facetActive() ? cs.filter(c => commentPasses(c, null)).length : cs.length;
+  $("pRevCount").textContent = !cs.length ? "" : (nMatch < cs.length ? "· " + nMatch + " of " + cs.length + " match the refinements" : "· " + cs.length);
   const nOf = t => cs.filter(c => c.tag === t).length;
   $("pRevTags").innerHTML = (revTagsOf[id] || []).length > 1 || rvPanelTag
     ? [`<button class="tagpill" data-rv-show="" style="border:0;cursor:pointer;background:${rvPanelTag ? "#B8BEC7" : "#2E3440"}">All ${cs.length}</button>`]
@@ -1038,7 +1135,7 @@ function renderReviewPanel(id){
   $("pRevTags").querySelectorAll("[data-rv-show]").forEach(b => b.onclick = () => {
     rvPanelTag = b.dataset.rvShow || null; renderReviewPanel(id); });
   const ord = defs.map(d => d.key);
-  const sorted = cs.map((c, i) => ({ c, i })).filter(x => !rvPanelTag || x.c.tag === rvPanelTag).sort((a, b) =>
+  const sorted = cs.map((c, i) => ({ c, i })).filter(x => (!rvPanelTag || x.c.tag === rvPanelTag) && (!facetActive() || commentPasses(x.c, null))).sort((a, b) =>
     (ord.indexOf(a.c.tag) - ord.indexOf(b.c.tag)) || (a.i - b.i));
   $("pRev").innerHTML = sorted.length ? sorted.map(({ c, i }) => `
     <div class="rv-card${c.status === "resolved" ? " done" : ""}" style="border-left-color:${reviewColour(c.tag)}">
@@ -1046,13 +1143,15 @@ function renderReviewPanel(id){
         ${c.ref ? `<span class="rv-ref">${escapeHtml(c.ref)}</span>` : ""}
         ${c.kind ? `<span class="rv-ref" style="font-weight:400">${escapeHtml(c.kind)}</span>` : ""}
         ${c.severity ? `<span class="rv-sev">${escapeHtml(c.severity)}</span>` : ""}</div>
+      ${facetLine(c)}
       ${c.title ? `<div class="rv-title">${escapeHtml(c.title)}</div>` : ""}
       ${rvPart("Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
       ${rvPart("Where in the draft", c.where)}${rvPart("How the other reviews saw it", c.alignment)}${rvPart("Author decision", c.decision)}${rvPart("Source", c.source)}
       <div class="rv-acts"><button class="s" data-rv-res="${i}">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
         <button class="s warn" data-rv-del="${i}">Delete</button></div>
     </div>`).join("")
-    : '<p class="note">No review comments on this node yet.</p>';
+    : (cs.length ? '<p class="note">No comments here match the current refinements.</p>'
+                 : '<p class="note">No review comments on this node yet.</p>');
   $("pRevTag").innerHTML = defs.map(d => `<option${d.key === rvPanelTag ? " selected" : ""}>${escapeHtml(d.key)}</option>`).join("");
   $("pRev").querySelectorAll("[data-rv-res]").forEach(b => b.onclick = () => {
     const c = commentsOf(id)[+b.dataset.rvRes]; if(!c) return;
@@ -1064,6 +1163,12 @@ function renderReviewPanel(id){
     if(!arr.length) delete view.comments[id];
     reviewChanged(id);
   });
+}
+function facetLine(c){
+  const bits = [];
+  for(const f of facetDefs()){ if(f.key === "type" || f.key === "status") continue;
+    const v = facetValsOf(c, f.key); if(v.length) bits.push((f.label || f.key) + ": " + v.join(", ")); }
+  return bits.length ? `<div class="rv-facets">${escapeHtml(bits.join(" · "))}</div>` : "";
 }
 function autoGrow(el){ el.style.height = "auto"; el.style.height = (el.scrollHeight + 2) + "px"; }
 let rvSaveTimer = null;
@@ -1145,6 +1250,7 @@ function escapeHtml(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<"
 
 /* ============ chips (B10a/B10b/B10c) ============ */
 function chips(){
+  facetbar();
   const bar = $("chipbar"); bar.textContent = "";
   if(!tags.length){
     bar.innerHTML = '<span class="lbl">No shared structure found to tag automatically. ' +
@@ -1161,7 +1267,9 @@ function chips(){
       $("panel").classList.remove("open"); render(); chips(); fit(); };
     bar.appendChild(b);
   };
-  for(const t of tags) mk(t.key, t.label, t.count, t.review ? reviewColour(t.key) : null);
+  for(const t of tags) mk(t.key, t.label,
+    t.review && facetActive() ? Object.keys(view.comments || {}).filter(id => byId[id] && commentsOf(id).some(c => commentPasses(c, t.key))).length : t.count,
+    t.review ? reviewColour(t.key) : null);
   const untagged = data.nodes.filter(n=>n.level>=2 && !tagOf[n.id]).length;
   if(untagged) mk("__untagged__", "Untagged", untagged);
   if(filter){
@@ -2477,7 +2585,7 @@ function openMap(e, vi){
   keyword = ""; const ms = $("mapSearch"); if(ms) ms.value = "";
   data = clone(e.versions[vi].data);
   view = e.view ? clone(e.view) : blankView(data.map.id);
-  filter = null; selected = null;
+  filter = null; selected = null; facetSel = {};
   document.body.className = "view-map";
   const sel = $("verSel"); sel.textContent = "";
   e.versions.forEach((v,i)=>{

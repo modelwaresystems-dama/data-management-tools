@@ -24,8 +24,25 @@ Output in `<Responses>/Scored/`: `<workbook>__SCORED.xlsx` (Summary, Matrix, Det
 Supporting docs, Method), `<workbook>__SCORED.json`, and `Scoring_Register.xlsx` across all responses.
 Every output carries the scorer version and a SAST timestamp. Needs Python 3 and openpyxl.
 
-Validated: the completed TPIN example scores Ready (100%); the NOT READY Vehicle Registry example
-scores Not ready with blocking D4, D7, D12, M2, M4, as the template states.
+Validated (v1.1.0): the completed TPIN example scored Ready (100%); the NOT READY Vehicle Registry example
+scores Not ready with blocking D4, D7, D12, M2, M4, as the template states. Under v1.2.0 the TPIN example's
+D12 ("TPIN hashed", no profile report) fails the Option B gate (G09 unkeyed hash, G10), so it scores Not ready.
 
 ## v1.1.0: sample usefulness for classification
 D12 now tests whether the sample can support classification: at least 20 rows, no placeholder values (SAMPLE, DEMO, Sample Road), no invented sequential identifiers, value variety, code lists for coded columns, and the catalogue's sensitive fields present as columns. A synthetic sample that fails rows, placeholders or sequences is "Not usable for classification" and D12 is Not met (blocking). Reported on a "Sample usefulness" sheet.
+
+## v1.2.0: Option B minimum acceptance standard (sample intake gate)
+D12 now applies the Option B standard. Every applicable mandatory check must pass: no averaging, no conditional acceptance.
+Provenance is read from the submission's own words:
+- Obfuscated real data, or synthetic data generated from and validated against real data: preferred.
+- Invented synthetic data: Structural only. It can support structural review, not classification or DQ assessment; D12 Not met.
+
+Checks: G05 provenance stated, at least 20 rows, no placeholders, no invented sequences; G09 no field replaced by one
+constant (REDACTED, stars) and a documented, keyed method (unkeyed hashing fails); G10 source-versus-submission profile
+report; G06 code lists for coded columns; G03 no deletion of in-scope sensitive fields; G07 no cleansing before
+submission; G08 release authority for clear emails, phone numbers or NRCs. Value variety is advisory.
+
+Verdicts: Accept for DQ assessment (D12 unchanged), Escalate to secure mode (D12 at most Partial), Structural only or
+Return for remediation (D12 Not met). Defects in the data itself are DQ findings, not intake failures. For the MDA
+Metadata Pack layout the sample is a separate file, so only the declared checks run from the D12 response.
+Reported on a "Sample intake gate" sheet.

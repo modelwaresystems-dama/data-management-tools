@@ -4,7 +4,11 @@
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.3.0';
+const SCORER_VERSION='1.3.1';
+// Responses subfolder code -> institution name, used when a file does not name its institution.
+const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats)',PSPF:'Public Service Pensions Fund (PSPF)'};
+function institutionFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); const code=(p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim(); return code?(ENTITY_NAMES[code.toUpperCase()]||code):''; }
+function institutionOf(r,alt){ return (r&&r.mda_name)||institutionFromPath(r&&r.source_path)||institutionFromPath(alt)||''; }
 const TITLES={D1:'Dataset identity',D2:'Purpose and mandate use',D3:'Nomination rationale',D4:'Ownership and contacts',D5:'Source and authoritativeness',D6:'Subject/entity coverage',D7:'Structure and schema',D8:'Representation and volume',D9:'Coverage and history',D10:'Origination',D11:'Refresh and timeliness',D12:'Representative sample',D13:'Sharing and dependency context',M1:'Business metadata',M2:'Technical metadata',M3:'Operational metadata',M4:'Governance / stewardship',M5:'Data sensitivity classification',M6:'Data-quality metadata',M7:'Lifecycle / retention',M8:'Reference / master / identifier',M9:'Interoperability / exchange',M10:'Provenance / lineage',C1:'Privacy and DPC readiness',C2:'Hosting / data residency',C3:'Machine-readable + metadata',C4:'Data-sharing basis',C5:'Statutory registers maintained'};
 const AS=(function(){
  const EMAIL='[\\w.+-]+@[\\w-]+\\.[\\w.]+', PHONE='\\+?\\d[\\d \\-]{7,}\\d', YEAR='\\b(19|20)\\d\\d\\b';
@@ -489,6 +493,6 @@ function buildScoredWorkbook(XLSX,results){
     ['Automated first pass: an assessor confirms each result. Definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.']],[150]);
   return wb;
 }
-root.MDAScorer={version:SCORER_VERSION,TITLES,CODES,scoreSheets:AS.scoreSheets,ALWAYS:AS.ALWAYS,assessSample:AS.assessSample,sheetsFromArrayBuffer,buildScoredWorkbook,sastStamp};
+root.MDAScorer={version:SCORER_VERSION,TITLES,CODES,scoreSheets:AS.scoreSheets,ALWAYS:AS.ALWAYS,assessSample:AS.assessSample,ENTITY_NAMES,institutionFromPath,institutionOf,sheetsFromArrayBuffer,buildScoredWorkbook,sastStamp};
 })(typeof window!=='undefined'?window:globalThis);
 

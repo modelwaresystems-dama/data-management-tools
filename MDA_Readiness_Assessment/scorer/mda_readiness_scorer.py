@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.3.0"
-__updated__ = "2026-12-09 08:20 SAST"
+__version__ = "1.3.1"
+__updated__ = "2026-12-09 08:45 SAST"
 
 import argparse
 import datetime as dt
@@ -1591,6 +1591,29 @@ def link_samples(group):
         r["overall"].update({"ready": dets.count("Ready"), "ready_with_gaps": dets.count("Ready with gaps"), "not_ready": dets.count("Not ready")})
 
 
+# Responses subfolder code -> institution name, used when a file does not name its institution.
+ENTITY_NAMES = {
+    "CDR": "Centre for Infectious Disease Research in Zambia (CIDRZ)",
+    "CIDRZ": "Centre for Infectious Disease Research in Zambia (CIDRZ)",
+    "DPC": "Data Protection Commission (DPC)",
+    "ZCA": "Zambia Centre for Accountancy Studies (ZCAS)",
+    "ZCAS": "Zambia Centre for Accountancy Studies (ZCAS)",
+    "ZRA": "Zambia Revenue Authority (ZRA)",
+    "ZST": "Zambia Statistics Agency (ZamStats)",
+    "PSPF": "Public Service Pensions Fund (PSPF)",
+}
+
+
+def institution_from_path(path):
+    """Institution name from the entity subfolder (ZRA/file.xlsx) or a scored-file prefix (ZRA__file)."""
+    p = str(path or "").replace("\\", "/")
+    code = p.split("/")[0] if "/" in p else (p.split("__")[0] if "__" in p else "")
+    code = code.strip()
+    if not code:
+        return ""
+    return ENTITY_NAMES.get(code.upper(), code)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=f"MDA Readiness Scorer v{__version__}")
     ap.add_argument("folder", help="Responses folder (or a single .xlsx)")
@@ -1635,6 +1658,11 @@ def main(argv=None):
             errors.append({"file": rel, "error": str(e)})
             continue
         res["source_path"] = rel.replace(os.sep, "/")
+        if not res.get("mda_name"):
+            derived = institution_from_path(res["source_path"])
+            if derived:
+                res["mda_name"] = derived
+                res["mda_name_source"] = "folder"
         by_folder.setdefault(folder, []).append(res)
         todo.append((stem, res, jpath, xpath))
     for group in by_folder.values():

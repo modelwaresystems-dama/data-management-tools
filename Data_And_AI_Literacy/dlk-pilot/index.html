@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.27.0">
+<meta name="version" content="3.28.0">
 <meta name="mw-asset" content="true">
-<meta name="build-timestamp" content="2026-12-09 08:29 SAST">
+<meta name="build-timestamp" content="2026-12-09 09:53 SAST">
 <title>Capability Pilot — CA&amp;I</title>
 <style>
 :root{
@@ -160,6 +160,8 @@ hr.sep{border:none;border-top:1px solid var(--line2);margin:14px 0}
 .rm-stage h4{margin:0 0 6px;font-size:14px}
 .rm-ck{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:start;padding:6px 0;border-top:1px solid var(--line2);font-size:13.5px}
 .rm-pill{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.rm-sendbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.rm-rc{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 @media (max-width:760px){.rm-road{grid-template-columns:repeat(4,1fr);row-gap:14px}.rm-road:before{display:none}}
 </style>
 </head>
@@ -575,6 +577,7 @@ hr.sep{border:none;border-top:1px solid var(--line2);margin:14px 0}
     <div class="panel">
       <h3 style="margin-bottom:2px">Programme roadmap <span class="muted small">— where <span class="tn">this tenant</span> is, and what comes next</span></h3>
       <p class="muted small" style="margin:0 0 6px;max-width:80ch">The road is the 8-stage Data &amp; AI Talent Strategy pipeline. Under each stage are the pilot checkpoints that feed it. Click a stage to jump to its checkpoints. Pick another company with the <b>Pilot tenant</b> selector above.</p>
+      <div id="rmSend"></div>
       <div id="rmBody"><div class="muted small">Loading…</div></div>
     </div>
   </section>
@@ -2211,6 +2214,7 @@ async function renderProgRoadmap(){ const host=document.getElementById('rmBody')
         (c.manual?'<select class="sm rm-set" data-id="'+c.id+'">'+['open','waiting','partial','done'].map(k=>'<option value="'+k+'"'+(k===c.st?' selected':'')+'>'+RM_ST[k].l+'</option>').join('')+'</select>':'')+'</div>'; }).join('')+'</div>').join('')+'</div>';
   h+='<div class="muted small" style="margin-top:10px">Automatic checkpoints are read from the private repo each time; manual ones are kept in <span class="mono">Ontology/tenants/'+esc(activeTenantId())+'/progress.json</span>'+(RMP&&RMP.updatedAt?' (updated '+esc(new Date(RMP.updatedAt).toLocaleString('en-ZA',{dateStyle:'medium',timeStyle:'short'}))+')':' (not created yet)')+'. Changing a manual status saves it there. <span id="rmMsg"></span></div>';
   host.innerHTML=h;
+  renderRmSend();
   host.querySelectorAll('.rm-node').forEach(b=>b.onclick=()=>{ const el=document.getElementById('rmS'+b.dataset.s); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); });
   host.querySelectorAll('.rm-set').forEach(sel=>sel.onchange=async()=>{ const m=document.getElementById('rmMsg'); m.textContent='Saving…';
     const id=sel.dataset.id, base=RMP||{schema:'pilot-progress/1.0.0',tenant:activeTenantId(),checks:{},instruments:{}};
@@ -2220,6 +2224,78 @@ async function renderProgRoadmap(){ const host=document.getElementById('rmBody')
     const r=await ghPut(GH.base+'/tenants/'+activeTenantId()+'/progress.json',base,activeTenantName()+' progress: '+id+' = '+sel.value);
     if(r.ok){ RMP=base; renderProgRoadmap(); } else { m.textContent='Save failed: '+(r.msg||'error'); m.style.color='var(--bad)'; } });
 }
+
+/* v3.28.0: printable roadmap report + email to the company's Sponsor and L&D manager.
+   Recipients are kept in progress.json "contacts" {sponsor|ld: {personId} or {name,email}}; a registry person's email is read live from people.json.
+   Email opens the user's own mail app (mailto:) — nothing is sent by the Pilot. */
+const RM_ROLES={sponsor:'Company Sponsor',ld:'L&D manager'};
+function rmContact(role){ const c=((RMP&&RMP.contacts)||{})[role]; if(!c) return null;
+  const p=c.personId&&((PREG&&PREG.people)||[]).find(x=>x.id===c.personId);
+  return {name:(p&&p.name)||c.name||'', title:(p&&p.role)||c.title||'', email:c.email||(p&&p.email)||''}; }
+async function rmSaveProgress(mut,msg){ const ver=document.querySelector('meta[name="version"]').content;
+  const base=RMP||{schema:'pilot-progress/1.0.0',tenant:activeTenantId(),checks:{},instruments:{}}; mut(base);
+  base.updatedAt=new Date().toISOString(); base.writtenBy='capability-pilot v'+ver;
+  const r=await ghPut(GH.base+'/tenants/'+activeTenantId()+'/progress.json',base,activeTenantName()+' progress: '+msg);
+  if(r.ok){ RMP=base; } return r; }
+function rmSummary(){ const C=rmChecks(), st=RM_STAGES.map(s=>rmStage(C.filter(c=>c.s===s.n)));
+  return {C, st, doneS:st.filter(x=>x==='done').length, doneC:C.filter(c=>c.st==='done').length, next:C.filter(c=>c.st!=='done'&&c.next).slice(0,5)}; }
+function renderRmSend(){ const host=document.getElementById('rmSend'); if(!host) return;
+  const ppl=((PREG&&PREG.people)||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
+  const pick=role=>{ const c=((RMP&&RMP.contacts)||{})[role]||{}, k=rmContact(role);
+    return '<label class="rm-rc"><span class="fld" style="margin:0">'+RM_ROLES[role]+'</span><select class="sm rm-who" data-r="'+role+'"><option value="">— not set —</option>'+
+      ppl.map(p=>'<option value="'+esc(p.id)+'"'+(c.personId===p.id?' selected':'')+'>'+esc(p.name)+(p.role?' · '+esc(p.role):'')+'</option>').join('')+
+      '<option value="__other"'+(c.name&&!c.personId?' selected':'')+'>'+(c.name&&!c.personId?esc(c.name):'Someone else…')+'</option></select>'+
+      '<span class="small '+(k&&k.email?'muted':'')+'" style="'+(k&&!k.email?'color:var(--bad)':'')+'">'+(k?(k.email?esc(k.email):'no email on file'):'')+'</span>'+
+      (k?'<button class="btn ghost sm rm-em" data-r="'+role+'">'+(k.email?'Change email':'Add email')+'</button>':'')+'</label>'; };
+  host.innerHTML='<div class="rm-sendbar">'+pick('sponsor')+pick('ld')+'<div style="display:flex;gap:8px;margin-left:auto">'+
+    '<button class="btn sm" id="rmPrint">Print / PDF report</button><button class="btn sm" id="rmMail">Email Sponsor &amp; L&amp;D</button></div></div>'+
+    '<div class="muted small" id="rmSendMsg" style="margin:4px 0 10px">The email opens in your own mail app with a short summary, addressed to both. Print the report to PDF and attach it, then send it yourself.</div>';
+  const say=(t,bad)=>{ const m=document.getElementById('rmSendMsg'); m.textContent=t; m.style.color=bad?'var(--bad)':''; };
+  host.querySelectorAll('.rm-who').forEach(sel=>sel.onchange=async()=>{ const role=sel.dataset.r; let val;
+    if(sel.value==='__other'){ const nm=prompt(RM_ROLES[role]+' — full name:',''); if(!nm||!nm.trim()){ renderRmSend(); return; }
+      const em=prompt(RM_ROLES[role]+' — email address:',''); val={name:nm.trim(),email:(em||'').trim()}; }
+    else val=sel.value?{personId:sel.value}:null;
+    say('Saving…'); const r=await rmSaveProgress(b=>{ b.contacts=b.contacts||{}; if(val) b.contacts[role]=val; else delete b.contacts[role]; },RM_ROLES[role]+' = '+(val?(val.name||val.personId):'none'));
+    if(!r.ok) say('Save failed: '+(r.msg||'error'),true); renderRmSend(); });
+  host.querySelectorAll('.rm-em').forEach(b=>b.onclick=async()=>{ const role=b.dataset.r, k=rmContact(role);
+    const em=prompt('Email for '+k.name+' ('+RM_ROLES[role]+'):',k.email||''); if(em===null) return;
+    const r=await rmSaveProgress(x=>{ x.contacts=x.contacts||{}; x.contacts[role]=Object.assign({},x.contacts[role],{email:em.trim()}); },RM_ROLES[role]+' email');
+    if(!r.ok) say('Save failed: '+(r.msg||'error'),true); renderRmSend(); });
+  document.getElementById('rmPrint').onclick=openRmReport;
+  document.getElementById('rmMail').onclick=()=>{ const to=['sponsor','ld'].map(rmContact).filter(k=>k&&k.email);
+    const miss=['sponsor','ld'].filter(r=>{const k=rmContact(r);return !k||!k.email;}).map(r=>RM_ROLES[r]);
+    if(!to.length){ say('Set the Sponsor and L&D manager, with an email address, first.',true); return; }
+    if(miss.length&&!confirm('No email address for: '+miss.join(', ')+'. Open the email anyway?')) return;
+    const S=rmSummary(), d=new Date().toLocaleDateString('en-ZA',{dateStyle:'long'}), first=to.map(k=>k.name.split(' ')[0]).join(' and ');
+    const body='Dear '+first+',\n\nHere is '+activeTenantName()+'’s progress on the Data & AI Talent Strategy programme as at '+d+'.\n\n'+
+      S.doneS+' of 8 stages complete · '+S.doneC+' of '+S.C.length+' checkpoints done\n\n'+
+      RM_STAGES.map((s,i)=>'Stage '+s.n+' · '+s.nm+': '+RM_ST[S.st[i]].l).join('\n')+
+      '\n\nNext steps\n'+S.next.map((c,i)=>(i+1)+'. '+c.next.replace(/ \([^)]*tab\)/,'')).join('\n')+
+      '\n\nThe full roadmap is attached as a PDF.\n\nKind regards\n';
+    location.href='mailto:'+to.map(k=>encodeURIComponent(k.email)).join(',')+'?subject='+encodeURIComponent(activeTenantName()+' · Data & AI Talent Strategy progress · '+d)+'&body='+encodeURIComponent(body); };
+}
+function openRmReport(){ const S=rmSummary(), ver=document.querySelector('meta[name="version"]').content, now=new Date().toLocaleString('en-ZA',{dateStyle:'medium',timeStyle:'short'});
+  const col={done:'#0f7b5a',partial:'#8a4b00',waiting:'#1b3a8f',open:'#5c6673'}, bg={done:'#e7f5ee',partial:'#fdefdd',waiting:'#eaf0fc',open:'#eef1f6'};
+  const to=['sponsor','ld'].map(r=>{const k=rmContact(r);return k?RM_ROLES[r]+': '+esc(k.name)+(k.title?' ('+esc(k.title)+')':''):'';}).filter(Boolean).join(' · ');
+  const road='<div class="road">'+RM_STAGES.map((s,i)=>{const st=S.st[i],cs=S.C.filter(c=>c.s===s.n);return '<div class="nd"><div class="dot" style="color:'+col[st]+';background:'+bg[st]+';border-color:'+col[st]+'">'+(st==='done'?'✓':s.n)+'</div><div class="nm">'+esc(s.nm)+'</div><div class="ct">'+cs.filter(c=>c.st==='done').length+' / '+cs.length+' · '+RM_ST[st].l+'</div></div>';}).join('')+'</div>';
+  const stages=RM_STAGES.map((s,i)=>'<section class="stg"><h3><span style="color:'+col[S.st[i]]+'">'+RM_ST[S.st[i]].i+'</span> Stage '+s.n+' · '+esc(s.nm)+' <span class="muted">'+RM_ST[S.st[i]].l+'</span></h3><table>'+
+    S.C.filter(c=>c.s===s.n).map(c=>'<tr><td class="pill"><span style="color:'+col[c.st]+';background:'+bg[c.st]+'">'+RM_ST[c.st].i+' '+RM_ST[c.st].l+'</span></td><td><b>'+esc(c.t)+'</b>'+(c.detail?'<div class="muted">'+esc(c.detail)+'</div>':'')+'</td></tr>').join('')+'</table></section>').join('');
+  const w=window.open('','_blank'); if(!w){ alert('Allow pop-ups to open the report.'); return; }
+  w.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(activeTenantName())+' programme roadmap</title><style>'+
+    'body{font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;color:#15181d;background:#fff;margin:0 auto;max-width:1000px;padding:24px 16px}h1{margin:0 0 4px}h2{border-top:3px solid #2f5bd0;padding-top:10px;margin:24px 0 8px;font-size:17px}h3{margin:0 0 6px;font-size:14.5px}.muted{color:#5c6673;font-weight:400}'+
+    '.sum{display:flex;gap:30px;align-items:flex-start;margin:16px 0}.big{font-size:30px;font-weight:800;line-height:1}.big span{font-size:15px;color:#5c6673}ol{margin:4px 0;padding-left:20px}'+
+    '.road{display:grid;grid-template-columns:repeat(8,1fr);position:relative;margin:14px 0}.road:before{content:"";position:absolute;left:6%;right:6%;top:20px;height:4px;background:#e3e7ec}'+
+    '.nd{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;position:relative}.dot{width:40px;height:40px;border-radius:50%;border:3px solid;display:grid;place-items:center;font-weight:800}.nm{font-size:11.5px;font-weight:600;line-height:1.2}.ct{font-size:10.5px;color:#5c6673}'+
+    '.stg{border:1px solid #d9dee2;border-radius:10px;padding:10px 12px;margin:10px 0;break-inside:avoid}table{border-collapse:collapse;width:100%}td{border-top:1px solid #eef1f4;padding:5px 6px;vertical-align:top;font-size:13px}td.pill{width:1%;white-space:nowrap}td.pill span{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px}'+
+    '.bar{display:flex;gap:8px;margin:0 0 12px}button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid #2f5bd0;background:#2f5bd0;color:#fff;cursor:pointer}'+
+    '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:12mm}@media print{body{max-width:none;padding:0}.bar{display:none}}</style></head><body>'+
+    '<div class="bar"><button onclick="print()">Print / save as PDF</button></div>'+
+    '<h1>'+esc(activeTenantName())+' · Data &amp; AI Talent Strategy programme roadmap</h1><div class="muted">Generated '+esc(now)+' · Modelware Capability Pilot v'+esc(ver)+(to?' · For '+to:'')+'</div>'+
+    '<div class="sum"><div><div class="big">'+S.doneS+'<span>/8</span></div><div class="muted">stages complete</div></div><div><div class="big">'+S.doneC+'<span>/'+S.C.length+'</span></div><div class="muted">checkpoints done</div></div>'+
+    '<div style="flex:1"><b>Next steps</b><ol>'+S.next.map(c=>'<li><span class="muted">Stage '+c.s+' ·</span> '+esc(c.next.replace(/ \([^)]*tab\)/,''))+'</li>').join('')+'</ol></div></div>'+
+    '<h2>Where '+esc(activeTenantName())+' is on the 8-stage pipeline</h2>'+road+'<h2>Checkpoints by stage</h2>'+stages+
+    '<p class="muted" style="margin-top:18px">Prepared by Modelware Systems. Checkpoints marked from the repo are worked out from the programme data; the rest are recorded by Modelware.</p></body></html>');
+  w.document.close(); }
 
 /* ========================================================
    GITHUB CLOUD STORAGE — modelware_app_storage (Contents API)

@@ -1,10 +1,10 @@
-/* MDA Readiness Scorer engine, scorer.js v1.2.1 (updated 2026-12-09 05:55 SAST).
+/* MDA Readiness Scorer engine, scorer.js v1.3.0 (updated 2026-12-09 08:20 SAST).
    Shared by the MDA Readiness Assessment console (Import & score) and the standalone scorer page.
-   Same rules as mda_readiness_scorer.py v1.2.0, including the Option B sample intake gate. Ingests MDA response workbooks (MDA Metadata Pack
+   Same rules as mda_readiness_scorer.py v1.3.0, including the Option B sample intake gate. Ingests MDA response workbooks (MDA Metadata Pack
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.2.1';
+const SCORER_VERSION='1.3.0';
 const TITLES={D1:'Dataset identity',D2:'Purpose and mandate use',D3:'Nomination rationale',D4:'Ownership and contacts',D5:'Source and authoritativeness',D6:'Subject/entity coverage',D7:'Structure and schema',D8:'Representation and volume',D9:'Coverage and history',D10:'Origination',D11:'Refresh and timeliness',D12:'Representative sample',D13:'Sharing and dependency context',M1:'Business metadata',M2:'Technical metadata',M3:'Operational metadata',M4:'Governance / stewardship',M5:'Data sensitivity classification',M6:'Data-quality metadata',M7:'Lifecycle / retention',M8:'Reference / master / identifier',M9:'Interoperability / exchange',M10:'Provenance / lineage',C1:'Privacy and DPC readiness',C2:'Hosting / data residency',C3:'Machine-readable + metadata',C4:'Data-sharing basis',C5:'Statutory registers maintained'};
 const AS=(function(){
  const EMAIL='[\\w.+-]+@[\\w-]+\\.[\\w.]+', PHONE='\\+?\\d[\\d \\-]{7,}\\d', YEAR='\\b(19|20)\\d\\d\\b';
@@ -228,7 +228,10 @@ const AS=(function(){
   G08:"Supply the Data Owner's release approval for the sample, or protect the clear direct identifiers.",
   G09:'Document the obfuscation method (keyed deterministic tokens; key kept by the MDA) and replace constant REDACTED values with consistent tokens.',
   G10:'Supply a source-versus-submission profile report (nulls, distinct and duplicate counts, formats, distributions, DQ-rule results).'};
- function sampleProvenance(t){ t=t||''; if(PROV_FROM_REAL.test(t)) return 'Synthetic from real data'; if(PROV_INVENTED.test(t)) return 'Invented synthetic data';
+ const PROV_NOT_FROM_REAL=/\bnot\b[^.|;]{0,40}\b(extracted|derived|generated|based|taken|drawn)\b[^.|;]{0,40}\b(from|on)\b[^.|;]{0,40}\b(real|production|live|actual|source|existing)\b|\bno (real|production|live) (data|records)/i;
+ const RESERVED_EMAIL=/@([\w-]+\.)*(example\.(org|com|net)|example|invalid|test|localhost)\s*$/i;
+ const ID_HEADER=/^(?!.*date)(?:.*(\bid\b|_id\b|id$|\bno\b|no_|no\.|num|number|code$|_cd$|\bref|tpin|nrc|napsa|nhima|phone|mobile|account|a\/c|key|serial|reg_?no|regno))/i;
+ function sampleProvenance(t){ t=t||''; if(PROV_NOT_FROM_REAL.test(t)&&PROV_INVENTED.test(t)) return 'Invented synthetic data'; if(PROV_FROM_REAL.test(t)) return 'Synthetic from real data'; if(PROV_INVENTED.test(t)) return 'Invented synthetic data';
   if(PROV_OBFUSC.test(t)) return 'Obfuscated real data'; if(PROV_REAL.test(t)) return 'Real data, not stated as masked'; return 'Not stated'; }
  function assessSample(header,data,sensFields,text){
   sensFields=sensFields||[]; text=text||''; const prov=sampleProvenance(text); const synthetic=/^(Invented synthetic|Synthetic from real)/.test(prov), invented=prov==='Invented synthetic data';
@@ -240,8 +243,8 @@ const AS=(function(){
    add('G05','Enough rows to show real value patterns',rows.length>=SAMPLE_MIN_ROWS,rows.length+' row(s); at least '+SAMPLE_MIN_ROWS+' needed to see formats, nulls and value spread.');
    const tc=[]; rows.forEach(r=>r.forEach(c=>{ if(c&&!/^[\d\s.,:\/+-]+$/.test(c)) tc.push(c); })); const ph=tc.filter(c=>PH_VAL.test(c));
    add('G05','Values are not placeholders',(tc.length?ph.length/tc.length:0)<0.2,ph.length+' of '+tc.length+' text values are placeholders (e.g. '+([...new Set(ph)].sort().slice(0,3).join(', ')||'none')+').');
-   const seq=[]; hdr.forEach((h,j)=>{ const nums=[]; rows.forEach(r=>{ const v=String(r[j]||'').replace(/\D/g,''); if(v&&v.length>=4) nums.push(+v); });
-    if(nums.length>=3&&(nums.every((x,i)=>i===0||x-nums[i-1]===1)||nums.some(x=>/^(\d)\1{3,}\d*$/.test(String(x))))) seq.push(h); });
+   const seq=[]; hdr.forEach((h,j)=>{ if(!ID_HEADER.test(h)) return; const nums=[]; rows.forEach(r=>{ const v=String(r[j]||'').replace(/\D/g,''); if(v&&v.length>=4) nums.push(+v); });
+    if(nums.length>=3&&nums.length<1000&&(nums.every((x,i)=>i===0||x-nums[i-1]===1)||nums.some(x=>/^(\d)\1{3,}\d*$/.test(String(x))))) seq.push(h); });
    add('G05','Identifiers are not invented sequences',!seq.length,seq.length?'Sequential or repeated-digit identifiers in: '+seq.join(', '):'No invented sequences found.');
    const red=hdr.filter((h,j)=>{ const vals=rows.map(r=>r[j]).filter(Boolean); return vals.length&&vals.filter(v=>REDACT_VAL.test(v)).length>=0.8*vals.length; });
    add('G09','No field is replaced by one constant (REDACTED, stars)',!red.length,red.length?'Constant replacement in: '+red.join(', ')+'. Use a consistent, format-preserving token instead, or formally exclude the field from scope.':'No constant replacement found.');
@@ -252,7 +255,7 @@ const AS=(function(){
    if(sensFields.length){ const hl=hdr.join(' ').toLowerCase();
     const cov=sensFields.filter(([f,ph])=>String(ph||'').split(/[\/;()]| or /).some(t=>t.trim().length>2&&hl.includes(t.toLowerCase())));
     add('G03','Sensitive fields in scope are not deleted from the sample',cov.length>=sensFields.length/2,cov.length+' of '+sensFields.length+' sensitive catalogue fields appear as sample columns. Field deletion fails the gate while the field stays in scope; tokenise it instead.'); }
-   const clear=[...new Set(rows.flatMap(r=>r.filter(Boolean).flatMap(c=>[['email',EMAIL_VAL],['phone',PHONE_VAL],['NRC',NRC_VAL]].filter(([k,p])=>p.test(c)).map(([k])=>k))))].sort();
+   const clear=[...new Set(rows.flatMap(r=>r.filter(Boolean).flatMap(c=>[['email',EMAIL_VAL],['phone',PHONE_VAL],['NRC',NRC_VAL]].filter(([k,p])=>p.test(c)&&!(k==='email'&&RESERVED_EMAIL.test(c))).map(([k])=>k))))].sort();
    if(synthetic) add('G08','No clear direct identifiers without release authority',true,'Not applicable: synthetic values.',true,true);
    else add('G08','No clear direct identifiers without release authority',!clear.length||RELEASE_TXT.test(text),clear.length?'Clear '+clear.join(', ')+' values in the sample'+(RELEASE_TXT.test(text)?' with release approval stated; confirm the release covers them.':' and no release authority stated.'):'No clear emails, phone numbers or NRCs found.');
   } else {
@@ -346,11 +349,89 @@ const AS=(function(){
   return out;
  }
  // sheets: [{name, rows:[[...]]}] as the console's file extractor stores them
+ // ---- layout 3: an MDA's own dataset register (e.g. CIDRZ); columns recognised by header words ----
+ const REG_COLS=[['id',/dataset id|dataset ref|^id$|^ref|identifier/i],['title',/^dataset$|dataset name|dataset title|^title$|^name$/i],['sample',/sample|extract/i],
+  ['categories',/personal data|data categor/i],['classification',/classif|sensitiv/i],['retention',/retention/i],['sharing',/shar|recipient|exchange/i],
+  ['frequency',/frequen|update|refresh/i],['volume',/volume|record count|row count|size/i],['fields',/field|column/i],['tables',/table|entit/i],
+  ['source',/source|system of record/i],['owner',/owner|steward|responsible|custodian|contact/i],['process',/process/i],['purpose',/purpose|description/i],
+  ['priority',/priority|rationale|nominat/i],['quality',/quality/i],['lineage',/lineage/i],['legal',/legal|law|mandate|act\b/i],['hosting',/host|cloud|residen/i]];
+ const REG_MAP={D1:['id','title','purpose'],D2:['purpose','process'],D3:['priority'],D4:['owner'],D5:['source'],D6:['tables','categories','purpose'],D7:['fields','tables'],
+  D8:['volume'],D9:['volume'],D10:['process','source'],D11:['frequency'],D12:['sample'],D13:['sharing'],M1:['title','purpose'],M2:['fields','tables'],M3:['frequency','volume'],
+  M4:['owner'],M5:['classification'],M6:['quality'],M7:[],M8:[],M9:['sharing'],M10:['source','lineage'],C1:['categories'],C2:['hosting'],C3:['sharing'],C4:['sharing'],C5:['legal','retention']};
+ const nz=r=>(r||[]).filter(c=>norm(c)).length;
+ function findHeader(rows,minCells){ minCells=minCells||3; const w=rows.slice(0,40).map(nz); const target=Math.max(minCells,Math.floor(0.5*Math.max(0,...w)));
+  for(let i=0;i<w.length;i++) if(w[i]>=target&&i+1<rows.length&&nz(rows[i+1])>=2) return i; return null; }
+ const sheetText=(sh,limit)=>rowsOf(sh).slice(0,limit||200).map(r=>(r||[]).map(norm).filter(Boolean)).filter(v=>v.length).map(v=>v.join(' | '));
+ function readRegisterPack(sheets){
+  const out={layout:'register',mda_level:{},datasets:[]}; const reg=sheets.find(s=>/register/i.test(s.name)); const rows=rowsOf(reg); const h=findHeader(rows);
+  const hdr=(rows[h]||[]).map(norm); const col={};
+  hdr.forEach((x,i)=>{ if(!x) return; const k=REG_COLS.find(([key,pat])=>pat.test(x)); if(k) (col[k[0]]=col[k[0]]||[]).push(i); });
+  const readme=sheets.find(s=>/read|cover|transmittal/i.test(s.name)); const cover=readme?sheetText(readme):[]; out.mda_level.cover=cover;
+  out.mda_name=cover.length?cover[0].split(/\s+[–—-]\s+|:/)[0].trim():'';
+  const fields={}; const dic=sheets.find(s=>/dictionary|catalog/i.test(s.name));
+  if(dic){ const dr=rowsOf(dic), dh=findHeader(dr); if(dh!=null){ const dhd=dr[dh].map(x=>norm(x).toLowerCase()); const ci=p=>{ const i=dhd.findIndex(x=>p.test(x)); return i<0?null:i; };
+   const cRef=ci(/dataset/),cF=ci(/^field|column|name/),cD=ci(/descr|meaning|definition/),cT=ci(/type/),cS=ci(/personal|sensitiv|classif/); const g=(r,c)=>c!=null&&c<r.length?norm(r[c]):'';
+   dr.slice(dh+1).forEach(r=>{ const ref=cRef!=null?g(r,cRef):'*', fld=g(r,cF); if(!fld) return;
+    const f=fields[ref]=fields[ref]||{fields:0,fields_meaning:0,fields_type:0,fields_key:0,physical:0,sens:[],sens_fields:[]}; const desc=g(r,cD);
+    f.fields++; f.physical++; f.fields_meaning+=desc?1:0; f.fields_type+=g(r,cT)?1:0; f.fields_key+=/primary key|\bkey\b|identifier/i.test(desc)?1:0;
+    const sv=g(r,cS); if(sv&&!/^(none|n\/?a|public)/i.test(sv)){ f.sens.push(sv); f.sens_fields.push([fld,fld]); } }); } }
+  const xt={}; sheets.forEach(s=>{ const t=s.name.toLowerCase(); if(/mask|anonymi|de-?ident/.test(t)) xt.masking=sheetText(s).join(' ');
+   if(t.includes('evidence')) xt.evidence=sheetText(s).join(' '); if(/clearance|approval|sign/.test(t)) xt.clearance=sheetText(s).join(' '); });
+  const samples={}; sheets.forEach(s=>{ if(!/sample|extract/i.test(s.name)) return; const sr=rowsOf(s), sh=findHeader(sr), mm=s.name.match(/([A-Z]{1,6}-?\d+)/); if(sh==null||!mm) return;
+   const title=sr.slice(0,sh).map(r=>(r||[]).map(norm).filter(Boolean).join(' ')).join(' '); const data=sr.slice(sh+1).filter(r=>nz(r)).map(r=>r.map(norm));
+   samples[mm[1]]={header:sr[sh].map(norm),data,rows:data.length,title}; });
+  const empty={fields:0,fields_meaning:0,fields_type:0,fields_key:0,physical:0,sens:[],sens_fields:[]};
+  rows.slice(h+1).forEach(r=>{ const ok=i=>i<r.length&&norm(r[i])&&!String(r[i]).startsWith('=');
+   const get=k=>(col[k]||[]).filter(ok).map(i=>norm(r[i])).join(' '); const lab=k=>(col[k]||[]).filter(ok).map(i=>hdr[i]+': '+norm(r[i])).join(' | ');
+   const ref=get('id'); if(!ref||!r.slice(1).some(c=>norm(c))) return; const f=fields[ref]||fields['*']||empty; const smp=samples[ref]||{rows:0};
+   const sc=smp.rows?assessSample(smp.header,smp.data,f.sens_fields,[get('sample'),smp.title||'',xt.masking||''].filter(Boolean).join(' | ')):null;
+   const extra={fields:f.fields,fields_meaning:f.fields_meaning,fields_type:f.fields_type,fields_key:f.fields_key,sample_rows:smp.rows,identifier:true,description:!!get('purpose'),flags_set:!!f.sens.length};
+   const reqs=CODES.map(code=>{ let text=REG_MAP[code].map(lab).filter(Boolean).join(' | ');
+    if((code==='D7'||code==='M2')&&f.fields) text+=' | Data dictionary: '+f.fields+' fields, '+f.fields_meaning+' described, '+f.fields_type+' with a type, '+f.fields_key+' keys';
+    if((code==='D4'||code==='M4')&&xt.clearance) text+=' | Clearance: '+xt.clearance.slice(0,600);
+    if(code==='D12'&&smp.rows) text+=' | Sample sheet: '+smp.rows+' rows. '+(xt.masking||'').slice(0,600);
+    if(code==='C1'&&xt.clearance&&/data protection/i.test(xt.clearance)) text+=' | Clearance: DPO review against the Data Protection Act listed';
+    const x=scoreReq(code,text,'',extra);
+    if(code==='D12'&&!smp.rows){ x.result='Not met'; x.score=0; x.notes.push('No sample rows found for this dataset.'); }
+    if(code==='D12'&&sc) applySampleGate(x,sc);
+    if(!REG_MAP[code].length&&code!=='D7'&&code!=='M2') x.notes.push("This MDA's own register has no column for this requirement.");
+    x.source_columns=REG_MAP[code].flatMap(k=>(col[k]||[]).map(i=>hdr[i])).join(', '); return x; });
+   out.datasets.push(rollup({title:get('title'),identifier:ref,source_sheet:reg.name,flags:detectFlags(r.map(norm).concat(f.sens)),requirements:reqs,priority:get('priority'),nomination:'',
+    sample_rows:smp.rows,sample_check:sc,field_catalogue:{fields:f.fields,physical:f.physical,fields_type:f.fields_type}})); });
+  return out; }
+ // ---- layout 4: a data workbook with no metadata pack ----
+ const SAMPLE_ROW_CAP=50000;
+ function sampleOnlyDataset(title,ident,header,data,total,prov,emb,source){
+  const sc=assessSample(header,data,null,prov); sc.rows=total;
+  const extra={fields:0,fields_meaning:0,fields_type:0,fields_key:0,sample_rows:total,identifier:false,description:false,flags_set:false}; let et='';
+  if(emb){ Object.assign(extra,{fields:emb.vars,fields_meaning:emb.labelled,fields_type:emb.vars});
+   et=emb.where?('Dictionary sheet(s) '+emb.where+': about '+emb.vars+' field rows'):('Embedded dictionary in the data file: '+emb.vars+' variables, '+emb.labelled+' with labels, '+emb.value_labels+' with value labels (code lists)'); }
+  const reqs=CODES.map(code=>{ let text='';
+   if(code==='D1') text=title; if((code==='D7'||code==='M2')&&et) text=et; if(code==='M7'&&emb&&emb.value_labels) text=et+'. Code lists are embedded as value labels.';
+   if(code==='D12') text='Data file supplied: '+total+' rows. '+prov;
+   const x=scoreReq(code,text,'',extra); if(code==='D12') applySampleGate(x,sc);
+   if(!['D1','D7','M2','M7','D12'].includes(code)){ x.notes.push('No metadata pack received: only the data file.'); if(!x.asks.length) x.asks=['Complete the MDA Metadata Pack (02 Dataset Metadata) for this dataset.']; }
+   x.source_columns=source; return x; });
+  return rollup({title,identifier:ident,source_sheet:source,flags:detectFlags([title]),requirements:reqs,priority:'',nomination:'',sample_rows:total,sample_check:sc}); }
+ function readSampleWorkbook(sheets,fileName){
+  const out={layout:'sample_only',mda_level:{},datasets:[],mda_name:''}; const stem=String(fileName||'').replace(/\.[^.]+$/,'');
+  const notes=[], doc=[]; let dictRows=0;
+  sheets.forEach(s=>{ const head=sheetText(s,6).join(' ').toLowerCase();
+   if(/field notes|scope and field|codebook/.test(head)||/notes|dictionary|readme|read me|^variables$|codebook|labels/.test(s.name.toLowerCase())){ doc.push(s.name); const t=sheetText(s,5000); notes.push(t.slice(0,60).join(' ')); dictRows+=Math.max(0,t.length-1); } });
+  sheets.forEach(s=>{ if(doc.includes(s.name)) return; const rows=rowsOf(s); const h=findHeader(rows.slice(0,40)); if(h==null) return;
+   const data=[]; let total=0; rows.slice(h+1).forEach(r=>{ if(nz(r)){ total++; if(data.length<SAMPLE_ROW_CAP) data.push(r.map(norm)); } }); if(!total) return;
+   const titleRows=rows.slice(0,h).map(r=>(r||[]).map(norm).filter(Boolean).join(' ')).filter(Boolean).join(' ');
+   const prov=[stem,s.name,titleRows].concat(notes).filter(Boolean).join(' | ');
+   const emb=dictRows?{vars:dictRows,labelled:dictRows,value_labels:0,where:doc.join(', ')}:null;
+   out.datasets.push(sampleOnlyDataset(sheets.length-doc.length>1?stem+' / '+s.name:stem,s.name,rows[h].map(norm),data,total,prov,emb,s.name)); });
+  if(!out.datasets.length) throw new Error('No data table found in the workbook.');
+  return out; }
  function scoreSheets(sheets,fileName,opts){
   opts=opts||{}; const titles=sheets.map(s=>s.name.toLowerCase()); let out;
   if(titles.some(t=>t.startsWith('02')||t.includes('dataset metadata'))) out=readPack(sheets,opts.includeExamples);
-  else if(titles.some(t=>t.includes('register')&&t.includes('dataset'))) out=readDataPack(sheets);
-  else throw new Error('Layout not recognised: expected a "02 Dataset Metadata" sheet or a "Dataset Register" sheet.');
+  else if(sheets.some(s=>/register/i.test(s.name)&&/dataset/i.test(s.name)&&rowsOf(s).slice(0,8).some(r=>(r||[]).some(c=>/\[Req\s*\d+\]/i.test(String(c||'')))))) out=readDataPack(sheets);
+  else if(titles.some(t=>t.includes('register'))&&titles.some(t=>t.includes('dictionary')||t.includes('sample'))) out=readRegisterPack(sheets);
+  else out=readSampleWorkbook(sheets,fileName);
   const ds=out.datasets; out.file=fileName||''; out.scored_at=opts.now||new Date().toISOString(); out.scorer_version=SCORER_VERSION;
   out.overall=ds.length?{datasets:ds.length,ready:ds.filter(d=>d.summary.determination==='Ready').length,ready_with_gaps:ds.filter(d=>d.summary.determination==='Ready with gaps').length,
    not_ready:ds.filter(d=>d.summary.determination==='Not ready').length,mean_score_pct:Math.round(10*ds.reduce((a,d)=>a+d.summary.score_pct,0)/ds.length)/10}:{datasets:0};

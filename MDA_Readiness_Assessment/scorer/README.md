@@ -46,3 +46,16 @@ Verdicts: Accept for DQ assessment (D12 unchanged), Escalate to secure mode (D12
 Return for remediation (D12 Not met). Defects in the data itself are DQ findings, not intake failures. For the MDA
 Metadata Pack layout the sample is a separate file, so only the declared checks run from the D12 response.
 Reported on a "Sample intake gate" sheet.
+
+## v1.3.0: messy responses (registers, data-only files, SPSS and Stata)
+
+Real MDA submissions rarely arrive in the pack. v1.3.0 reads four layouts:
+
+- `mda_pack`: the MDA Metadata Pack workbook (unchanged).
+- `data_pack`: the older workbook with `[Req N]` columns.
+- `register`: an MDA's own register with a dictionary sheet and `Sample <ID>` sheets (for example CIDRZ CoreHR). Masking, evidence and clearance sheets count as supporting text.
+- `sample_only`: a data file with no metadata (xlsx, .sav, .dta). Embedded SPSS or Stata variable and value labels earn credit for D7, M2 and M7. Readme or notes sheets and .txt/.md files in the same folder count as provenance text.
+
+Batch mode now walks entity subfolders (skipping `scored`, `archive`, `_to_delete`), names outputs by relative path with `__`, and writes `Unreadable_files.json` listing files it could not open and why. When a folder holds a pack and a data file, D12 is re-scored on the actual rows (`linked`).
+
+Gate refinements: "not derived from real data" is classed as invented; reserved example domains (example.org, example.invalid) are not clear emails; the invented-sequence check only runs on identifier-like columns (not dates or survey codes). Reading .sav/.dta needs `pip install pyreadstat`.

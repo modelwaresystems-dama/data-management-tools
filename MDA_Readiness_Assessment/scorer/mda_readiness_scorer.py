@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.3.1"
-__updated__ = "2026-12-09 08:45 SAST"
+__version__ = "1.3.3"
+__updated__ = "2026-12-09 10:20 SAST"
 
 import argparse
 import datetime as dt
@@ -1225,14 +1225,14 @@ def _sample_only_dataset(title, ident, header, data, total_rows, prov_text, embe
             text = title
         if code in ("D7", "M2") and emb:
             text = emb
-        if code == "M7" and embedded and embedded["value_labels"]:
+        if code == "M8" and embedded and embedded["value_labels"]:
             text = emb + ". Code lists are embedded as value labels."
         if code == "D12":
             text = f"Data file supplied: {total_rows} rows. " + prov_text
         sr = score_requirement(code, text, "", extra)
         if code == "D12":
             apply_sample_gate(sr, sc)
-        if code not in ("D1", "D7", "M2", "M7", "D12"):
+        if code not in ("D1", "D7", "M2", "M8", "D12"):
             sr["notes"].append("No metadata pack received: only the data file.")
             sr["asks"] = sr["asks"] or ["Complete the MDA Metadata Pack (02 Dataset Metadata) for this dataset."]
         sr["source_columns"] = source

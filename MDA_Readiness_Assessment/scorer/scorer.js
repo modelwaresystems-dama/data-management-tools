@@ -4,7 +4,7 @@
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.3.2';
+const SCORER_VERSION='1.3.3';
 // Responses subfolder code -> institution name, used when a file does not name its institution.
 const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)'};
 function institutionFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); const code=(p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim(); return code?(ENTITY_NAMES[code.toUpperCase()]||code):''; }
@@ -413,10 +413,10 @@ const AS=(function(){
   if(emb){ Object.assign(extra,{fields:emb.vars,fields_meaning:emb.labelled,fields_type:emb.vars});
    et=emb.where?('Dictionary sheet(s) '+emb.where+': about '+emb.vars+' field rows'):('Embedded dictionary in the data file: '+emb.vars+' variables, '+emb.labelled+' with labels, '+emb.value_labels+' with value labels (code lists)'); }
   const reqs=CODES.map(code=>{ let text='';
-   if(code==='D1') text=title; if((code==='D7'||code==='M2')&&et) text=et; if(code==='M7'&&emb&&emb.value_labels) text=et+'. Code lists are embedded as value labels.';
+   if(code==='D1') text=title; if((code==='D7'||code==='M2')&&et) text=et; if(code==='M8'&&emb&&emb.value_labels) text=et+'. Code lists are embedded as value labels.';
    if(code==='D12') text='Data file supplied: '+total+' rows. '+prov;
    const x=scoreReq(code,text,'',extra); if(code==='D12') applySampleGate(x,sc);
-   if(!['D1','D7','M2','M7','D12'].includes(code)){ x.notes.push('No metadata pack received: only the data file.'); if(!x.asks.length) x.asks=['Complete the MDA Metadata Pack (02 Dataset Metadata) for this dataset.']; }
+   if(!['D1','D7','M2','M8','D12'].includes(code)){ x.notes.push('No metadata pack received: only the data file.'); if(!x.asks.length) x.asks=['Complete the MDA Metadata Pack (02 Dataset Metadata) for this dataset.']; }
    x.source_columns=source; return x; });
   return rollup({title,identifier:ident,source_sheet:source,flags:detectFlags([title]),requirements:reqs,priority:'',nomination:'',sample_rows:total,sample_check:sc}); }
  function readSampleWorkbook(sheets,fileName){

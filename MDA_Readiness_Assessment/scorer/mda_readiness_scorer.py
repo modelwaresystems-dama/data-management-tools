@@ -1599,7 +1599,7 @@ ENTITY_NAMES = {
     "ZCA": "Zambia Centre for Accountancy Studies (ZCAS)",
     "ZCAS": "Zambia Centre for Accountancy Studies (ZCAS)",
     "ZRA": "Zambia Revenue Authority (ZRA)",
-    "ZST": "Zambia Statistics Agency (ZamStats)",
+    "ZST": "Zambia Statistics Agency (ZamStats · ZST)",
     "PSPF": "Public Service Pensions Fund (PSPF)",
 }
 

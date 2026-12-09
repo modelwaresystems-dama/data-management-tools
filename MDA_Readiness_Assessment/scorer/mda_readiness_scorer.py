@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.2.0"
-__updated__ = "2026-12-08 14:48 SAST"
+__version__ = "1.3.0"
+__updated__ = "2026-12-09 08:20 SAST"
 
 import argparse
 import datetime as dt
@@ -633,9 +633,17 @@ ACCEPT, ESCALATE, STRUCTURAL, RETURN = ("Accept for DQ assessment", "Escalate to
                                         "Structural only", "Return for remediation")
 
 
+PROV_NOT_FROM_REAL = re.compile(r"\bnot\b[^.|;]{0,40}\b(extracted|derived|generated|based|taken|drawn)\b[^.|;]{0,40}"
+                                r"\b(from|on)\b[^.|;]{0,40}\b(real|production|live|actual|source|existing)\b|\bno (real|production|live) (data|records)", I)
+RESERVED_EMAIL = re.compile(r"@([\w-]+\.)*(example\.(org|com|net)|example|invalid|test|localhost)\s*$", I)
+ID_HEADER = re.compile(r"^(?!.*date)(?:.*(\bid\b|_id\b|id$|\bno\b|no_|no\.|num|number|code$|_cd$|\bref|tpin|nrc|napsa|nhima|phone|mobile|account|a/c|key|serial|reg_?no|regno))", I)
+
+
 def sample_provenance(text):
     """Classify where the sample came from, from the submission's own words."""
     t = text or ""
+    if PROV_NOT_FROM_REAL.search(t) and PROV_INVENTED.search(t):
+        return "Invented synthetic data"
     if PROV_FROM_REAL.search(t):
         return "Synthetic from real data"
     if PROV_INVENTED.search(t):
@@ -682,12 +690,14 @@ def assess_sample(header, data, sens_fields=None, text=""):
             f"{len(ph)} of {len(text_cells)} text values are placeholders (e.g. {', '.join(sorted(set(ph))[:3]) or 'none'}).")
         seq_cols = []
         for j, h in enumerate(hdr):
+            if not ID_HEADER.search(h):
+                continue  # survey codes such as 9999 (missing) are not identifiers
             nums = []
             for r in rows:
                 v = re.sub(r"\D", "", r[j]) if j < len(r) else ""
                 if v and len(v) >= 4:
                     nums.append(int(v))
-            if len(nums) >= 3 and (all(b - a == 1 for a, b in zip(nums, nums[1:])) or
+            if 3 <= len(nums) < 1000 and (all(b - a == 1 for a, b in zip(nums, nums[1:])) or
                                    any(re.fullmatch(r"(\d)\1{3,}\d*", str(n)) for n in nums)):
                 seq_cols.append(h)
         add("G05", "Identifiers are not invented sequences", not seq_cols,
@@ -718,7 +728,7 @@ def assess_sample(header, data, sens_fields=None, text=""):
             add("G03", "Sensitive fields in scope are not deleted from the sample", len(covered) >= len(sens_fields) / 2,
                 f"{len(covered)} of {len(sens_fields)} sensitive catalogue fields appear as sample columns. Field deletion "
                 "fails the gate while the field stays in scope; tokenise it instead.")
-        clear = sorted({k for r in rows for c in r if c for k, p in (("email", EMAIL_VAL), ("phone", PHONE_VAL), ("NRC", NRC_VAL)) if p.search(c)})
+        clear = sorted({k for r in rows for c in r if c for k, p in (("email", EMAIL_VAL), ("phone", PHONE_VAL), ("NRC", NRC_VAL)) if p.search(c) and not (k == "email" and RESERVED_EMAIL.search(c))})
         if synthetic:
             add("G08", "No clear direct identifiers without release authority", True, "Not applicable: synthetic values.", na=True)
         else:
@@ -1033,15 +1043,324 @@ def read_data_pack(wb):
 # --------------------------------------------------------------------------
 # Workbook detection
 # --------------------------------------------------------------------------
-def score_workbook(path, include_examples=False):
-    wb = openpyxl.load_workbook(path, data_only=True)
-    titles = [ws.title.lower() for ws in wb.worksheets]
-    if any(t.startswith("02") or "dataset metadata" in t for t in titles):
-        out = read_mda_pack(wb, include_examples)
-    elif any("register" in t and "dataset" in t for t in titles):
-        out = read_data_pack(wb)
+# --------------------------------------------------------------------------
+# Reader 3: free-form dataset register (an MDA's own layout, e.g. CIDRZ)
+# --------------------------------------------------------------------------
+# Columns are recognised by their header words, in this order (first match wins).
+REG_COLS = [
+    ("id", r"dataset id|dataset ref|^id$|^ref|identifier"),
+    ("title", r"^dataset$|dataset name|dataset title|^title$|^name$"),
+    ("sample", r"sample|extract"),
+    ("categories", r"personal data|data categor"),
+    ("classification", r"classif|sensitiv"),
+    ("retention", r"retention"),
+    ("sharing", r"shar|recipient|exchange"),
+    ("frequency", r"frequen|update|refresh"),
+    ("volume", r"volume|record count|row count|size"),
+    ("fields", r"field|column"),
+    ("tables", r"table|entit"),
+    ("source", r"source|system of record"),
+    ("owner", r"owner|steward|responsible|custodian|contact"),
+    ("process", r"process"),
+    ("purpose", r"purpose|description"),
+    ("priority", r"priority|rationale|nominat"),
+    ("quality", r"quality"),
+    ("lineage", r"lineage"),
+    ("legal", r"legal|law|mandate|act\b"),
+    ("hosting", r"host|cloud|residen"),
+]
+REG_MAP = {
+    "D1": ["id", "title", "purpose"], "D2": ["purpose", "process"], "D3": ["priority"], "D4": ["owner"],
+    "D5": ["source"], "D6": ["tables", "categories", "purpose"], "D7": ["fields", "tables"], "D8": ["volume"],
+    "D9": ["volume"], "D10": ["process", "source"], "D11": ["frequency"], "D12": ["sample"], "D13": ["sharing"],
+    "M1": ["title", "purpose"], "M2": ["fields", "tables"], "M3": ["frequency", "volume"], "M4": ["owner"],
+    "M5": ["classification"], "M6": ["quality"], "M7": [], "M8": [], "M9": ["sharing"], "M10": ["source", "lineage"],
+    "C1": ["categories"], "C2": ["hosting"], "C3": ["sharing"], "C4": ["sharing"], "C5": ["legal", "retention"],
+}
+
+
+def find_header(rows, min_cells=3):
+    """Index of the first row that looks like a table header (followed by a data row)."""
+    widths = [sum(1 for c in r if norm(c)) for r in rows[:40]]
+    target = max(min_cells, int(0.5 * max(widths or [0])))
+    for i, w in enumerate(widths):
+        if w >= target and i + 1 < len(rows) and sum(1 for c in rows[i + 1] if norm(c)) >= 2:
+            return i
+    return None
+
+
+def sheet_text(ws, limit=200):
+    out = []
+    for row in ws.iter_rows(values_only=True, max_row=limit):
+        v = [norm(c) for c in row if norm(c)]
+        if v:
+            out.append(" | ".join(v))
+    return out
+
+
+def read_register_pack(wb):
+    mda = {"layout": "register", "mda_level": {}, "datasets": []}
+    names = {ws.title.lower(): ws for ws in wb.worksheets}
+    reg = next(ws for t, ws in names.items() if "register" in t)
+    rows = cells(reg)
+    h = find_header(rows)
+    hdr = [norm(x) for x in rows[h]]
+    col = {}
+    for i, x in enumerate(hdr):
+        for key, pat in REG_COLS:
+            if x and re.search(pat, x, I):
+                col.setdefault(key, []).append(i)
+                break
+    readme = next((ws for t, ws in names.items() if "read" in t or "cover" in t or "transmittal" in t), None)
+    cover = sheet_text(readme) if readme else []
+    mda["mda_level"]["cover"] = cover
+    mda["mda_name"] = re.split(r"\s+[–—-]\s+|:", cover[0])[0].strip() if cover else ""
+    # dictionary
+    fields = {}
+    dic = next((ws for t, ws in names.items() if "dictionary" in t or "catalog" in t), None)
+    if dic:
+        drows = cells(dic)
+        dh = find_header(drows)
+        if dh is not None:
+            dhdr = [norm(x).lower() for x in drows[dh]]
+            ci = lambda p: next((i for i, x in enumerate(dhdr) if re.search(p, x)), None)
+            c_ref, c_fld, c_desc, c_type, c_sens = ci(r"dataset"), ci(r"^field|column|name"), ci(r"descr|meaning|definition"), ci(r"type"), ci(r"personal|sensitiv|classif")
+            for r in drows[dh + 1:]:
+                ref = norm(r[c_ref]) if c_ref is not None and c_ref < len(r) else "*"
+                fld = norm(r[c_fld]) if c_fld is not None and c_fld < len(r) else ""
+                if not fld:
+                    continue
+                f = fields.setdefault(ref, {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0, "physical": 0, "sens": [], "sens_fields": []})
+                desc = norm(r[c_desc]) if c_desc is not None and c_desc < len(r) else ""
+                f["fields"] += 1; f["physical"] += 1
+                f["fields_meaning"] += 1 if desc else 0
+                f["fields_type"] += 1 if c_type is not None and c_type < len(r) and norm(r[c_type]) else 0
+                f["fields_key"] += 1 if re.search(r"primary key|\bkey\b|identifier", desc, I) else 0
+                sv = norm(r[c_sens]) if c_sens is not None and c_sens < len(r) else ""
+                if sv and not re.match(r"none|n/?a|public", sv, I):
+                    f["sens"].append(sv); f["sens_fields"].append((fld, fld))
+    # supporting text: masking log, evidence index, clearance
+    extra_text = {}
+    for t, ws in names.items():
+        if re.search(r"mask|anonymi|de-?ident", t): extra_text["masking"] = " ".join(sheet_text(ws))
+        if "evidence" in t: extra_text["evidence"] = " ".join(sheet_text(ws))
+        if "clearance" in t or "approval" in t or "sign" in t: extra_text["clearance"] = " ".join(sheet_text(ws))
+    # samples: one sheet per dataset
+    samples = {}
+    for t, ws in names.items():
+        if "sample" in t or "extract" in t:
+            srows = cells(ws); sh = find_header(srows)
+            mm = re.search(r"([A-Z]{1,6}-?\d+)", ws.title)
+            if sh is None or not mm:
+                continue
+            title = " ".join(" ".join(norm(c) for c in r if norm(c)) for r in srows[:sh])
+            data = [[norm(c) for c in r] for r in srows[sh + 1:] if any(norm(c) for c in r)]
+            samples[mm.group(1)] = {"header": [norm(c) for c in srows[sh]], "data": data, "rows": len(data), "title": title}
+    for r in rows[h + 1:]:
+        get = lambda k: " ".join(norm(r[i]) for i in col.get(k, []) if i < len(r) and norm(r[i]) and not str(r[i]).startswith("="))
+        lab = lambda k: " | ".join(f"{hdr[i]}: {norm(r[i])}" for i in col.get(k, []) if i < len(r) and norm(r[i]) and not str(r[i]).startswith("="))
+        ref = get("id")
+        if not ref or not any(norm(c) for c in r[1:]):
+            continue
+        f = fields.get(ref) or fields.get("*") or {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0, "physical": 0, "sens": [], "sens_fields": []}
+        smp = samples.get(ref, {"rows": 0})
+        sample_check = None
+        if smp.get("rows"):
+            prov = " | ".join(x for x in [get("sample"), smp.get("title", ""), extra_text.get("masking", "")] if x)
+            sample_check = assess_sample(smp["header"], smp["data"], f.get("sens_fields"), text=prov)
+        extra = {k: f[k] for k in ("fields", "fields_meaning", "fields_type", "fields_key")}
+        extra.update({"sample_rows": smp["rows"], "identifier": True, "description": bool(get("purpose")), "flags_set": bool(f["sens"])})
+        reqs = []
+        for code, *_ in REQS:
+            text = " | ".join(lab(k) for k in REG_MAP[code] if lab(k))
+            if code in ("D7", "M2") and f["fields"]:
+                text += (f" | Data dictionary: {f['fields']} fields, {f['fields_meaning']} described, "
+                         f"{f['fields_type']} with a type, {f['fields_key']} keys")
+            if code in ("D4", "M4") and extra_text.get("clearance"):
+                text += " | Clearance: " + extra_text["clearance"][:600]
+            if code == "D12" and smp["rows"]:
+                text += f" | Sample sheet: {smp['rows']} rows. " + extra_text.get("masking", "")[:600]
+            if code == "C1" and extra_text.get("clearance") and re.search(r"data protection", extra_text["clearance"], I):
+                text += " | Clearance: DPO review against the Data Protection Act listed"
+            sr = score_requirement(code, text, "", extra)
+            if code == "D12" and not smp["rows"]:
+                sr["result"], sr["score"] = "Not met", 0
+                sr["notes"].append("No sample rows found for this dataset.")
+            if code == "D12" and sample_check:
+                apply_sample_gate(sr, sample_check)
+            if not REG_MAP[code] and code not in ("D7", "M2"):
+                sr["notes"].append("This MDA's own register has no column for this requirement.")
+            sr["source_columns"] = ", ".join(hdr[i] for k in REG_MAP[code] for i in col.get(k, []))
+            reqs.append(sr)
+        flags = detect_flags([norm(c) for c in r] + f["sens"])
+        mda["datasets"].append(rollup({
+            "title": get("title"), "identifier": ref, "source_sheet": reg.title, "flags": flags, "requirements": reqs,
+            "priority": get("priority"), "sample_rows": smp["rows"], "sample_check": sample_check,
+            "field_catalogue": {k: f[k] for k in ("fields", "physical", "fields_type")},
+        }))
+    return mda
+
+
+# --------------------------------------------------------------------------
+# Reader 4: a data file with no metadata pack (sample / extract only)
+# --------------------------------------------------------------------------
+SAMPLE_ROW_CAP = 50000
+
+
+def _sample_only_dataset(title, ident, header, data, total_rows, prov_text, embedded=None, source=""):
+    sc = assess_sample(header, data, None, text=prov_text)
+    sc["rows"] = total_rows
+    extra = {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0, "sample_rows": total_rows,
+             "identifier": False, "description": False, "flags_set": False}
+    emb = ""
+    if embedded:
+        extra.update({"fields": embedded["vars"], "fields_meaning": embedded["labelled"], "fields_type": embedded["vars"]})
+        emb = ((f"Dictionary sheet(s) {embedded['where']}: about {embedded['vars']} field rows") if embedded.get("where") else
+               (f"Embedded dictionary in the data file: {embedded['vars']} variables, {embedded['labelled']} with labels, "
+                f"{embedded['value_labels']} with value labels (code lists)"))
+    reqs = []
+    for code, *_ in REQS:
+        text = ""
+        if code == "D1":
+            text = title
+        if code in ("D7", "M2") and emb:
+            text = emb
+        if code == "M7" and embedded and embedded["value_labels"]:
+            text = emb + ". Code lists are embedded as value labels."
+        if code == "D12":
+            text = f"Data file supplied: {total_rows} rows. " + prov_text
+        sr = score_requirement(code, text, "", extra)
+        if code == "D12":
+            apply_sample_gate(sr, sc)
+        if code not in ("D1", "D7", "M2", "M7", "D12"):
+            sr["notes"].append("No metadata pack received: only the data file.")
+            sr["asks"] = sr["asks"] or ["Complete the MDA Metadata Pack (02 Dataset Metadata) for this dataset."]
+        sr["source_columns"] = source
+        reqs.append(sr)
+    ds = rollup({"title": title, "identifier": ident, "source_sheet": source, "flags": detect_flags([title]),
+                 "requirements": reqs, "priority": "", "sample_rows": total_rows, "sample_check": sc})
+    ds["_rows"] = (header, data, total_rows, prov_text)  # used to link a pack's D12 to this file; dropped before saving
+    return ds
+
+
+FOLDER_NOTES = {"text": ""}
+
+
+def read_sample_workbook(wb, path):
+    mda = {"layout": "sample_only", "mda_level": {}, "datasets": [], "mda_name": ""}
+    stem = os.path.splitext(os.path.basename(path))[0]
+    sheets = list(wb.worksheets)
+    notes, doc_sheets, dict_rows = [], [], 0
+    for ws in sheets:  # field-notes / dictionary sheets are documentation, not datasets
+        head = " ".join(sheet_text(ws, 6)).lower()
+        if re.search(r"field notes|scope and field|codebook", head) or \
+                re.search(r"notes|dictionary|readme|read me|^variables$|codebook|labels", ws.title.lower()):
+            doc_sheets.append(ws.title)
+            txt = sheet_text(ws, 5000)
+            notes.append(" ".join(txt[:60]))
+            dict_rows += max(0, len(txt) - 1)
+    for ws in sheets:
+        it = ws.iter_rows(values_only=True)
+        top = []
+        for row in it:
+            top.append(row)
+            if len(top) >= 40:
+                break
+        h = find_header(top)
+        head = " ".join(" ".join(norm(c) for c in r if norm(c)) for r in top[:6]).lower()
+        if h is None or ws.title in doc_sheets:
+            continue
+        header = [norm(c) for c in top[h]]
+        data, total = [], 0
+        for r in top[h + 1:]:
+            if any(norm(c) for c in r):
+                total += 1; data.append([norm(c) for c in r])
+        for r in it:
+            if any(c is not None and str(c).strip() for c in r):
+                total += 1
+                if len(data) < SAMPLE_ROW_CAP:
+                    data.append([norm(c) for c in r])
+        if not total:
+            continue
+        title_rows = " ".join(" ".join(norm(c) for c in r if norm(c)) for r in top[:h])
+        prov = " | ".join(x for x in [stem, ws.title, title_rows] + notes + [FOLDER_NOTES["text"]] if x)
+        emb = {"vars": dict_rows, "labelled": dict_rows, "value_labels": 0, "where": ", ".join(doc_sheets)} if dict_rows else None
+        mda["datasets"].append(_sample_only_dataset(f"{stem} / {ws.title}" if len(sheets) - len(doc_sheets) > 1 else stem, ws.title,
+                                                    header, data, total, prov, embedded=emb, source=ws.title))
+    if not mda["datasets"]:
+        raise ValueError("No data table found in the workbook.")
+    return mda
+
+
+def read_stat_file(path):
+    """SPSS .sav or Stata .dta: data plus its embedded variable and value labels."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    try:
+        import pyreadstat
+    except ImportError:
+        pyreadstat = None
+    if path.lower().endswith(".sav"):
+        if not pyreadstat:
+            raise ValueError("Reading SPSS .sav files needs the pyreadstat package.")
+        _, m0 = pyreadstat.read_sav(path, metadataonly=True)
+        cap = max(200, min(SAMPLE_ROW_CAP, 2_000_000 // max(1, m0.number_columns)))
+        df, meta = pyreadstat.read_sav(path, row_limit=cap)
+        meta.number_rows = m0.number_rows
     else:
-        raise ValueError("Layout not recognised: expected a '02 Dataset Metadata' sheet or a 'Dataset Register' sheet.")
+        if pyreadstat:
+            _, m0 = pyreadstat.read_dta(path, metadataonly=True)
+            cap = max(200, min(SAMPLE_ROW_CAP, 2_000_000 // max(1, m0.number_columns)))
+            df, meta = pyreadstat.read_dta(path, row_limit=cap)
+            meta.number_rows = m0.number_rows
+        else:
+            import pandas as pd
+            with pd.io.stata.StataReader(path) as rd:
+                df = rd.read(convert_categoricals=False)
+                meta = type("M", (), {"number_rows": len(df), "column_labels": list(rd.variable_labels().values()),
+                                      "variable_value_labels": rd.value_labels(), "file_label": rd.data_label})
+    header = [str(c) for c in df.columns]
+    data = [["" if (v is None or (isinstance(v, float) and v != v)) else str(v) for v in row]
+            for row in df.itertuples(index=False, name=None)]
+    emb = {"vars": len(header), "labelled": sum(1 for x in (meta.column_labels or []) if x),
+           "value_labels": len(meta.variable_value_labels or {})}
+    expected = min(meta.number_rows or 0, locals().get("cap", SAMPLE_ROW_CAP))
+    if expected and len(data) < expected:
+        raise ValueError(f"File is incomplete: the header declares {meta.number_rows} rows but only {len(data)} could be read "
+                         "(the copy looks cut short; ask for it again).")
+    prov = " | ".join(x for x in [stem, getattr(meta, "file_label", "") or "", FOLDER_NOTES["text"]] if x)
+    total = meta.number_rows or len(data)
+    return {"layout": "sample_only", "mda_level": {}, "mda_name": "",
+            "datasets": [_sample_only_dataset(stem, stem, header, data, total, prov, embedded=emb, source=os.path.basename(path))]}
+
+
+DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta")
+
+
+def has_req_columns(wb):
+    ws = next((w for w in wb.worksheets if "register" in w.title.lower() and "dataset" in w.title.lower()), None)
+    if not ws:
+        return False
+    for row in ws.iter_rows(values_only=True, max_row=8):
+        if any(re.search(r"\[Req\s*\d+\]", str(c or ""), I) for c in row):
+            return True
+    return False
+
+
+def score_workbook(path, include_examples=False):
+    if path.lower().endswith((".sav", ".dta")):
+        out = read_stat_file(path)
+    else:
+        big = os.path.getsize(path) > 15 * 1024 * 1024
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=big)
+        titles = [ws.title.lower() for ws in wb.worksheets]
+        if any(t.startswith("02") or "dataset metadata" in t for t in titles):
+            out = read_mda_pack(wb, include_examples)
+        elif has_req_columns(wb):
+            out = read_data_pack(wb)
+        elif not big and any("register" in t for t in titles) and any("dictionary" in t or "sample" in t for t in titles):
+            out = read_register_pack(wb)
+        else:
+            out = read_sample_workbook(wb, path)
     now = dt.datetime.now(SAST)
     out.update({
         "file": os.path.basename(path),
@@ -1249,6 +1568,29 @@ def write_register(results, path):
     wb.save(path)
 
 
+def link_samples(group):
+    """A metadata pack and a separate sample file in the same folder: score the pack's D12 on the sample's rows."""
+    packs = [r for r in group if r.get("layout") == "mda_pack"]
+    samples = [d for r in group if r.get("layout") == "sample_only" for d in r["datasets"] if d.get("_rows")]
+    if not packs or not samples:
+        return
+    header, data, total, prov = samples[0]["_rows"]
+    for r in packs:
+        for d in r["datasets"]:
+            q = next(x for x in d["requirements"] if x["code"] == "D12")
+            if q.get("sample_check", {}).get("linked"):
+                continue
+            sc = assess_sample(header, data, None, text=" | ".join([q.get("response", ""), prov]))
+            sc["rows"], sc["linked"] = total, samples[0]["title"]
+            q["notes"] = [n for n in q["notes"] if not n.startswith(("Sample returned", "Sample is structural", "Sample to be assessed"))]
+            q["notes"].append(f"Sample rows read from the separate file '{samples[0]['title']}'.")
+            apply_sample_gate(q, sc)
+            d.update(rollup(d))
+        r["overall"]["mean_score_pct"] = round(sum(x["summary"]["score_pct"] for x in r["datasets"]) / len(r["datasets"]), 1)
+        dets = [x["summary"]["determination"] for x in r["datasets"]]
+        r["overall"].update({"ready": dets.count("Ready"), "ready_with_gaps": dets.count("Ready with gaps"), "not_ready": dets.count("Not ready")})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=f"MDA Readiness Scorer v{__version__}")
     ap.add_argument("folder", help="Responses folder (or a single .xlsx)")
@@ -1262,14 +1604,23 @@ def main(argv=None):
         base = os.path.dirname(os.path.abspath(a.folder))
     else:
         base = a.folder
-        files = sorted(os.path.join(base, f) for f in os.listdir(base)
-                       if f.lower().endswith(".xlsx") and not f.startswith("~$") and "__SCORED" not in f)
+        files = []
+        for root, dirs, fs in os.walk(base):
+            dirs[:] = [d for d in dirs if d.lower() not in ("scored", "archive", "_to_delete")]
+            files += [os.path.join(root, f) for f in fs
+                      if f.lower().endswith(DATA_EXT) and not f.startswith("~$") and "__SCORED" not in f]
+        files.sort()
     out = a.out or os.path.join(base, "Scored")
     os.makedirs(out, exist_ok=True)
     print(f"MDA Readiness Scorer v{__version__}  |  {len(files)} workbook(s)  |  output: {out}")
-    results = []
+    results, todo, errors, by_folder = [], [], [], {}
     for f in files:
-        stem = os.path.splitext(os.path.basename(f))[0]
+        folder = os.path.dirname(f)
+        FOLDER_NOTES["text"] = " ".join(
+            open(os.path.join(folder, t), encoding="utf-8", errors="replace").read()[:6000]
+            for t in sorted(os.listdir(folder)) if t.lower().endswith((".txt", ".md")))
+        rel = os.path.relpath(f, base)
+        stem = os.path.splitext(rel)[0].replace(os.sep, "__").replace("/", "__")
         jpath = os.path.join(out, stem + "__SCORED.json")
         xpath = os.path.join(out, stem + "__SCORED.xlsx")
         if not a.force and os.path.exists(jpath) and os.path.getmtime(jpath) >= os.path.getmtime(f):
@@ -1281,7 +1632,16 @@ def main(argv=None):
             res = score_workbook(f, a.include_examples)
         except Exception as e:  # keep going on bad files
             print(f"  ! {stem}: {e}")
+            errors.append({"file": rel, "error": str(e)})
             continue
+        res["source_path"] = rel.replace(os.sep, "/")
+        by_folder.setdefault(folder, []).append(res)
+        todo.append((stem, res, jpath, xpath))
+    for group in by_folder.values():
+        link_samples(group)
+    for stem, res, jpath, xpath in todo:
+        for d in res["datasets"]:
+            d.pop("_rows", None)
         with open(jpath, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=2, ensure_ascii=False)
         write_report(res, xpath)
@@ -1295,6 +1655,9 @@ def main(argv=None):
             print(f"      {d['identifier'] or '-':<14} {s['determination']:<16} {s['score_pct']:>5}%  {d['title'][:60]}")
     if results:
         write_register(results, os.path.join(out, "Scoring_Register.xlsx"))
+    if errors:
+        with open(os.path.join(out, "Unreadable_files.json"), "w", encoding="utf-8") as fh:
+            json.dump({"checked_at": dt.datetime.now(SAST).strftime("%Y-%m-%d %H:%M SAST"), "files": errors}, fh, indent=2)
     return 0
 
 

@@ -1,4 +1,6 @@
-/* Modelware team visuals  v1.1.0  (2026-12-09)
+/* Modelware team visuals  v1.1.1  (2026-12-09)
+ * 1.1.1: prints with full colour (bars, heat cells), names beside the quadrant dots + style key,
+ *        per-person blocks two to a row and never split across a page.
  * ---------------------------------------------------------------------------
  * The cohort / team visuals of the Capability Pilot (dlk-pilot, "11 · Cohort insights"),
  * moved into one file so the Thinking Styles and Strengths team views draw exactly the
@@ -50,8 +52,10 @@
     [["CS", pad + 6, pad + 15, "start"], ["AS", S - pad - 6, pad + 15, "end"], ["CR", pad + 6, S - pad - 7, "start"], ["AR", S - pad - 6, S - pad - 7, "end"]].forEach(l => { g += '<text x="' + l[1] + '" y="' + l[2] + '" font-size="11" font-weight="700" text-anchor="' + l[3] + '" fill="' + TSI_C[l[0]] + '">' + l[0] + '</text>'; });
     g += '<text x="' + cx + '" y="' + (pad - 8) + '" font-size="9" text-anchor="middle" fill="' + MUTED + '">Sequential</text><text x="' + cx + '" y="' + (S - pad + 17) + '" font-size="9" text-anchor="middle" fill="' + MUTED + '">Random</text>';
     tsp.forEach(p => { const t = p.thinking, CS = +t.CS || 0, AS = +t.AS || 0, AR = +t.AR || 0, CR = +t.CR || 0; const x = ((AS + AR) - (CS + CR)) / 120, y = ((CR + AR) - (CS + AS)) / 120; const px = (cx + x * half).toFixed(1), py = (cy + y * half).toFixed(1), col = TSI_C[t.dominant] || "#888";
-      g += '<circle cx="' + px + '" cy="' + py + '" r="6" fill="' + col + '" fill-opacity="0.78" stroke="#fff"><title>' + esc(p.alias) + ' — ' + (TSI_NM[t.dominant] || "") + '</title></circle>'; });
-    return '<svg viewBox="0 0 ' + S + ' ' + S + '" width="100%" style="max-width:320px;height:auto">' + g + '</svg>';
+      g += '<circle cx="' + px + '" cy="' + py + '" r="6" fill="' + col + '" fill-opacity="0.78" stroke="#fff"><title>' + esc(p.alias) + ' — ' + (TSI_NM[t.dominant] || "") + '</title></circle>' +
+        '<text x="' + (+px + 8) + '" y="' + (+py + 3) + '" font-size="8.5" fill="#333">' + esc(String(p.alias || "").split(" ")[0]) + '</text>'; });
+    return '<svg viewBox="0 0 ' + S + ' ' + S + '" width="100%" style="max-width:320px;height:auto">' + g + '</svg>' +
+      '<div style="font-size:11px;margin-top:4px">' + ["CS", "AS", "AR", "CR"].map(k => '<span style="margin-right:10px;white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + TSI_C[k] + ';vertical-align:middle"></span> ' + k + ' ' + TSI_NM[k] + '</span>').join("") + '<br><span class="mwtv-muted">Dot colour = dominant style.</span></div>';
   }
   function tsiRadar(tsp) {
     const keys = ["CS", "AS", "AR", "CR"], mean = {}; keys.forEach(k => mean[k] = tsp.reduce((a, p) => a + (+p.thinking[k] || 0), 0) / tsp.length);
@@ -65,7 +69,7 @@
     return '<svg viewBox="0 0 300 300" width="100%" style="max-width:320px;height:auto">' + g + '</svg>';
   }
   function tsiDominant(tsp) { const keys = ["CS", "AS", "AR", "CR"], cnt = { CS: 0, AS: 0, AR: 0, CR: 0 }; tsp.forEach(p => { if (cnt[p.thinking.dominant] != null) cnt[p.thinking.dominant]++; }); return keys.map(k => ciBar(k + " · " + TSI_NM[k], cnt[k], tsp.length, TSI_C[k], cnt[k])).join(""); }
-  function tsiPerPerson(tsp) { const keys = ["CS", "AS", "AR", "CR"]; let h = ""; tsp.forEach(p => { h += '<div style="margin:8px 0"><div style="font-size:12px;font-weight:600">' + esc(p.alias) + ' <span class="mwtv-muted" style="font-weight:400">· ' + (TSI_NM[p.thinking.dominant] || "") + '</span></div>'; keys.forEach(k => { h += ciBar(k, +p.thinking[k] || 0, 60, TSI_C[k], (+p.thinking[k] || 0)); }); h += "</div>"; }); return h; }
+  function tsiPerPerson(tsp) { const keys = ["CS", "AS", "AR", "CR"]; let h = '<div class="mwpp">'; tsp.forEach(p => { h += '<div class="mwpb" style="margin:8px 0"><div style="font-size:12px;font-weight:600">' + esc(p.alias) + ' <span class="mwtv-muted" style="font-weight:400">· ' + (TSI_NM[p.thinking.dominant] || "") + '</span></div>'; keys.forEach(k => { h += ciBar(k, +p.thinking[k] || 0, 60, TSI_C[k], (+p.thinking[k] || 0)); }); h += "</div>"; }); return h + "</div>"; }
 
   function thinking(tsp) {
     if (!tsp.length) return '<div class="mwtv"><div class="mwtv-muted">No Thinking Styles results in this selection.</div></div>';
@@ -78,7 +82,7 @@
   const sfW = (strengths, N) => { const s = { Executing: 0, Influencing: 0, "Relationship Building": 0, "Strategic Thinking": 0 }; (strengths || []).forEach(x => { if (x.rank <= N && s[x.domain] != null) s[x.domain] += 35 - x.rank; }); return s; };
   function sfiDomainMix(sfp, N) { const sum = { Executing: 0, Influencing: 0, "Relationship Building": 0, "Strategic Thinking": 0 }; let tot = 0; sfp.forEach(p => { const s = sfW(p.strengths, N); DOMS.forEach(d => { sum[d] += s[d]; tot += s[d]; }); }); const mx = Math.max(1, ...DOMS.map(d => sum[d])); return DOMS.map(d => ciBar(d, sum[d], mx, SFI_DOMC[d], Math.round(sum[d]) + " (" + (tot ? Math.round(100 * sum[d] / tot) : 0) + "%)")).join(""); }
   function sfiTopThemes(sfp, N) { const theme = {}, dmap = {}; sfp.forEach(p => p.strengths.forEach(x => { dmap[x.theme] = x.domain; if (x.rank <= N) theme[x.theme] = (theme[x.theme] || 0) + (N >= 34 ? 35 - x.rank : 1); })); const arr = Object.entries(theme).sort((a, b) => b[1] - a[1]).slice(0, N >= 34 ? 34 : 12); const mx = arr.length ? arr[0][1] : 1; return arr.length ? arr.map(([t, c]) => ciBar(t, c, mx, SFI_DOMC[dmap[t]] || ACC, c)).join("") : '<div class="mwtv-muted">—</div>'; }
-  function sfiPerPerson(sfp, N) { let h = ""; sfp.forEach(p => { const s = sfW(p.strengths, N); const tot = DOMS.reduce((a, dm) => a + s[dm], 0) || 1; let seg = ""; DOMS.forEach(dm => { const c = s[dm] || 0; if (c <= 0) return; const pct = 100 * c / tot; seg += '<span style="width:' + pct.toFixed(1) + '%;background:' + SFI_DOMC[dm] + ';display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;overflow:hidden" title="' + dm + ': ' + c + ' (' + Math.round(pct) + '%)">' + (pct >= 9 ? Math.round(pct) + "%" : "") + '</span>'; }); h += '<div style="margin:5px 0;font-size:12px"><span style="font-weight:600">' + esc(p.alias) + '</span><div style="display:flex;height:18px;border-radius:5px;overflow:hidden;background:' + TRACK + ';margin-top:2px">' + seg + '</div></div>'; }); return h + '<div style="margin-top:8px;font-size:11px">' + DOMS.map(d => '<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;background:' + SFI_DOMC[d] + ';border-radius:2px;vertical-align:middle"></span> ' + d + '</span>').join("") + '</div>'; }
+  function sfiPerPerson(sfp, N) { let h = ""; sfp.forEach(p => { const s = sfW(p.strengths, N); const tot = DOMS.reduce((a, dm) => a + s[dm], 0) || 1; let seg = ""; DOMS.forEach(dm => { const c = s[dm] || 0; if (c <= 0) return; const pct = 100 * c / tot; seg += '<span style="width:' + pct.toFixed(1) + '%;background:' + SFI_DOMC[dm] + ';display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;overflow:hidden" title="' + dm + ': ' + c + ' (' + Math.round(pct) + '%)">' + (pct >= 9 ? Math.round(pct) + "%" : "") + '</span>'; }); h += '<div class="mwpb" style="margin:5px 0;font-size:12px"><span style="font-weight:600">' + esc(p.alias) + '</span><div style="display:flex;height:18px;border-radius:5px;overflow:hidden;background:' + TRACK + ';margin-top:2px">' + seg + '</div></div>'; }); return h + '<div style="margin-top:8px;font-size:11px">' + DOMS.map(d => '<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;background:' + SFI_DOMC[d] + ';border-radius:2px;vertical-align:middle"></span> ' + d + '</span>').join("") + '</div>'; }
   function sfiGaps(sfp, N) { if (N >= 34) return ""; const inTop = new Set(), all = {}; sfp.forEach(p => p.strengths.forEach(x => { all[x.theme] = x.domain; if (x.rank <= N) inTop.add(x.theme); })); const gaps = Object.keys(all).filter(t => !inTop.has(t)).sort(); if (!gaps.length) return '<div class="mwtv-muted">Every theme appears in someone’s Top ' + N + '.</div>'; return '<div>' + gaps.map(t => '<span class="mwtv-pill" title="' + esc(all[t]) + '" style="border-color:' + (SFI_DOMC[all[t]] || LINE) + '">' + esc(t) + '</span>').join(" ") + '</div>'; }
 
   const tsHeat = (v, max) => { const t = max > 0 ? Math.max(0, Math.min(1, v / max)) : 0; return "hsl(" + Math.round(5 + 115 * t) + ",62%," + Math.round(78 - 16 * t) + "%)"; };
@@ -142,7 +146,9 @@
     ".mwtv .mwleg label{display:flex;gap:7px;align-items:center;cursor:pointer}.mwtv .mwsw{width:22px;border-top:3px solid " + ACC + "}" +
     ".mwtv table.mwheat{border-collapse:collapse;font-size:12px}.mwtv table.mwheat th,.mwtv table.mwheat td{padding:4px 3px;text-align:center;white-space:nowrap;border-bottom:1px solid " + LINE + "}" +
     ".mwtv table.mwheat th{font:700 10px " + MONO + ";color:" + MUTED + "}.mwtv table.mwheat .l{text-align:left}.mwtv table.mwheat td.c{color:#fff;font-weight:700;font-family:" + MONO + ";min-width:30px}" +
-    "@media print{.mwtv .mwr polygon.pP.off{display:none}.mwtv .mwleg label input{display:none}}";
+    ".mwtv .mwpp{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:22px}" +
+    ".mwtv,.mwtv *{-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
+    "@media print{.mwtv .mwr polygon.pP.off{display:none}.mwtv .mwleg label input{display:none}.mwtv .mwpb,.mwtv .ci-two>div,.mwtv .mwrwrap,.mwtv table,.mwtv svg{break-inside:avoid}.mwtv .ci-fld{break-after:avoid}}";
   function pdRadar(kas, series, W) {
     const N = kas.length, cx = W / 2, cy = W / 2, R = Math.round(W * .36), ang = i => -Math.PI / 2 + i / N * 2 * Math.PI,
       pt = (i, v) => [cx + Math.max(0, v || 0) / 5 * R * Math.cos(ang(i)), cy + Math.max(0, v || 0) / 5 * R * Math.sin(ang(i))];
@@ -184,5 +190,5 @@
       const w = cb.closest(".mwtv"); const p = w && w.querySelector('polygon.pP[data-r="' + cb.dataset.r + '"]'); if (p) p.classList.toggle("off", !cb.checked); });
   }
 
-  window.MWTV = { version: "1.1.0", thinking, strengths, pdmma, wire, nSwitch, TSI_C, TSI_NM, SFI_DOMC, TS_DOMC };
+  window.MWTV = { version: "1.1.1", thinking, strengths, pdmma, wire, nSwitch, TSI_C, TSI_NM, SFI_DOMC, TS_DOMC };
 })();

@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.3.3"
-__updated__ = "2026-12-09 10:20 SAST"
+__version__ = "1.4.0"
+__updated__ = "2026-12-09 11:30 SAST"
 
 import argparse
 import datetime as dt
@@ -46,6 +46,8 @@ import json
 import os
 import re
 import sys
+import math
+from collections import Counter
 
 try:
     import openpyxl
@@ -1023,6 +1025,7 @@ def read_data_pack(wb):
             "field_catalogue": {k: f[k] for k in ("fields", "physical", "fields_type")},
             "sample_rows": smp["rows"],
             "sample_check": sample_check,
+            "_profile": profile_rows(smp["header"], smp["data"]) if smp.get("rows") else None,
         }))
 
     ct = " ".join(cover_text)
@@ -1197,6 +1200,7 @@ def read_register_pack(wb):
             "title": get("title"), "identifier": ref, "source_sheet": reg.title, "flags": flags, "requirements": reqs,
             "priority": get("priority"), "sample_rows": smp["rows"], "sample_check": sample_check,
             "field_catalogue": {k: f[k] for k in ("fields", "physical", "fields_type")},
+            "_profile": profile_rows(smp["header"], smp["data"]) if smp.get("rows") else None,
         }))
     return mda
 
@@ -1272,12 +1276,14 @@ def read_sample_workbook(wb, path):
             continue
         header = [norm(c) for c in top[h]]
         data, total = [], 0
+        prof = ColumnProfiler(header)
         for r in top[h + 1:]:
             if any(norm(c) for c in r):
-                total += 1; data.append([norm(c) for c in r])
+                total += 1; data.append([norm(c) for c in r]); prof.add_row(r)
         for r in it:
             if any(c is not None and str(c).strip() for c in r):
                 total += 1
+                prof.add_row(r)
                 if len(data) < SAMPLE_ROW_CAP:
                     data.append([norm(c) for c in r])
         if not total:
@@ -1287,6 +1293,7 @@ def read_sample_workbook(wb, path):
         emb = {"vars": dict_rows, "labelled": dict_rows, "value_labels": 0, "where": ", ".join(doc_sheets)} if dict_rows else None
         mda["datasets"].append(_sample_only_dataset(f"{stem} / {ws.title}" if len(sheets) - len(doc_sheets) > 1 else stem, ws.title,
                                                     header, data, total, prov, embedded=emb, source=ws.title))
+        mda["datasets"][-1]["_profile"] = prof.finish()
     if not mda["datasets"]:
         raise ValueError("No data table found in the workbook.")
     return mda
@@ -1329,8 +1336,18 @@ def read_stat_file(path):
                          "(the copy looks cut short; ask for it again).")
     prov = " | ".join(x for x in [stem, getattr(meta, "file_label", "") or "", FOLDER_NOTES["text"]] if x)
     total = meta.number_rows or len(data)
-    return {"layout": "sample_only", "mda_level": {}, "mda_name": "",
-            "datasets": [_sample_only_dataset(stem, stem, header, data, total, prov, embedded=emb, source=os.path.basename(path))]}
+    ds = _sample_only_dataset(stem, stem, header, data, total, prov, embedded=emb, source=os.path.basename(path))
+    labels = dict(zip(header, [str(x or "") for x in (meta.column_labels or [])]))
+    coded = set((meta.variable_value_labels or {}).keys())
+    if pyreadstat and len(data) < total:
+        ds["_profile"] = profile_stat_file(path, header, labels, coded, total)
+    else:
+        pr = ColumnProfiler(header, labels, coded)
+        for i, c in enumerate(df.columns):
+            pr.add_counts(i, df[c].value_counts(dropna=False))
+        pr.rows = len(df)
+        ds["_profile"] = pr.finish()
+    return {"layout": "sample_only", "mda_level": {}, "mda_name": "", "datasets": [ds]}
 
 
 DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta")
@@ -1344,6 +1361,273 @@ def has_req_columns(wb):
         if any(re.search(r"\[Req\s*\d+\]", str(c or ""), I) for c in row):
             return True
     return False
+
+
+# --------------------------------------------------------------------------
+# Data profile (v1.4.0): per-column statistics for every data file ingested.
+# Exact statistics from a value-frequency table per column, so large files
+# are profiled in full without holding every row in memory.
+# --------------------------------------------------------------------------
+NULL_TOKENS = {"null", "n/a", "na", "#n/a", "none", "nil", "-", "--", "?", "nan", "missing", "unknown"}
+PERSONAL_HEADER = re.compile(r"(^|[^a-z])(name|names|surname|first.?name|last.?name|e.?mail|phone|mobile|tel|cell|nrc|"
+                             r"passport|tpin|address|street|plot|dob|date.?of.?birth|birth.?date|account|a/c|iban|napsa|"
+                             r"nhima|ssn|national.?id)([^a-z]|$)", I)
+DATE_VAL = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
+PROFILE_BINS = 10
+
+
+def _num(v):
+    """Float for a numeric cell, None otherwise. Text with a leading zero (codes, phones) stays text."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return None if v != v else float(v)
+    s = str(v).strip().replace(",", "")
+    if not s or (len(s) > 1 and s[0] == "0" and s[1] != "."):
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    return None if f != f or f in (float("inf"), float("-inf")) else f
+
+
+class ColumnProfiler:
+    """Accumulates value frequencies per column; finish() returns the profile."""
+
+    def __init__(self, header, labels=None, coded=None):
+        self.header = [str(h or f"Column {i + 1}") for i, h in enumerate(header)]
+        self.labels = labels or {}
+        self.coded = coded or set()
+        self.counts = [Counter() for _ in self.header]
+        self.rows = 0
+
+    def add_row(self, row):
+        self.rows += 1
+        n = len(self.header)
+        for i in range(n):
+            v = row[i] if i < len(row) else None
+            if isinstance(v, (dt.datetime, dt.date)):
+                v = v.strftime("%Y-%m-%d")
+            elif isinstance(v, str):
+                v = v.strip()
+            self.counts[i][v] += 1
+
+    def add_counts(self, i, value_counts, rows=None):
+        """Merge a ready-made frequency table (pandas value_counts) for column i."""
+        c = self.counts[i]
+        for v, k in value_counts.items():
+            if isinstance(v, float) and v != v:
+                v = None
+            c[v] += int(k)
+
+    def finish(self):
+        return {"rows": self.rows, "columns": [self._col(i) for i in range(len(self.header))]}
+
+    def _col(self, i):
+        name = self.header[i]
+        cnt = self.counts[i]
+        total = sum(cnt.values()) or self.rows
+        nulls = placeholders = 0
+        vals = Counter()
+        for v, k in cnt.items():
+            if v is None or (isinstance(v, float) and v != v) or (isinstance(v, str) and not v):
+                nulls += k
+            elif isinstance(v, str) and v.lower() in NULL_TOKENS:
+                placeholders += k
+                vals[v] += k
+            else:
+                vals[v] += k
+        non_null = total - nulls
+        nums = Counter()
+        num_n = 0
+        for v, k in vals.items():
+            f = _num(v)
+            if f is not None:
+                nums[f] += k
+                num_n += k
+        real = non_null - placeholders
+        kind = "empty"
+        if non_null:
+            if real and num_n >= 0.95 * real:
+                kind = "numeric"
+            elif real and sum(k for v, k in vals.items() if isinstance(v, str) and DATE_VAL.match(v)) >= 0.95 * real:
+                kind = "date"
+            else:
+                kind = "text"
+        distinct = len(vals)
+        unique = sum(1 for k in vals.values() if k == 1)
+        personal = bool(PERSONAL_HEADER.search(name)) or bool(PERSONAL_HEADER.search(self.labels.get(name, "") or ""))
+        p = {"column": name, "label": self.labels.get(name, ""), "type": kind, "rows": total,
+             "non_null": non_null, "nulls": nulls, "null_pct": round(100 * nulls / total, 2) if total else None,
+             "placeholders": placeholders, "distinct": distinct, "unique": unique,
+             "distinct_pct": round(100 * distinct / non_null, 2) if non_null else None, "flags": []}
+        if ID_HEADER.search(name):
+            p["flags"].append("identifier")
+        if name in self.coded:
+            p["flags"].append("coded (value labels)")
+        if non_null and distinct == non_null and non_null > 1:
+            p["flags"].append("all values unique")
+        if distinct == 1:
+            p["flags"].append("constant")
+        if personal:
+            p["flags"].append("personal data")
+        # mode (all types); personal values are never shown
+        if vals and max(vals.values()) == 1 and len(vals) > 1:
+            p.update({"mode": "(no mode: every value occurs once)", "mode_count": 1, "mode_pct": round(100 / non_null, 2),
+                      "modes_tied": len(vals)})
+        elif vals:
+            top = max(vals.values())
+            modes = sorted((v for v, k in vals.items() if k == top), key=lambda x: str(x))
+            mv = modes[0]
+            if personal or (isinstance(mv, str) and (NRC_VAL.search(mv) or EMAIL_VAL.match(mv) or PHONE_VAL.match(mv))):
+                mv = "(hidden: personal data)"
+            elif kind != "numeric" and top < 3:
+                mv = "(not shown: occurs fewer than 3 times)"  # rare free text can identify a person
+            elif isinstance(mv, float) and mv.is_integer():
+                mv = int(mv)
+            p.update({"mode": mv if not isinstance(mv, str) else mv[:80], "mode_count": top,
+                      "mode_pct": round(100 * top / non_null, 2), "modes_tied": len(modes)})
+        if kind == "numeric" and nums:
+            p.update(_numeric_stats(nums))
+            if personal:
+                for k in ("mean", "median", "min", "max", "range", "q1", "q3", "histogram"):
+                    p.pop(k, None)
+                p["hidden"] = "Values of personal-data columns are not shown."
+        elif kind == "date":
+            ds = Counter({v: k for v, k in vals.items() if isinstance(v, str) and DATE_VAL.match(v)})
+            keys = sorted(ds)
+            n = sum(ds.values())
+            if personal:
+                p["hidden"] = "Values of personal-data columns are not shown."
+            else:
+                p.update({"min": keys[0], "max": keys[-1], "median": _weighted_at(keys, ds, (n - 1) / 2)})
+        elif kind == "text":
+            lens = Counter()
+            for v, k in vals.items():
+                lens[len(str(v))] += k
+            ln = sum(lens.values())
+            p.update({"len_min": min(lens), "len_max": max(lens),
+                      "len_mean": round(sum(l * k for l, k in lens.items()) / ln, 2) if ln else None})
+        return p
+
+
+def _weighted_at(keys, cnt, pos):
+    """Value at 0-based position pos of the sorted expanded data (no interpolation)."""
+    acc = 0
+    for x in keys:
+        acc += cnt[x]
+        if acc > pos:
+            return x
+    return keys[-1]
+
+
+def _quantile(keys, cnt, n, q):
+    pos = q * (n - 1)
+    lo, hi = int(math.floor(pos)), int(math.ceil(pos))
+    a, b = _weighted_at(keys, cnt, lo), _weighted_at(keys, cnt, hi)
+    return a + (b - a) * (pos - lo)
+
+
+def _r(x, d=4):
+    if x is None:
+        return None
+    x = round(x, d)
+    return int(x) if float(x).is_integer() and abs(x) < 1e15 else x
+
+
+def _numeric_stats(nums):
+    keys = sorted(nums)
+    n = sum(nums.values())
+    mean = sum(v * k for v, k in nums.items()) / n
+    m2 = sum(k * (v - mean) ** 2 for v, k in nums.items()) / n
+    m3 = sum(k * (v - mean) ** 3 for v, k in nums.items()) / n
+    m4 = sum(k * (v - mean) ** 4 for v, k in nums.items()) / n
+    var_s = m2 * n / (n - 1) if n > 1 else None
+    sd = math.sqrt(var_s) if var_s is not None else None
+    q1, med, q3 = (_quantile(keys, nums, n, q) for q in (0.25, 0.5, 0.75))
+    skew = m3 / m2 ** 1.5 if m2 > 0 else None
+    kurt = m4 / m2 ** 2 - 3 if m2 > 0 else None
+    lo, hi = keys[0], keys[-1]
+    bins = PROFILE_BINS if hi > lo else 1
+    width = (hi - lo) / bins if hi > lo else 1
+    hist = [0] * bins
+    for v, k in nums.items():
+        j = min(bins - 1, int((v - lo) / width)) if hi > lo else 0
+        hist[j] += k
+    iqr = q3 - q1
+    outl = sum(k for v, k in nums.items() if v < q1 - 1.5 * iqr or v > q3 + 1.5 * iqr)
+    return {"count": n, "mean": _r(mean), "median": _r(med), "min": _r(lo), "max": _r(hi), "range": _r(hi - lo),
+            "std": _r(sd), "variance": _r(var_s), "cv_pct": _r(100 * sd / abs(mean), 2) if sd and mean else None,
+            "q1": _r(q1), "q3": _r(q3), "iqr": _r(iqr), "skew": _r(skew), "kurtosis": _r(kurt),
+            "zeros": int(nums.get(0.0, 0)), "negatives": sum(k for v, k in nums.items() if v < 0), "outliers_iqr": outl,
+            "histogram": {"edges": [_r(lo + width * j) for j in range(bins + 1)] if hi > lo else [_r(lo), _r(hi)],
+                          "counts": hist}}
+
+
+def profile_rows(header, rows, labels=None, coded=None):
+    pr = ColumnProfiler(header, labels, coded)
+    for r in rows:
+        pr.add_row(r)
+    return pr.finish()
+
+
+def profile_stat_file(path, header, labels, coded, nrows):
+    """Full-file profile of a .sav/.dta, read in chunks so wide survey files stay within memory.
+    If the file is cut short, profile every row that can be read and record the shortfall."""
+    import pyreadstat
+    reader = pyreadstat.read_sav if path.lower().endswith(".sav") else pyreadstat.read_dta
+    pr = ColumnProfiler(header, labels, coded)
+    chunk = max(500, 3_000_000 // max(1, len(header)))
+    off, truncated = 0, False
+
+    def read(o, n):
+        try:
+            return reader(path, row_offset=o, row_limit=n)[0]
+        except Exception:
+            return None
+
+    while True:
+        lim = min(chunk, nrows - off) if nrows else chunk  # reading past the end fails in pyreadstat
+        if lim <= 0:
+            break
+        df = read(off, lim)
+        if df is None:  # damaged or short file: find the last readable row in this chunk
+            lo, hi = 0, lim
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if read(off, mid) is not None:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            df = read(off, lo) if lo else None
+            truncated = True
+            if df is None or not len(df):
+                break
+        for i, c in enumerate(df.columns):
+            pr.add_counts(i, df[c].value_counts(dropna=False))
+        pr.rows += len(df)
+        off += len(df)
+        if truncated or len(df) < lim or (nrows and off >= nrows):
+            break
+    out = pr.finish()
+    if truncated or (nrows and pr.rows < nrows):
+        out["truncated"] = {"declared_rows": nrows, "readable_rows": pr.rows,
+                            "note": f"The file declares {nrows} rows but only {pr.rows} can be read: the copy looks cut short."}
+    return out
+
+
+def profile_summary(prof):
+    cols = prof["columns"]
+    cells = sum(c["rows"] for c in cols) or 1
+    return {"rows": prof["rows"], "columns": len(cols), "truncated": prof.get("truncated"),
+            "numeric": sum(1 for c in cols if c["type"] == "numeric"),
+            "text": sum(1 for c in cols if c["type"] == "text"),
+            "date": sum(1 for c in cols if c["type"] == "date"),
+            "empty": sum(1 for c in cols if c["type"] == "empty"),
+            "null_cells_pct": round(100 * sum(c["nulls"] for c in cols) / cells, 2),
+            "constant_columns": sum(1 for c in cols if "constant" in c["flags"]),
+            "all_unique_columns": sum(1 for c in cols if "all values unique" in c["flags"])}
 
 
 def score_workbook(path, include_examples=False):
@@ -1412,7 +1696,7 @@ def _table(ws, header, rows, widths, start=1):
     ws.freeze_panes = ws.cell(row=start + 1, column=1)
 
 
-def write_report(res, path):
+def write_report(res, path, profiles=None):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Summary"
@@ -1516,6 +1800,26 @@ def write_report(res, path):
         _table(wsd, ["Group", "Document", "Availability", "Notes"],
                [[x["group"], x["item"], x["availability"], x["notes"]] for x in res["supporting_docs"]],
                [24, 70, 14, 60])
+
+    if profiles:
+        PROFILE_COLS = ["Dataset", "Column", "Label", "Type", "Flags", "Rows", "Non-null", "NULLs", "NULL %", "Placeholders",
+                        "DISTINCT", "UNIQUE", "Distinct %", "Mode", "Mode count", "Mode %", "Mean", "Median", "Min", "Max",
+                        "Std dev", "Variance", "CV %", "Q1", "Q3", "IQR", "Skew", "Kurtosis (excess)", "Outliers (1.5 IQR)",
+                        "Zeros", "Negatives", "Histogram (10 bins)", "Text length min/mean/max"]
+        keys = ["type", "flags", "rows", "non_null", "nulls", "null_pct", "placeholders", "distinct", "unique", "distinct_pct",
+                "mode", "mode_count", "mode_pct", "mean", "median", "min", "max", "std", "variance", "cv_pct", "q1", "q3",
+                "iqr", "skew", "kurtosis", "outliers_iqr", "zeros", "negatives"]
+        rows = []
+        for pf in profiles:
+            for c in pf["columns"]:
+                h = c.get("histogram")
+                rows.append([pf["identifier"], c["column"], c.get("label", "")]
+                            + [", ".join(c[k]) if k == "flags" else c.get(k) for k in keys]
+                            + [" ".join(str(x) for x in h["counts"]) if h else None,
+                               f"{c['len_min']} / {c['len_mean']} / {c['len_max']}" if "len_min" in c else None])
+        wpf = wb.create_sheet("Data profile", 1)
+        _table(wpf, PROFILE_COLS, rows, [22, 26, 30, 9, 22] + [10] * 26 + [30, 16])
+        wpf.freeze_panes = "C2"
 
     wmth = wb.create_sheet("Method")
     lines = [
@@ -1668,11 +1972,22 @@ def main(argv=None):
     for group in by_folder.values():
         link_samples(group)
     for stem, res, jpath, xpath in todo:
+        profiles = []
         for d in res["datasets"]:
             d.pop("_rows", None)
+            pf = d.pop("_profile", None)
+            if pf:
+                profiles.append({"identifier": d["identifier"], "title": d["title"], **pf})
+                d["profile_summary"] = profile_summary(pf)
+                d["profile_file"] = os.path.basename(stem) + "__PROFILE.json"
+        if profiles:
+            with open(os.path.join(out, stem + "__PROFILE.json"), "w", encoding="utf-8") as fh:
+                json.dump({"file": res["file"], "source_path": res.get("source_path", ""), "mda_name": res.get("mda_name", ""),
+                           "profiled_at": res["scored_at"], "scorer_version": __version__, "datasets": profiles},
+                          fh, ensure_ascii=False, separators=(",", ":"), default=str)
         with open(jpath, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=2, ensure_ascii=False)
-        write_report(res, xpath)
+        write_report(res, xpath, profiles)
         results.append(res)
         o = res["overall"]
         print(f"  + {stem}: {o.get('datasets', 0)} dataset(s); ready {o.get('ready', 0)}, "

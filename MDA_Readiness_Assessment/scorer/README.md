@@ -63,3 +63,15 @@ Gate refinements: "not derived from real data" is classed as invented; reserved 
 ## v1.3.1: institution from folder
 
 When a file does not name its institution, the name is taken from its Responses subfolder (batch mode) or from the `CODE__` prefix of a scored file (Scorer page), using `ENTITY_NAMES` (CDR/CIDRZ, DPC, ZCA/ZCAS, ZRA, ZST, PSPF). The result carries `mda_name_source: "folder"` and the page shows "(from folder)". The "Institution named" check still reports what the MDA itself supplied.
+
+## v1.4.0: data profile at ingestion
+
+Every data file ingested (sample-only files, register and Data Pack sample sheets, SPSS and Stata files) is profiled column by column, over all rows rather than a sample. The statistics are exact: they come from a value-frequency table per column, so large files are profiled without holding every row in memory. SPSS and Stata files are read in chunks.
+
+- All columns: rows, non-null, NULLs and NULL %, placeholder text such as `NULL`, `N/A` or `-`, DISTINCT (different non-null values), UNIQUE (values that occur exactly once), distinct %, and mode with its count and %. Flags mark ID or code columns, coded columns (value labels), constant columns, all-unique columns and personal data.
+- Numeric columns: mean, median, min, max, range, standard deviation, variance, CV %, Q1, Q3, IQR, skew, excess kurtosis, outliers (1.5 × IQR), zeros, negatives and a 10-bin histogram.
+- Date columns: min, max and median. Text columns: minimum, mean and maximum length.
+- Privacy: values in personal-data columns (names, NRC, TPIN, phone, email, address, date of birth and similar) are never shown. Neither is a text mode that occurs fewer than 3 times.
+- Damaged files: if an SPSS or Stata file declares more rows than can be read, the profile covers the readable rows and records `truncated`.
+
+Outputs: `<file>__PROFILE.json` beside `__SCORED.json`, a "Data profile" sheet in the scored workbook, and `profile_summary` plus `profile_file` on each dataset in the scored JSON. On the Scorer page (1.9.0), each profiled dataset has a **📊 Data profile** button. It loads the profile from GitHub and lets you search and filter it and download it as CSV.

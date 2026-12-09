@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.8.0">
-<meta name="updated" content="2026-12-09 11:05 SAST">
+<meta name="version" content="1.9.0">
+<meta name="updated" content="2026-12-09 11:20 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -33,6 +33,19 @@ th{color:var(--muted);font-weight:600}
 .Not-ready,.Not-met{background:var(--badbg);color:var(--bad)} .NA{background:var(--nabg);color:var(--na)}
 .muted{color:var(--muted)} .small{font-size:12px}
 details summary{cursor:pointer;font-weight:600}
+.profline{font-size:12px;margin:2px 0 4px}
+.profline button{font-size:12px;padding:2px 8px}
+.profview{position:fixed;inset:24px;z-index:50;background:var(--panel,#fff);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.25);display:flex;flex-direction:column;overflow:hidden}
+.profview[hidden]{display:none}
+.profhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.profbody{overflow:auto;padding:0 12px 12px}
+.profbody table{font-size:12px}
+.profbody th{position:sticky;top:0;background:var(--panel,#fff);z-index:1}
+.profbody td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.profbody tr.grp td{background:#f3f7fa;font-weight:600}
+.profbody .hid{color:#999;font-style:italic}
+.profbody td:nth-child(8){min-width:120px}.profbody td:nth-child(4){min-width:110px}
+.warnbox{background:#FFF4E5;border:1px solid #F0C36D;border-radius:6px;padding:6px 10px;margin:8px 0;font-size:12px}
 .orgbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .orgbar select{padding:5px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;min-width:260px}
 details.org{border:1px solid var(--line);border-radius:10px;margin-bottom:14px;background:var(--panel)}
@@ -77,6 +90,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:v
   <span class="small muted" id="orgNote"></span>
  </div>
  <div id="out"></div>
+ <div id="profView" class="profview" hidden></div>
 </main>
 <footer>Automated first pass: an assessor confirms every result in the console before it is reported. To load results into an assessment, use <b>Import &amp; score</b> in the assessor console. Definitions source: DM Artefact Metamodel (5W1H), the property of Modelware Systems. <span id="engine"></span></footer>
 <script src="scorer.js"></script>
@@ -131,7 +145,7 @@ function card(r){
    +'<div class="small">'+o.datasets+' dataset(s): <span class="pill Ready">'+o.ready+' Ready</span> <span class="pill Ready-with-gaps">'+o.ready_with_gaps+' With gaps</span> <span class="pill Not-ready">'+o.not_ready+' Not ready</span> · mean '+(o.mean_score_pct??'-')+'%</div></div>';
   h+='<table><thead><tr><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th title="Option B minimum acceptance standard: every mandatory intake check must pass">Sample intake gate (Option B)</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
   r.datasets.forEach((d,i)=>{ const s=d.summary;
-   h+='<tr><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+'<details><summary>'+esc(d.title)+'</summary><div class="grid">'
+   h+='<tr><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+profLine(d)+'<details><summary>'+esc(d.title)+'</summary><div class="grid">'
     +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+'">'+q.code+'</span>').join('')
     +'</div><div class="small muted">'+esc(s.reasons)+'</div>'+znSummary(r,d)+'<ul class="small">'
     +d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').map(q=>'<li><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+'): '+esc([...new Set(q.asks)].join(' '))+znSuggest(r,d,q)+'</li>').join('')
@@ -191,6 +205,67 @@ function znSummary(r,d){ if(!isZST(r)) return ''; const st=znStudyOf(d); if(!st|
   const gaps=d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met'); const c={full:[],partial:[],none:[]};
   gaps.forEach(q=>{ const g=st.sugg[q.code]; if(g) c[g[0]].push(q.code); });
   return '<div class="zsum"><b>Z-NADA ('+esc(st.idno)+') against these '+gaps.length+' gaps:</b> resolves '+c.full.length+(c.full.length?' ('+c.full.join(', ')+')':'')+', partly resolves '+c.partial.length+', not covered '+c.none.length+(c.none.length?' ('+c.none.join(', ')+')':'')+'. Suggestions below are drafted by the assessor from ZamStats\' public metadata for ZST to confirm; they do not change the score.'+(znProjOf(d)?' <b>Projected if ZST accepts the Z-NADA metadata: '+znProjOf(d).score+'% ('+esc(znProjOf(d).det)+')</b>, still blocked by '+esc([].concat(znProjOf(d).bnm.map(c=>c+' not met'),znProjOf(d).bp.map(c=>c+' partial')).join(', '))+', which only ZST can supply.':'')+'</div>'; }
+
+// ---- Data profile (scorer v1.4.0+): per-column statistics written at ingestion as <file>__PROFILE.json beside the scored results ----
+const profCache={};
+function profLine(d){ const p=d.profile_summary; if(!p||!d.profile_file) return '';
+  return '<div class="profline muted">'+p.rows.toLocaleString()+' rows × '+p.columns+' columns · '+p.numeric+' numeric, '+p.text+' text, '+p.date+' date'+(p.empty?', '+p.empty+' empty':'')+' · '+p.null_cells_pct+'% NULL cells'
+   +(p.truncated?' · <b style="color:#b45309">file cut short: '+p.truncated.readable_rows.toLocaleString()+' of '+p.truncated.declared_rows.toLocaleString()+' rows readable</b>':'')
+   +' <button class="btn" data-prof="'+esc(d.profile_file)+'" data-ds="'+esc(d.identifier)+'">📊 Data profile</button></div>'; }
+async function loadProfile(file){
+  if(profCache[file]) return profCache[file];
+  const c=ghConf(); if(!c.pat) throw new Error('Connect GitHub once in the assessor console to load profiles.');
+  const base=(c.path||'').replace(/^\/+|\/+$/g,''); const parent=base.includes('/')?base.slice(0,base.lastIndexOf('/')):''; const dir=(parent?parent+'/':'')+'scored';
+  const url='https://api.github.com/repos/'+c.owner+'/'+c.repo+'/contents/'+dir.split('/').map(encodeURIComponent).join('/')+'/'+encodeURIComponent(file)+'?ref='+encodeURIComponent(c.branch);
+  const r=await fetch(url,{headers:{'Authorization':'Bearer '+c.pat,'Accept':'application/vnd.github.raw'}});  // raw: profiles can exceed 1 MB
+  if(r.status===404) throw new Error('No profile stored for this file yet ('+file+').'); if(!r.ok) throw new Error('GitHub HTTP '+r.status);
+  return profCache[file]=await r.json(); }
+const fmt=v=>{ if(v==null||v==='') return ''; if(typeof v!=='number') return String(v)==='(no mode: every value occurs once)'?'none (all values unique)':String(v);
+  if(Number.isInteger(v)) return Math.abs(v)>=1e15?v.toExponential(4):String(v); if(Math.abs(v)>=1e12||(Math.abs(v)<1e-4)) return v.toExponential(4); return String(+v.toFixed(Math.abs(v)>=1000?2:4)); };
+function sparkHist(h){ if(!h||!h.counts) return ''; const m=Math.max(...h.counts)||1, w=6, H=22;
+  return '<svg width="'+(h.counts.length*w)+'" height="'+H+'" role="img" aria-label="histogram"><title>'+h.counts.map((c,i)=>(h.edges[i]!=null?fmt(h.edges[i]):'')+' – '+(h.edges[i+1]!=null?fmt(h.edges[i+1]):'')+': '+c).join('\n')+'</title>'
+   +h.counts.map((c,i)=>{ const bh=Math.max(c?1:0,Math.round(c/m*H)); return '<rect x="'+(i*w)+'" y="'+(H-bh)+'" width="'+(w-1)+'" height="'+bh+'" fill="#0A7AB0"/>'; }).join('')+'</svg>'; }
+let profState={pf:null,ds:null,q:'',type:'',limit:400};
+const PCOLS=[['column','Column'],['label','Label'],['type','Type'],['flags','Flags'],['null','NULLs (%)'],['distinct','DISTINCT'],['unique','UNIQUE'],['mode','Mode (count)'],['mean','Mean'],['median','Median'],['min','Min'],['max','Max'],['std','Std dev'],['q1','Q1'],['q3','Q3'],['iqr','IQR'],['skew','Skew'],['kurtosis','Kurtosis'],['outliers_iqr','Outliers'],['hist','Histogram']];
+function profRows(){ const {ds,q,type}=profState; const ql=q.toLowerCase();
+  return ds.columns.filter(c=>(!type||c.type===type||(type==='flagged'&&c.flags.length))&&(!ql||(c.column+' '+(c.label||'')).toLowerCase().includes(ql))); }
+function renderProf(){
+  const v=document.getElementById('profView'), {pf,ds}=profState; const rows=profRows(); const shown=rows.slice(0,profState.limit);
+  const sm=ds.columns, n=t=>sm.filter(c=>c.type===t).length;
+  v.innerHTML='<div class="profhead"><div><b>Data profile: '+esc(ds.title||ds.identifier)+'</b><div class="small muted">'+esc(pf.mda_name||'')+' · '+esc(pf.source_path||pf.file)+' · profiled '+esc(MDAScorer.sastStamp(pf.profiled_at))+' · scorer v'+esc(pf.scorer_version)+'</div>'
+    +'<div class="small">'+ds.rows.toLocaleString()+' rows profiled · '+sm.length+' columns: '+n('numeric')+' numeric, '+n('text')+' text, '+n('date')+' date, '+n('empty')+' empty</div></div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="profQ" placeholder="Find column or label" value="'+esc(profState.q)+'" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px">'
+    +'<select id="profT"><option value="">All types</option>'+['numeric','text','date','empty','flagged'].map(t=>'<option'+(t===profState.type?' selected':'')+'>'+t+'</option>').join('')+'</select>'
+    +'<button class="btn" id="profCsv">Download CSV</button><button class="btn primary" id="profClose">Close</button></div></div>'
+    +'<div class="profbody">'+(ds.truncated?'<div class="warnbox">⚠ '+esc(ds.truncated.note)+' Statistics cover the readable rows only.</div>':'')
+    +'<div class="small muted" style="margin:6px 0">Mean, median and mode are measures of central tendency; min, max, std dev, quartiles, IQR, skew (0 = symmetric) and excess kurtosis (0 = normal) describe the distribution of numeric columns. DISTINCT = different non-null values; UNIQUE = values that occur exactly once. Values in personal-data columns are hidden. Codes in coded (value-labelled) columns are category codes, so their mean is not meaningful.</div>'
+    +'<table><thead><tr>'+PCOLS.map(c=>'<th>'+c[1]+'</th>').join('')+'</tr></thead><tbody>'
+    +shown.map(c=>{ const hid=c.hidden?'<span class="hid" title="'+esc(c.hidden)+'">hidden</span>':'';
+      const num=k=>'<td class="num">'+(c[k]==null&&c.hidden&&['mean','median','min','max','q1','q3'].includes(k)?hid:fmt(c[k]))+'</td>';
+      return '<tr><td><b>'+esc(c.column)+'</b></td><td class="small">'+esc(c.label||'')+'</td><td>'+esc(c.type)+'</td><td class="small">'+esc((c.flags||[]).map(f=>f==='identifier'?'ID or code':f).join(', '))+'</td>'
+       +'<td class="num">'+c.nulls.toLocaleString()+' ('+fmt(c.null_pct)+'%)'+(c.placeholders?'<div class="small muted" title="Text such as NULL, N/A or - standing in for a missing value">+'+c.placeholders+' placeholder</div>':'')+'</td>'
+       +'<td class="num">'+c.distinct.toLocaleString()+'</td><td class="num">'+c.unique.toLocaleString()+'</td>'
+       +'<td class="small">'+(c.mode==null?'':esc(fmt(c.mode))+(typeof c.mode==='string'&&c.mode.startsWith('(')?'':' <span class="muted">('+(c.mode_count||0).toLocaleString()+(c.modes_tied>1?', '+c.modes_tied+' tied':'')+')</span>'))+'</td>'
+       +num('mean')+num('median')+num('min')+num('max')+num('std')+num('q1')+num('q3')+num('iqr')+num('skew')+num('kurtosis')+num('outliers_iqr')
+       +'<td>'+(c.type==='text'&&c.len_min!=null?'<span class="small muted">length '+c.len_min+'–'+c.len_max+'</span>':sparkHist(c.histogram))+'</td></tr>'; }).join('')
+    +'</tbody></table>'+(rows.length>shown.length?'<div style="margin:10px 0"><button class="btn" id="profMore">Show more ('+(rows.length-shown.length).toLocaleString()+' more columns)</button></div>':'')+'</div>';
+  v.hidden=false;
+  document.getElementById('profClose').onclick=()=>{ v.hidden=true; };
+  const qi=document.getElementById('profQ'); qi.oninput=()=>{ profState.q=qi.value; profState.limit=400; const pos=qi.selectionStart; renderProf(); const q2=document.getElementById('profQ'); q2.focus(); q2.setSelectionRange(pos,pos); };
+  document.getElementById('profT').onchange=e=>{ profState.type=e.target.value; profState.limit=400; renderProf(); };
+  const mb=document.getElementById('profMore'); if(mb) mb.onclick=()=>{ profState.limit+=1000; renderProf(); };
+  document.getElementById('profCsv').onclick=()=>{ const K=['column','label','type','flags','rows','non_null','nulls','null_pct','placeholders','distinct','unique','distinct_pct','mode','mode_count','mode_pct','mean','median','min','max','range','std','variance','cv_pct','q1','q3','iqr','skew','kurtosis','outliers_iqr','zeros','negatives','len_min','len_mean','len_max'];
+    const q=x=>{ const t=Array.isArray(x)?x.join('; '):(x==null?'':String(x)); return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
+    const csv=[K.join(',')].concat(profRows().map(c=>K.map(k=>q(c[k])).join(','))).join('\n');
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'})); a.download=(pf.file||'profile').replace(/\.[^.]+$/,'')+'__'+String(ds.identifier).replace(/[^\w]+/g,'_')+'__PROFILE.csv'; a.click(); };
+}
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') document.getElementById('profView').hidden=true; });
+document.getElementById('out').addEventListener('click',async e=>{ const b=e.target.closest('button[data-prof]'); if(!b) return; e.preventDefault();
+  const st=document.getElementById('status'); const old=b.textContent; b.textContent='Loading profile…'; b.disabled=true;
+  try{ const pf=await loadProfile(b.dataset.prof); const ds=pf.datasets.find(x=>String(x.identifier)===b.dataset.ds)||pf.datasets[0];
+    profState={pf,ds,q:'',type:'',limit:400}; renderProf(); }
+  catch(err){ st.innerHTML='<span class="err">'+esc(err.message)+'</span>'; }
+  finally{ b.textContent=old; b.disabled=false; } });
 // ---- GitHub: read scored results from the private data repo (MDA-Readiness/scored/), using the console's saved connection ----
 function ghConf(){ let c={owner:'modelwaresystems-dama',repo:'modelware_app_storage',branch:'main',path:'MDA-Readiness/database'};
   try{ c=Object.assign(c,JSON.parse(localStorage.getItem('mdaReadiness.gh')||'{}')); }catch(e){} c.pat=localStorage.getItem('mdaReadiness.ghpat')||''; return c; }

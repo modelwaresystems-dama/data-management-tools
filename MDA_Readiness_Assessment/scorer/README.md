@@ -59,3 +59,7 @@ Real MDA submissions rarely arrive in the pack. v1.3.0 reads four layouts:
 Batch mode now walks entity subfolders (skipping `scored`, `archive`, `_to_delete`), names outputs by relative path with `__`, and writes `Unreadable_files.json` listing files it could not open and why. When a folder holds a pack and a data file, D12 is re-scored on the actual rows (`linked`).
 
 Gate refinements: "not derived from real data" is classed as invented; reserved example domains (example.org, example.invalid) are not clear emails; the invented-sequence check only runs on identifier-like columns (not dates or survey codes). Reading .sav/.dta needs `pip install pyreadstat`.
+
+## v1.3.1: institution from folder
+
+When a file does not name its institution, the name is taken from its Responses subfolder (batch mode) or from the `CODE__` prefix of a scored file (Scorer page), using `ENTITY_NAMES` (CDR/CIDRZ, DPC, ZCA/ZCAS, ZRA, ZST, PSPF). The result carries `mda_name_source: "folder"` and the page shows "(from folder)". The "Institution named" check still reports what the MDA itself supplied.

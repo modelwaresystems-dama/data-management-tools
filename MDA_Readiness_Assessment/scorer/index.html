@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.11.0">
-<meta name="updated" content="2026-12-09 12:30 SAST">
+<meta name="version" content="1.12.0">
+<meta name="updated" content="2026-12-09 13:35 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -93,6 +93,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:v
   <span style="border-left:1px solid var(--line);height:22px"></span>
   <button class="btn" id="btnPickAll" title="Tick every dataset shown">Select all shown</button>
   <button class="btn" id="btnPickNone">Clear selection</button>
+  <button class="btn" id="btnReport" title="What each MDA and dataset has to fix, for the organisation shown (or only the ticked datasets). Print to PDF or download for Word.">📄 Fix-list report</button>
   <button class="btn primary" id="btnSend" disabled title="Add the ticked datasets to the MDA Assessor Console">➡ Send to Assessor Console</button>
   <span class="small muted" id="orgNote"></span>
  </div>
@@ -363,6 +364,73 @@ document.getElementById('btnSend').onclick=()=>{ const st=document.getElementByI
 (async()=>{ const m=location.hash.match(/^#profile=([^|]+)\|?(.*)$/); if(!m) return;
   try{ const pf=await loadProfile(decodeURIComponent(m[1])); const id=decodeURIComponent(m[2]||''); const ds=pf.datasets.find(x=>String(x.identifier)===id)||pf.datasets[0];
     profState={pf,ds,q:'',type:'',limit:400}; renderProf(); }catch(e){ document.getElementById('status').innerHTML='<span class="err">'+esc(e.message)+'</span>'; } })();
+// ---- Fix-list report (v1.12.0): per MDA and per dataset, what each one has to fix. Follows the organisation picker; if datasets are ticked, only those. ----
+const SEND_TEXT={"D1": "The dataset's official name, any other names it's known by, a short plain description, and an identifier if it has one.", "D2": "A few sentences on what the dataset is for, which service or process uses it, and who the main users are.", "D3": "Why you chose this dataset for the pilot, how important it is to your mandate and what makes it a good example.", "D4": "Names and contact details for the Data Owner, the person who looks after it day-to-day (steward/custodian), and a technical contact.", "D5": "Where the data comes from (which system), who owns that system, and whether this is the original record or a copy/derived version.", "D6": "What the data is about, the main things, people or events it records, and the fields that identify each one.", "D7": "A list of the fields with, for each, its name, meaning, type, and whether it is a key (a data dictionary or annotated field list).", "D8": "The file format and roughly how big it is, number of rows/records and size.", "D9": "The time period it covers, how far back it goes, the areas/organisations included, and anything deliberately left out.", "D10": "How the data is collected or produced, for example captured at application, from a survey, or derived from another system.", "D11": "How often it is updated, when it was last updated, and any expected delay between an event and it appearing in the data.", "D12": "A safe sample extract with a short README. If raw data can't be shared, send an obfuscated extract of real records (keyed tokens for identifiers, no cleansing, defects left in) or synthetic data generated from and checked against the real data, with a profile comparison report and the owner's release approval. Invented synthetic data is accepted for structural review only.", "D13": "Who you receive this data from and who you send it to, by what method (file, API), how often, and any agreements involved.", "M1": "A clear, plain-language description of the dataset that a non-technical colleague would understand.", "M2": "The technical details needed to read the data: schema, field types, keys, format, encoding and any constraints.", "M3": "Its current operational state: source, update schedule, last update, size, and version/status.", "M4": "Who is accountable for the dataset, owner, steward, custodian, approver, and how to reach them with an issue.", "M5": "Any existing sensitivity label, notes on the harm if it were disclosed/altered/unavailable, and access/handling/sharing rules.", "M6": "Anything you already know about data quality, known issues, existing checks or rules, thresholds, and any quality reports.", "M7": "The retention or disposal rule that applies (or a reference to the schedule) and the next review date, or 'not determined'.", "M8": "Any code lists, classifications or identifier schemes the data uses, and where those come from, with versions.", "M9": "Details of any data exchanges: interface name, who it is with, format, mapping, the standard used, and frequency.", "M10": "A high-level picture of where the data originates and the main steps it goes through to reach its current form.", "C1": "Evidence against each DPA duty (registration, record of processing, DPIA, DPO, breach procedure, processor contract, retention, audit).", "C2": "Where the data and its backups are hosted, and any cross-border processing arrangement.", "C3": "The exchange format, the governing standard and version, and confirmation metadata travels with the data.", "C4": "For each flow: the agreement type, the parties, the lawful basis and the coordinating DPO.", "C5": "The registers this MDA keeps under statute, each with its establishing section."};
+function reportScope(){ const vis=visible().filter(r=>!r.error&&r.datasets&&r.datasets.length); const anyTick=vis.some(r=>r.datasets.some((d,i)=>picked.has(dkey(r,i))));
+  const sel=[]; vis.forEach(r=>{ const idx=r.datasets.map((d,i)=>i).filter(i=>!anyTick||picked.has(dkey(r,i))); if(idx.length) sel.push({r,ds:idx.map(i=>r.datasets[i])}); }); return {sel,anyTick}; }
+function fixItem(r,d,q,blocking){ const T=MDAScorer.TITLES[q.code]||q.code; const miss=(q.missing||[]).filter(x=>!/\(optional\)/.test(x)); const asks=[...new Set(q.asks||[])];
+  let zs=''; try{ if(typeof isZST==='function'&&isZST(r)){ const st=znStudyOf(d); const g=st&&st.sugg&&st.sugg[q.code];
+    if(g){ const lab={full:'Z-NADA already has this. Suggested answer for you to confirm',partial:'Z-NADA has part of this. Suggested answer for you to confirm',none:'Not on Z-NADA'}[g[0]]||'';
+      zs='<div class="zn"><b>'+esc(lab)+'</b>'+(g[1]?': '+esc(znFill(g[1],r,d,st)):'')+(g[2]?'<div><b>Still needed from you:</b> '+esc(g[2])+'</div>':'')+'</div>'; } } }catch(e){}
+  return '<tr'+(blocking?' class="blk"':'')+'><td class="code">'+q.code+'</td><td><b>'+esc(T)+'</b><div class="muted">'+esc(q.result)+(q.obligation?' · '+esc(q.obligation):'')+'</div></td>'
+   +'<td>'+(miss.length?'<div><b>Missing:</b> '+esc(miss.join('; '))+'</div>':'')+(asks.length?'<div><b>Please provide:</b> '+esc(asks.join(' '))+'</div>':'')
+   +(SEND_TEXT[q.code]?'<div class="muted">What a complete answer covers: '+esc(SEND_TEXT[q.code])+'</div>':'')+((q.notes||[]).filter(x=>!/^No metadata pack received/.test(x)).length?'<div class="muted">Note: '+esc(q.notes.filter(x=>!/^No metadata pack received/.test(x)).join(' '))+'</div>':'')+zs+'</td></tr>'; }
+function datasetReport(r,d,n){ const s=d.summary; const blockCodes=new Set([].concat(s.blocking_not_met||[],s.blocking_partial||[]));
+  const gaps=d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met'); const blk=gaps.filter(q=>blockCodes.has(q.code)), oth=gaps.filter(q=>!blockCodes.has(q.code));
+  const sc=d.sample_check, p=d.profile_summary;
+  let h='<section class="ds"><h3>'+n+'. '+esc(d.title)+(d.identifier&&d.identifier!==d.title?' <span class="muted">('+esc(d.identifier)+')</span>':'')+'</h3>'
+   +'<div class="kv"><span class="pill '+cls(s.determination)+'">'+esc(s.determination)+'</span> Score <b>'+s.score_pct+'%</b> · '+blk.length+' blocking item(s) · '+oth.length+' other gap(s) · source: '+esc(r.source_path||r.file)+'</div>';
+  if(s.reasons) h+='<p class="muted">'+esc(s.reasons)+'</p>';
+  if(r.layout==='sample_only') h+='<p class="warn">Only the data file was received for this dataset, without the MDA Metadata Pack. Completing the pack (02 Dataset Metadata) closes most of the items below.</p>';
+  try{ const pj=(typeof isZST==='function'&&isZST(r))?znProjOf(d):null; if(pj) h+='<p class="zn">If you accept the Z-NADA suggestions below, this dataset is projected to score <b>'+pj.score+'% ('+esc(pj.det)+')</b>. Still blocked by: '+esc([].concat(pj.bnm,(pj.bp||[]).map(c=>c+' partial')).join(', ')||'nothing')+'.</p>'; }catch(e){}
+  if(p&&p.truncated) h+='<p class="warn">⚠ The data file is cut short: '+Number(p.truncated.readable_rows).toLocaleString()+' of '+Number(p.truncated.declared_rows).toLocaleString()+' rows can be read. Please send a complete copy.</p>';
+  if(sc&&sc.verdict!=='Accept for DQ assessment'){ const f=(sc.checks||[]).filter(c=>!c.ok&&!c.na&&c.mandatory!==false);
+    h+='<div class="sample"><b>Representative sample (D12): '+esc(sc.verdict)+'.</b> '+esc(sc.provenance||'')+(sc.rows!=null?', '+sc.rows+' row(s)':'')
+     +(f.length?'<ul>'+f.map(c=>'<li>'+(c.gate?'<b>'+esc(c.gate)+'</b> ':'')+esc(c.check)+'. <span class="muted">'+esc(c.detail)+'</span></li>').join('')+'</ul>':'')
+     +'<div class="muted">We prefer obfuscated real data, or synthetic data generated from real data, with keyed identifier tokens, no cleansing, a profile comparison report and the owner\'s release approval. Invented synthetic data supports structural review only.</div></div>'; }
+  h+=blk.length?'<h4>Must fix first (blocking)</h4><table class="fx"><tbody>'+blk.map(q=>fixItem(r,d,q,true)).join('')+'</tbody></table>':'<h4>No blocking gaps</h4>';
+  if(oth.length) h+='<h4>Also to complete</h4><table class="fx"><tbody>'+oth.map(q=>fixItem(r,d,q,false)).join('')+'</tbody></table>';
+  return h+'</section>'; }
+function buildReport(){ const {sel,anyTick}=reportScope(); if(!sel.length) return null;
+  const byOrg={}; sel.forEach(x=>{ const o=orgOf(x.r); (byOrg[o]=byOrg[o]||[]).push(x); });
+  const orgs=Object.keys(byOrg).sort((a,b)=>a.localeCompare(b)); const stamp=MDAScorer.sastStamp(); const ver=document.querySelector('meta[name="version"]').content;
+  let body='';
+  orgs.forEach((o,oi)=>{ const xs=byOrg[o]; const all=xs.flatMap(x=>x.ds.map(d=>({r:x.r,d})));
+    const cnt=k=>all.filter(y=>y.d.summary.determination===k).length; const mean=Math.round(all.reduce((a,y)=>a+y.d.summary.score_pct,0)/all.length*10)/10;
+    body+='<div class="org'+(oi?' pb':'')+'"><h2>'+esc(o)+'</h2><p class="kv">'+all.length+' dataset(s) from '+xs.length+' file(s): <span class="pill Ready">'+cnt('Ready')+' Ready</span> <span class="pill Ready-with-gaps">'+cnt('Ready with gaps')+' Ready with gaps</span> <span class="pill Not-ready">'+cnt('Not ready')+' Not ready</span> · average score '+mean+'%</p>'
+     +'<table class="sum"><thead><tr><th>#</th><th>Dataset</th><th>Result</th><th>Score</th><th>Blocking items to fix</th><th>Other gaps</th></tr></thead><tbody>'
+     +all.map((y,i)=>{ const s=y.d.summary; const g=y.d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met'); const bc=new Set([].concat(s.blocking_not_met||[],s.blocking_partial||[]));
+       return '<tr><td>'+(i+1)+'</td><td>'+esc(y.d.title)+'</td><td><span class="pill '+cls(s.determination)+'">'+esc(s.determination)+'</span></td><td>'+s.score_pct+'%</td><td>'+esc(g.filter(q=>bc.has(q.code)).map(q=>q.code).join(', ')||'none')+'</td><td>'+esc(g.filter(q=>!bc.has(q.code)).map(q=>q.code).join(', ')||'none')+'</td></tr>'; }).join('')+'</tbody></table>';
+    const inst=[...new Map(xs.flatMap(x=>(x.r.mda_checks||[]).filter(c=>!c.ok).map(c=>[c.check,c]))).values()];
+    if(inst.length) body+='<p><b>For the submission as a whole:</b> '+esc(inst.map(c=>c.check).join('; '))+'.</p>';
+    body+=all.map((y,i)=>datasetReport(y.r,y.d,i+1)).join('')+'</div>'; });
+  const title='MDA Readiness: what to fix'+(orgs.length===1?' · '+orgs[0]:'');
+  const css=`body{font:13px/1.45 Calibri,"Segoe UI",Arial,sans-serif;color:#1b2733;margin:24px 32px;max-width:1050px}
+h1{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:24px;margin:0 0 4px}h2{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:20px;border-bottom:2px solid #0A7AB0;padding-bottom:4px;margin-top:28px}
+h3{font-size:15px;color:#0B5D8A;margin:22px 0 4px}h4{font-size:13px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.03em;color:#34495e}
+.muted{color:#5b6b7b}.kv{margin:4px 0}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
+.Ready{background:#e5f4ec;color:#157f4b}.Ready-with-gaps{background:#fdf3dc;color:#9a6700}.Not-ready{background:#fbe7e7;color:#b4232a}
+table{border-collapse:collapse;width:100%;margin:6px 0}th,td{border:1px solid #dde4ea;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef3f7}
+table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
+.zn{background:#eef7fc;border-left:3px solid #0A7AB0;padding:4px 8px;margin-top:4px}.warn{background:#FFF4E5;border-left:3px solid #F0C36D;padding:4px 8px}
+.sample{background:#fbf7ee;border-left:3px solid #9a6700;padding:6px 10px;margin:6px 0}.sample ul{margin:4px 0 4px 18px;padding:0}
+.ds{page-break-inside:auto;border-top:1px solid #dde4ea;margin-top:16px}.pb{page-break-before:always}.bar{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #dde4ea;margin-bottom:10px;display:flex;gap:8px}
+.bar button{font:inherit;padding:6px 12px;border:1px solid #0B5D8A;border-radius:6px;background:#fff;color:#0B5D8A;cursor:pointer}.bar button.p{background:#0B5D8A;color:#fff}
+@media print{.bar{display:none}body{margin:0}@page{margin:16mm 14mm}}`;
+  const head='<h1>'+esc(title)+'</h1><div class="muted">Digital Zambia Acceleration Project · MDA Dataset and Metadata Readiness Assessment · produced '+esc(stamp)+' · Scorer v'+esc(ver)+', scoring engine v'+esc(MDAScorer.version)+(anyTick?' · selected datasets only':'')+'</div>'
+   +'<p>This report lists, for each dataset, what has to be fixed before it can be assessed as Ready. <b>Blocking items come first</b>: a dataset cannot be Ready while any of them is open. Each item says what is missing and what to provide. It is an automated first pass that the assessor has reviewed; please contact the assessment team with any questions.</p>';
+  const doc='<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+css+'</style></head><body>'
+   +'<div class="bar"><button class="p" onclick="window.print()">Print or save as PDF</button><button id="dlw">Download Word (.doc)</button><button id="dlh">Download HTML</button></div>'+head+body
+   +'<script>const fn='+JSON.stringify(title.replace(/[^\w ·-]+/g,'').replace(/[ ·]+/g,'_'))+';function dl(n,t,b){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click();}'
+   +'function clean(){const c=document.documentElement.cloneNode(true);c.querySelector(".bar").remove();c.querySelectorAll("script").forEach(s=>s.remove());return "<!DOCTYPE html>"+c.outerHTML;}'
+   +'document.getElementById("dlw").onclick=()=>dl(fn+".doc","application/msword","\\ufeff"+clean());document.getElementById("dlh").onclick=()=>dl(fn+".html","text/html",clean());<\/script></body></html>';
+  return {doc,title,orgs,n:sel.reduce((a,x)=>a+x.ds.length,0)}; }
+document.getElementById('btnReport').onclick=()=>{ const st=document.getElementById('status'); const rep=buildReport();
+  if(!rep){ st.textContent='Nothing to report: load or tick some datasets first.'; return; }
+  const w=window.open('','_blank'); if(w){ w.document.open(); w.document.write(rep.doc); w.document.close(); }
+  else{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([rep.doc],{type:'text/html'})); a.download=rep.title.replace(/[^\w]+/g,'_')+'.html'; a.click(); }
+  st.textContent='Fix-list report for '+rep.n+' dataset(s) in '+rep.orgs.length+' organisation(s) opened in a new tab: print it to PDF or download it for Word.'; };
+
 document.getElementById('btnExp').onclick=()=>{ orgClosed.clear(); render(); };
 document.getElementById('btnCol').onclick=()=>{ results.forEach(r=>orgClosed.add(orgOf(r))); render(); };
 document.getElementById('btnClear').onclick=()=>{ results=[]; orgFilter=''; orgClosed.clear(); render(); document.getElementById('status').textContent=''; };

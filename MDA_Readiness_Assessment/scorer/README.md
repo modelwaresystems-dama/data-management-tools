@@ -84,3 +84,13 @@ Tick datasets on the Scorer page (one at a time, a whole file, a whole organisat
 - shows the data profile summary with a link that opens the full profile on the Scorer page (`#profile=<file>|<dataset>`).
 
 For ZST it also brings each requirement's Z-NADA suggestion into that requirement's evidence note, the projected score, and a note on the reference and master data sets. Nothing is written to GitHub until the assessor presses Publish.
+
+## Scorer page 1.12.0: fix-list report
+
+**📄 Fix-list report** produces a report, per MDA and per dataset, of what each one has to fix. It follows the organisation picker, so you can give an MDA only its own report. If any datasets are ticked, only those are included. Each MDA gets a summary table, then a section per dataset in this order:
+- the determination and score;
+- any problems with the representative sample (the failed Option B checks);
+- a note if the data file was cut short;
+- **blocking items first**, then the other gaps. Each item says what is missing, what to provide, and what a complete answer covers (the pack's own wording).
+
+For ZST, the report also shows each Z-NADA suggestion and the projected score. The report opens in a new tab, where you can print or save it as PDF, or download it as Word (.doc) or HTML.

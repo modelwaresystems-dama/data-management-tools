@@ -1,8 +1,8 @@
-/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.0.0, read 2026-12-09 from nada.zamstats.gov.zm.
+/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.1.0 (adds suggested answers per requirement), read 2026-12-09 from nada.zamstats.gov.zm.
    Metadata ZamStats publishes on Z-NADA for the studies behind its submitted files, shown on the Scorer page as evidence not in the submission.
    Long texts are trimmed; follow each study link for the full DDI. Built by Claude for Modelware Systems. */
 window.ZNADA_SUPPLEMENT={
-"version": "1.0.0",
+"version": "1.1.0",
 "read": "2026-12-09",
 "source": "Z-NADA (nada.zamstats.gov.zm), DDI Codebook 1.2.2 exports",
 "org": "ZST",
@@ -248,6 +248,148 @@ window.ZNADA_SUPPLEMENT={
 "Micro data records are anonymised as per procedures before they are made available. No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents. Citation: Zambia Statistics Agency, Ministry of Health (MoH) [Zambia], and ICF. 2024. Zambia Demographic and Health Survey 2024. Lusaka, Zambia, and Rockville, Maryland, USA. (c) 2024, Zambia Statistics Agency"
 ]
 ],
+"sugg": {
+"D1": [
+"full",
+"Official name: 2024 Zambia Demographic and Health Survey: {FILE}. Identifier: ZMB-ZSA-ZDHS-2024-V1.0 / {FILE}. Description: {FDESC} Part of the 2024 Zambia Demographic and Health Survey (Seventh Edition), published on Z-NADA.",
+""
+],
+"D2": [
+"partial",
+"Purpose: To provide up-to-date estimates of basic demographic and health indicators necessary for monitoring and evaluating existing health policies and programs in Zambia as well as input data for designing new health initiatives. Specific objectives cover fertility and family planning, maternal and child health, infant, child and maternal mortality, gender-based violence, nutrition and anaemia, mental health, fistula, malar… Process supported: production of official statistics by ZamStats under the Statistics Act No. 13 of 2018 (Demographic and Health Survey [hh/dhs]). Likely main users (to confirm): Ministry of Health and its programmes (maternal and child health, HIV, malaria, nutrition), the National HIV/AIDS Council, Ministry of Finance and National Planning (SDG and national development plan monitoring), cooperating partners, and researchers.",
+"Confirm the main users and the business process this file supports."
+],
+"D3": [
+"none",
+"",
+"Z-NADA has nothing on why ZST nominated this dataset: state its priority to the mandate and why it is a good pilot example."
+],
+"D4": [
+"partial",
+"Data Owner (organisation): Zambia Statistics Agency (Ministry of Finance and National Planning). Contact route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm/.",
+"Name the Data Owner role and person, the steward, the custodian (archive/ICT) and a technical contact, with email or phone."
+],
+"D5": [
+"partial",
+"Source: CSPro (data capture, management and editing, provided by ICF); survey data collected face-to-face by Ministry of Health; Zambia Statistics Agency. Authority: ZamStats is the official producer under the Statistics Act No. 13 of 2018. This file is the anonymised public-use version (V1.0: Edited, anonymised dataset for public distribution (2025-11-18)), a derived copy of the master survey file held by ZamStats.",
+"Name the system of record for the master (unanonymised) file and confirm the authority statement."
+],
+"D6": [
+"partial",
+"Subjects: unit of analysis Households and Individuals. Universe: All usual household members and visitors who spent the night before the interview in the household; women 15-49, men 15-59 and children 0-4 resident in the household. File content: {FDESC} Topics: Fertility; HIV/AIDS; Malaria; Mental Health; Nutrition; Maternal and child health; Background characteristics; Women's empowerment; Domestic violence; Adult mortality; Other health issues and chronic diseases; Family planning; Antenatal, delivery and postnatal care; Vaccinations and childhood illnesses (World Bank vocabulary). Likely keys (DHS Recode convention, to confirm): {KEYS}.",
+"Confirm the identifying fields (business keys) for each record."
+],
+"D7": [
+"partial",
+"Field list from the Z-NADA data dictionary: {VARS} variables, {LABELLED} with labels, {CODELISTS} with code lists ({CATS} codes), each with type (numeric/character), width, decimals and value range. Question wording: see the questionnaires on Z-NADA.",
+"Mark the key fields (PK/FK) and give definitions beyond the short labels for the main variables."
+],
+"D8": [
+"full",
+"Format: {FMT} as submitted; Nesstar on Z-NADA, distributed as Stata/SPSS with DDI XML/JSON metadata. Volume: {CASES} records × {VARS} variables.",
+""
+],
+"D9": [
+"full",
+"Period: data collected 2024-01-17 to 2024-07-08. Coverage: National coverage, urban and rural, provincial. Universe: All usual household members and visitors who spent the night before the interview in the household; women 15-49, men 15-59 and children 0-4 resident in the household.",
+""
+],
+"D10": [
+"full",
+"Originating activity: sample survey (Sample survey data [ssd]), Face-to-face [f2f]. Sampling and upstream input: Stratified two-stage design. Stage 1: 545 EAs (clusters) selected with probability proportional to size from the 2022 Census of Population and Housing frame. Stage 2: household listing (average 111 households per EA), then 25 households per EA by equal-probability systematic selection, 13,625 households in total. Representative at national, urban/rural and provincial levels. Instruments: Household, Woman's, Man's and Biomarker questionnaires (based on DHS-8 model questionnaires, adapted for Zambia) plus a self-administered Fieldworker Questionnaire; administered in eight languages (English, Bemba, Kaonde, Lozi, Lunda, Luvale, Nyanja, Tonga).",
+""
+],
+"D11": [
+"partial",
+"Series: Demographic and Health Survey [hh/dhs], collected in periodic rounds (see the Z-NADA catalogue for earlier rounds). Currency: V1.0: Edited, anonymised dataset for public distribution (2025-11-18); metadata produced 2026-01-14.",
+"State the survey cycle (how often it is repeated) and the usual delay from fieldwork to release."
+],
+"D12": [
+"partial",
+"Sample: the full anonymised public-use file, {CASES} records, period 2024-01-17 to 2024-07-08. Masking: Micro data records are anonymised as per procedures before they are made available. Release: published by ZamStats as access authority on Z-NADA (V1.0: Edited, anonymised dataset for public distribution (2025-11-18)).",
+"Describe the anonymisation method per variable (manifest) and attach a profile comparison against the master file; give the release approval reference and date (Option B)."
+],
+"D13": [
+"partial",
+"Inbound contributors: Ministry of Health (questionnaire design, health staff, data collection and analysis); University Teaching Hospital Virology Laboratory (HIV and measles testing); UNZA Department of Demography, Population Sciences, M&E (questionnaire design, data collection and analysis); National Health Training Institute (training, field monitoring); ICF (technical assistance in all aspects); Johns Hopkins University (measles serology). Funders: Government of Zambia; USAID; The Global Fund; UNICEF; UNFPA; WHO; Johns Hopkins University (measles serology). Outbound: public and licensed users via Z-NADA (NADA access type 'licensed': public-use file, accessible for statistical and research purposes under conditions.).",
+"State how data flows in and out (method and frequency) and the agreement for each flow."
+],
+"M1": [
+"full",
+"{FDESC} This file is part of the 2024 Zambia Demographic and Health Survey: To provide up-to-date estimates of basic demographic and health indicators necessary for monitoring and evaluating existing health policies and programs in Zambia as well as input data for designing new health initiatives. Specific objectives cover fertility and family planning, maternal and child h…",
+""
+],
+"M2": [
+"partial",
+"Schema: {VARS} variables with type, width, decimals, value ranges and {CODELISTS} code lists in the Z-NADA DDI; generated from the same file, so schema and sample align. Format: {FMT}; metadata as DDI Codebook 1.2.2 (UTF-8 XML).",
+"Identify the key fields and state the character encoding of the data file."
+],
+"M3": [
+"partial",
+"Source: CSPro (data capture, management and editing, provided by ICF). Size: {CASES} records × {VARS} variables. Last update: V1.0: Edited, anonymised dataset for public distribution (2025-11-18). Status: published public-use version; metadata Version 1.0 (January 2026).",
+"State the update schedule (survey cycle)."
+],
+"M4": [
+"partial",
+"Accountable organisation: Zambia Statistics Agency (Ministry of Finance and National Planning). Issue route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm/; users are asked to report inconsistencies to ZamStats.",
+"Name the accountable owner role, the steward and the custodian."
+],
+"M5": [
+"partial",
+"Current label: Z-NADA access type 'licensed' (public-use file). Restrictions: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency. Suggested level (to confirm): Level 2 for the anonymised public-use file; the master file is likely Level 3. Flags on the master file: personal Y, sensitive Y (HIV status, violence), health Y; statistical confidentiality under Statistics Act s.30.",
+"Assign the Government Level 1-4 and set the overlay flags yourselves; the suggestion is ours, not ZamStats'."
+],
+"M6": [
+"partial",
+"Editing: Data processing monitors checked data received and downloaded completed cluster files. ICF provided CSPro for data capture, management and editing. Secondary editing ran alongside data collection and was completed after it. Field supervision: 22 teams of 12 (supervisor, 3 female and 2 male interviewers, 4 biomarker technicians, 2 drivers). Senior staff from ZamStats, UNZA and UTH-VL visited teams to review work and monitor data quality. Response rate: Households: 12,808 of 12,877 occupied interviewed (99%). Women 15-49: 13,951 of 14,362 (97%). Men 15-59: 94% of 13,424. Sampling error: Sampling errors for selected indicators (national, urban/rural, 10 provinces): value, standard error, unweighted and weighted N, design effect (DEFT), relative SE and 95% confidence limits (Final Report Tables B.1-B.14). Weights: Six weight sets: household, woman, man, women domestic violence, adult HIV testing, child HIV testing (2-14). Inverse probability of selection, adjusted for non-response at stratum level, normalised. Household weight variable HHWEIGHT.",
+"List known data-quality issues for this file, or state 'none known'."
+],
+"M7": [
+"none",
+"",
+"Z-NADA has no retention rule: state the retention/disposal rule (or 'not determined') and its basis."
+],
+"M8": [
+"partial",
+"Code lists: {CODELISTS} variables carry code lists ({CATS} codes) as value labels. Code lists follow the DHS-8 Recode standard (ICF), adapted for Zambia.",
+"Name the code-list standards and versions (e.g. province/district codes, ISIC/ISCO) and their owners."
+],
+"M9": [
+"partial",
+"Interface: Z-NADA catalogue (https://nada.zamstats.gov.zm) and NADA API. Counterparty: public and licensed users. Format: Stata/SPSS data with DDI Codebook 1.2.2 XML, JSON and PDF metadata. Standard: DDI Codebook 1.2.2.",
+"List any other exchanges (partners, international programmes) with frequency."
+],
+"M10": [
+"partial",
+"Lineage (from Z-NADA): sample selection (Stratified two-stage design. Stage 1: 545 EAs (clusters) selected with probability proportional to size from the 2022 Census of Population a…) → face-to-face collection → editing in CSPro → weighting → anonymisation → V1.0: Edited, anonymised dataset for public distribution (2025-11-18).",
+"Confirm the steps and say how the anonymised file was derived from the master."
+],
+"C1": [
+"partial",
+"Statistical confidentiality: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency.",
+"Give DPC registration, record of processing, DPIA, DPO and breach procedure for the master file."
+],
+"C2": [
+"none",
+"",
+"State where the master data and backups are hosted (in Zambia?)."
+],
+"C3": [
+"full",
+"Machine-readable: Stata/SPSS data files with embedded variable and value labels; DDI XML/JSON metadata travels with the data on Z-NADA.",
+""
+],
+"C4": [
+"partial",
+"Outbound basis: Z-NADA licence terms (No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents.) Lawful basis: Statistics Act No. 13 of 2018. Citation: Zambia Statistics Agency, Ministry of Health (MoH) [Zambia], and ICF. 2024. Zambia Demographic and Health Survey 2024. Lusaka, Zambia, and Rockville, Maryland, USA.",
+"Give the agreements (MoU/DSA) with partners and the Act section relied on."
+],
+"C5": [
+"none",
+"",
+"List any registers kept under written law, with the Act section (often N/A for survey files)."
+]
+},
 "files": [
 {
 "name": "ZMAR81FL",
@@ -256,7 +398,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 11,
 "labelled": 11,
 "codelists": 5,
-"categories": 23
+"categories": 23,
+"keys": "hivclust + hivnumb + hivline (cluster, household, line)"
 },
 {
 "name": "ZMBR81FL",
@@ -265,7 +408,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 1242,
 "labelled": 1242,
 "codelists": 1196,
-"categories": 14838
+"categories": 14838,
+"keys": "caseid + bidx (woman, birth index)"
 },
 {
 "name": "ZMCR81FL",
@@ -274,7 +418,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 1753,
 "labelled": 1753,
 "codelists": 1689,
-"categories": 12640
+"categories": 12640,
+"keys": "v001 + v002 + v003 (woman's cluster, household, line) linked to mv003"
 },
 {
 "name": "ZMFW81FL",
@@ -283,7 +428,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 29,
 "labelled": 29,
 "codelists": 27,
-"categories": 96
+"categories": 96,
+"keys": "fw101 (fieldworker code)"
 },
 {
 "name": "ZMGR81FL",
@@ -292,7 +438,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 869,
 "labelled": 869,
 "codelists": 825,
-"categories": 8580
+"categories": 8580,
+"keys": "caseid + pidx (woman, pregnancy index)"
 },
 {
 "name": "ZMHR81FL",
@@ -301,7 +448,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 4442,
 "labelled": 4442,
 "codelists": 4110,
-"categories": 49845
+"categories": 49845,
+"keys": "hhid (or hv001 + hv002)"
 },
 {
 "name": "ZMIR81FL",
@@ -310,7 +458,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 6140,
 "labelled": 6140,
 "codelists": 5827,
-"categories": 42185
+"categories": 42185,
+"keys": "caseid (v001 + v002 + v003)"
 },
 {
 "name": "ZMKR81FL",
@@ -319,7 +468,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 1242,
 "labelled": 1242,
 "codelists": 1199,
-"categories": 14362
+"categories": 14362,
+"keys": "caseid + midx (woman, child index)"
 },
 {
 "name": "ZMMR81FL",
@@ -328,7 +478,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 607,
 "labelled": 607,
 "codelists": 578,
-"categories": 4318
+"categories": 4318,
+"keys": "mcaseid (mv001 + mv002 + mv003)"
 },
 {
 "name": "ZMNR81FL",
@@ -337,7 +488,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 869,
 "labelled": 869,
 "codelists": 828,
-"categories": 7838
+"categories": 7838,
+"keys": "caseid + pidx"
 },
 {
 "name": "ZMPR81FL",
@@ -346,7 +498,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 463,
 "labelled": 463,
 "codelists": 399,
-"categories": 10139
+"categories": 10139,
+"keys": "hhid + hvidx (household, line)"
 },
 {
 "name": "ZMSR81FL",
@@ -355,7 +508,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 145,
 "labelled": 145,
 "codelists": 124,
-"categories": 1133
+"categories": 1133,
+"keys": "caseid + mmidx (woman, sibling index)"
 }
 ],
 "related": [
@@ -632,6 +786,148 @@ window.ZNADA_SUPPLEMENT={
 "Micro data records are anonymised as per procedures before they are made available. No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents. Citation: Zambia Statistics Agency (2022). 2022 National Survey on Access and Usage of Information and Communication Technologies (ICTs) By Households and Individuals, Lusaka, Zambia. (c) 2023, Zambia Statistics Agency"
 ]
 ],
+"sugg": {
+"D1": [
+"full",
+"Official name: 2022 National Survey on Access and Usage of Information and Communication Technologies (ICTs) By Households and Individuals: {FILE}. Identifier: ZMB-ZSA-ICT-2022-V1.0 / {FILE}. Description: {FDESC} Part of the 2022 National Survey on Access and Usage of Information and Communication Technologies (ICTs) By Households and Individuals (Fourth Series), published on Z-NADA.",
+""
+],
+"D2": [
+"partial",
+"Purpose: Measures progress in the uptake of ICT products and services across Zambia (follows the 2013, 2015 and 2018 surveys): adoption, diversity of use, quality of experience, barriers to access, affordability and e-waste; for the first time e-services, postal and courier services, and an extended look at Digital Financial Services. National scope with regional and provincial estimates based on the 2022 Census frame, analys… Process supported: production of official statistics by ZamStats under the Statistics Act No. 13 of 2018 (Other Household Survey [hh/oth]). Likely main users (to confirm): ZICTA (regulation), Ministry of Technology and Science (ICT policy), Bank of Zambia (digital financial services), and researchers.",
+"Confirm the main users and the business process this file supports."
+],
+"D3": [
+"none",
+"",
+"Z-NADA has nothing on why ZST nominated this dataset: state its priority to the mandate and why it is a good pilot example."
+],
+"D4": [
+"partial",
+"Data Owner (organisation): Zambia Statistics Agency (Ministry of Finance and National Planning). Contact route: Head of Dissemination, Zambia Statistics Agency, infor@zamstats.gov.zm (as published), https://nada.zamstats.gov.zm/.",
+"Name the Data Owner role and person, the steward, the custodian (archive/ICT) and a technical contact, with email or phone."
+],
+"D5": [
+"partial",
+"Source: CAPI (computer-assisted personal interviewing) system; survey data collected face-to-face by Zambia Statistics Agency. Authority: ZamStats is the official producer under the Statistics Act No. 13 of 2018. This file is the anonymised public-use version (Version 1.0: Edited and anonymised dataset for public distribution (2023)), a derived copy of the master survey file held by ZamStats.",
+"Name the system of record for the master (unanonymised) file and confirm the authority statement."
+],
+"D6": [
+"partial",
+"Subjects: unit of analysis Households; Individuals. Universe: Household questionnaire: all household members. Individual questionnaire: all household members aged above 10. File content: {FDESC} Topics: Identification Particulars; Household Roster; Respondent Background; Household Income; Household ICT Usage; Internet/Online Risk Mitigation; Digital Financial Services; e-Waste; ICT Access; Internet usage; E-services; Regulatory; Postal and Courier. Keys: not marked on Z-NADA.",
+"Name the identifying fields (business keys) for each record."
+],
+"D7": [
+"partial",
+"Field list from the Z-NADA data dictionary: {VARS} variables, {LABELLED} with labels, {CODELISTS} with code lists ({CATS} codes), each with type (numeric/character), width, decimals and value range. Question wording: see the questionnaires on Z-NADA.",
+"Mark the key fields (PK/FK) and give definitions beyond the short labels for the main variables."
+],
+"D8": [
+"full",
+"Format: {FMT} as submitted; Nesstar on Z-NADA, distributed as Stata/SPSS with DDI XML/JSON metadata. Volume: {CASES} records × {VARS} variables.",
+""
+],
+"D9": [
+"full",
+"Period: data collected 2022-11 to 2023-01. Coverage: National; Province; Rural/Urban. Universe: Household questionnaire: all household members. Individual questionnaire: all household members aged above 10.",
+""
+],
+"D10": [
+"full",
+"Originating activity: sample survey (Sample survey data [ssd]), Face-to-face [f2f]. Sampling and upstream input: Two-stage stratified cluster sample of 6,466 households in 320 EAs (of about 38,000 nationwide), up from 246 EAs in 2018. Reliable estimates at national, provincial, urban and rural levels. Instruments: Household questionnaire for all selected households and Individual questionnaire for members aged above 10; structured closed and open questions covering identification, roster, background, income, ICT usage, online risk, Digital Financial Services and e-waste.",
+""
+],
+"D11": [
+"partial",
+"Series: Other Household Survey [hh/oth], collected in periodic rounds (see the Z-NADA catalogue for earlier rounds). Currency: Version 1.0: Edited and anonymised dataset for public distribution (2023); metadata produced 2026-01-12.",
+"State the survey cycle (how often it is repeated) and the usual delay from fieldwork to release."
+],
+"D12": [
+"partial",
+"Sample: the full anonymised public-use file, {CASES} records, period 2022-11 to 2023-01. Masking: Micro data records are anonymised as per procedures before they are made available. Release: published by ZamStats as access authority on Z-NADA (Version 1.0: Edited and anonymised dataset for public distribution (2023)).",
+"Describe the anonymisation method per variable (manifest) and attach a profile comparison against the master file; give the release approval reference and date (Option B)."
+],
+"D13": [
+"partial",
+"Inbound contributors: Bank of Zambia (technical design, analysis and reporting on Digital Financial Services); Ministry of Technology and Science (policy aspects). Funders: Zambia Information and Communications Technology Authority (financing). Outbound: public and licensed users via Z-NADA (NADA access type 'licensed': public-use file, accessible for statistical and research purposes under conditions.).",
+"State how data flows in and out (method and frequency) and the agreement for each flow."
+],
+"M1": [
+"full",
+"{FDESC} This file is part of the 2022 National Survey on Access and Usage of Information and Communication Technologies (ICTs) By Households and Individuals: Measures progress in the uptake of ICT products and services across Zambia (follows the 2013, 2015 and 2018 surveys): adoption, diversity of use, quality of experience, barriers to access, affordability and e-waste; for the first time e-services, postal and courier services, and an extended look at…",
+""
+],
+"M2": [
+"partial",
+"Schema: {VARS} variables with type, width, decimals, value ranges and {CODELISTS} code lists in the Z-NADA DDI; generated from the same file, so schema and sample align. Format: {FMT}; metadata as DDI Codebook 1.2.2 (UTF-8 XML).",
+"Identify the key fields and state the character encoding of the data file."
+],
+"M3": [
+"partial",
+"Source: CAPI (computer-assisted personal interviewing) system. Size: {CASES} records × {VARS} variables. Last update: Version 1.0: Edited and anonymised dataset for public distribution (2023). Status: published public-use version; metadata Version 1.0 (January 2026).",
+"State the update schedule (survey cycle)."
+],
+"M4": [
+"partial",
+"Accountable organisation: Zambia Statistics Agency (Ministry of Finance and National Planning). Issue route: Head of Dissemination, Zambia Statistics Agency, infor@zamstats.gov.zm (as published), https://nada.zamstats.gov.zm/; users are asked to report inconsistencies to ZamStats.",
+"Name the accountable owner role, the steward and the custodian."
+],
+"M5": [
+"partial",
+"Current label: Z-NADA access type 'licensed' (public-use file). Restrictions: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency. Suggested level (to confirm): Level 2 for the anonymised public-use file; the master file is likely Level 3. Flags on the master file: personal Y, sensitive N, health N; statistical confidentiality under Statistics Act s.30.",
+"Assign the Government Level 1-4 and set the overlay flags yourselves; the suggestion is ours, not ZamStats'."
+],
+"M6": [
+"partial",
+"Editing: Field editing: supervisors checked each interview for accuracy and consistency, reviewed out-of-range answers and faulty logic in the CAPI system, and returned problem interviews to interviewers; skip patterns enforced by logical-flow checks. Field supervision: 22 interviewing teams, one per province area, each with 3-4 enumerators and a supervisor who assigned work, monitored fieldwork and verified data. Weights: Weights are the inverse of each unit's probability of selection, to compensate for unequal selection probabilities and give unbiased national and domain estimates.",
+"List known data-quality issues for this file, or state 'none known'."
+],
+"M7": [
+"none",
+"",
+"Z-NADA has no retention rule: state the retention/disposal rule (or 'not determined') and its basis."
+],
+"M8": [
+"partial",
+"Code lists: {CODELISTS} variables carry code lists ({CATS} codes) as value labels.",
+"Name the code-list standards and versions (e.g. province/district codes, ISIC/ISCO) and their owners."
+],
+"M9": [
+"partial",
+"Interface: Z-NADA catalogue (https://nada.zamstats.gov.zm) and NADA API. Counterparty: public and licensed users. Format: Stata/SPSS data with DDI Codebook 1.2.2 XML, JSON and PDF metadata. Standard: DDI Codebook 1.2.2.",
+"List any other exchanges (partners, international programmes) with frequency."
+],
+"M10": [
+"partial",
+"Lineage (from Z-NADA): sample selection (Two-stage stratified cluster sample of 6,466 households in 320 EAs (of about 38,000 nationwide), up from 246 EAs in 2018. Reliable estimates…) → face-to-face collection → editing in CAPI → weighting → anonymisation → Version 1.0: Edited and anonymised dataset for public distribution (2023).",
+"Confirm the steps and say how the anonymised file was derived from the master."
+],
+"C1": [
+"partial",
+"Statistical confidentiality: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency.",
+"Give DPC registration, record of processing, DPIA, DPO and breach procedure for the master file."
+],
+"C2": [
+"none",
+"",
+"State where the master data and backups are hosted (in Zambia?)."
+],
+"C3": [
+"full",
+"Machine-readable: Stata/SPSS data files with embedded variable and value labels; DDI XML/JSON metadata travels with the data on Z-NADA.",
+""
+],
+"C4": [
+"partial",
+"Outbound basis: Z-NADA licence terms (No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents.) Lawful basis: Statistics Act No. 13 of 2018. Citation: Zambia Statistics Agency (2022). 2022 National Survey on Access and Usage of Information and Communication Technologies (ICTs) By Households and Individuals, Lusaka, Zambia.",
+"Give the agreements (MoU/DSA) with partners and the Act section relied on."
+],
+"C5": [
+"none",
+"",
+"List any registers kept under written law, with the Act section (often N/A for survey files)."
+]
+},
 "files": [
 {
 "name": "ICTS2022_Households_Dataset",
@@ -640,7 +936,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 1257,
 "labelled": 1257,
 "codelists": 1210,
-"categories": 8562
+"categories": 8562,
+"keys": ""
 },
 {
 "name": "ICTS2022_Persons_Dataset",
@@ -649,7 +946,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 875,
 "labelled": 875,
 "codelists": 843,
-"categories": 8355
+"categories": 8355,
+"keys": ""
 }
 ],
 "related": [
@@ -902,6 +1200,148 @@ window.ZNADA_SUPPLEMENT={
 "Micro data records are anonymised as per procedures before they are made available. No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents. Citation: Zambia Statistics Agency, 2022 Micro Small and Medium Enterprise Survey, Version 1.0 of the public use dataset. https://nada.zamstats.gov.zm/ 2022. Zambia Statistics Agency (ZamStats) and Bank of Zambia (BoZ)"
 ]
 ],
+"sugg": {
+"D1": [
+"full",
+"Official name: 2022 Micro, Small and Medium Enterprise Finance Survey: {FILE}. Identifier: ZMB-ZSA-MSME-2022-V1.0 / {FILE}. Description: {FDESC} Part of the 2022 Micro, Small and Medium Enterprise Finance Survey (First Edition), published on Z-NADA.",
+""
+],
+"D2": [
+"partial",
+"Purpose: Nationally representative household-based survey of individuals aged 15+ who own a micro, small or medium business. Objectives: assess the size and scope of MSMEs; describe access to financial products and services; identify the main challenges in accessing finance; provide data to inform a national policy on MSME finance. Process supported: production of official statistics by ZamStats under the Statistics Act No. 13 of 2018 (Socio-Economic/Monitoring Survey [hh/sems]). Likely main users (to confirm): Bank of Zambia and Ministry of Finance and National Planning (national MSME finance policy), Ministry of Small and Medium Enterprise Development, financial service providers, and researchers.",
+"Confirm the main users and the business process this file supports."
+],
+"D3": [
+"none",
+"",
+"Z-NADA has nothing on why ZST nominated this dataset: state its priority to the mandate and why it is a good pilot example."
+],
+"D4": [
+"partial",
+"Data Owner (organisation): Zambia Statistics Agency (Ministry of Finance and National Planning). Contact route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm/.",
+"Name the Data Owner role and person, the steward, the custodian (archive/ICT) and a technical contact, with email or phone."
+],
+"D5": [
+"partial",
+"Source: (capture system not stated on Z-NADA); survey data collected face-to-face by Zambia Statistics Agency; Bank of Zambia. Authority: ZamStats is the official producer under the Statistics Act No. 13 of 2018. This file is the anonymised public-use version (V1.0: Edited, anonymised dataset for public distribution (2025-02)), a derived copy of the master survey file held by ZamStats.",
+"Name the system of record for the master (unanonymised) file and confirm the authority statement."
+],
+"D6": [
+"partial",
+"Subjects: unit of analysis Individual; Household. Universe: Household level: all household members and all individuals aged 15+ who owned a micro, small or medium business. File content: {FDESC} Topics: Financial Products and Infrastructure; Startup Capital; Access to Credit; Business Characteristics; Business Performance; Business Assets; Business Challenges; Business Closure; Employment; Record Keeping; Savings and Investments; COVID-19 and Climate Change. Keys: not marked on Z-NADA.",
+"Name the identifying fields (business keys) for each record."
+],
+"D7": [
+"partial",
+"Field list from the Z-NADA data dictionary: {VARS} variables, {LABELLED} with labels, {CODELISTS} with code lists ({CATS} codes), each with type (numeric/character), width, decimals and value range. Question wording: see the questionnaires on Z-NADA.",
+"Mark the key fields (PK/FK) and give definitions beyond the short labels for the main variables."
+],
+"D8": [
+"full",
+"Format: {FMT} as submitted; Nesstar on Z-NADA, distributed as Stata/SPSS with DDI XML/JSON metadata. Volume: {CASES} records × {VARS} variables.",
+""
+],
+"D9": [
+"full",
+"Period: data collected 2022-06-01 to 2026-01-30 (as published). Coverage: National; Rural/Urban. Universe: Household level: all household members and all individuals aged 15+ who owned a micro, small or medium business.",
+""
+],
+"D10": [
+"full",
+"Originating activity: sample survey (Sample survey data [ssd]), Face-to-face [f2f]. Sampling and upstream input: Stratified two-stage design on the 2010 Census frame: 200 clusters selected with probability proportional to EA size within rural/urban strata, then households listed and sampled. Instruments: Listing, Household and Individual questionnaires; the Listing Questionnaire went to all households in selected EAs and recorded ownership of any business or farming activity.",
+""
+],
+"D11": [
+"partial",
+"Series: Socio-Economic/Monitoring Survey [hh/sems], collected in periodic rounds (see the Z-NADA catalogue for earlier rounds). Currency: V1.0: Edited, anonymised dataset for public distribution (2025-02); metadata produced 2026-01-16.",
+"State the survey cycle (how often it is repeated) and the usual delay from fieldwork to release."
+],
+"D12": [
+"partial",
+"Sample: the full anonymised public-use file, {CASES} records, period 2022-06-01 to 2026-01-30 (as published). Masking: Micro data records are anonymised as per procedures before they are made available. Release: published by ZamStats as access authority on Z-NADA (V1.0: Edited, anonymised dataset for public distribution (2025-02)).",
+"Describe the anonymisation method per variable (manifest) and attach a profile comparison against the master file; give the release approval reference and date (Option B)."
+],
+"D13": [
+"partial",
+"Inbound contributors: Ministry of Finance and National Planning; Ministry of Small and Medium Enterprise Development; Deutsche Sparkassenstiftung für Internationale Kooperation (partners in survey implementation). Funders: Bank of Zambia (funding); German Development Cooperation and Rural Finance Expansion Programme (additional funds). Outbound: public and licensed users via Z-NADA (NADA access type 'licensed': public-use file, accessible for statistical and research purposes under conditions.).",
+"State how data flows in and out (method and frequency) and the agreement for each flow."
+],
+"M1": [
+"full",
+"{FDESC} This file is part of the 2022 Micro, Small and Medium Enterprise Finance Survey: Nationally representative household-based survey of individuals aged 15+ who own a micro, small or medium business. Objectives: assess the size and scope of MSMEs; describe access to financial products and services; identify the main challenges in accessing finance; provide data to inform a national…",
+""
+],
+"M2": [
+"partial",
+"Schema: {VARS} variables with type, width, decimals, value ranges and {CODELISTS} code lists in the Z-NADA DDI; generated from the same file, so schema and sample align. Format: {FMT}; metadata as DDI Codebook 1.2.2 (UTF-8 XML).",
+"Identify the key fields and state the character encoding of the data file."
+],
+"M3": [
+"partial",
+"Source: (capture system not stated on Z-NADA). Size: {CASES} records × {VARS} variables. Last update: V1.0: Edited, anonymised dataset for public distribution (2025-02). Status: published public-use version; metadata Version 1.0 (January 2026).",
+"State the update schedule (survey cycle)."
+],
+"M4": [
+"partial",
+"Accountable organisation: Zambia Statistics Agency (Ministry of Finance and National Planning). Issue route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm/; users are asked to report inconsistencies to ZamStats.",
+"Name the accountable owner role, the steward and the custodian."
+],
+"M5": [
+"partial",
+"Current label: Z-NADA access type 'licensed' (public-use file). Restrictions: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency. Suggested level (to confirm): Level 2 for the anonymised public-use file; the master file is likely Level 3. Flags on the master file: personal Y, sensitive N, health N; statistical confidentiality under Statistics Act s.30.",
+"Assign the Government Level 1-4 and set the overlay flags yourselves; the suggestion is ours, not ZamStats'."
+],
+"M6": [
+"partial",
+"Field supervision: Teams of one supervisor and four to five interviewers; supervisors accompanied enumerators and gave regular feedback to Master Trainers. Response rate: 98.8%: 3,532 of 3,574 sampled households interviewed. Weights: Survey weights adjust for the sampling design (over/under-sampling) and correct for non-response bias.",
+"List known data-quality issues for this file, or state 'none known'."
+],
+"M7": [
+"none",
+"",
+"Z-NADA has no retention rule: state the retention/disposal rule (or 'not determined') and its basis."
+],
+"M8": [
+"partial",
+"Code lists: {CODELISTS} variables carry code lists ({CATS} codes) as value labels.",
+"Name the code-list standards and versions (e.g. province/district codes, ISIC/ISCO) and their owners."
+],
+"M9": [
+"partial",
+"Interface: Z-NADA catalogue (https://nada.zamstats.gov.zm) and NADA API. Counterparty: public and licensed users. Format: Stata/SPSS data with DDI Codebook 1.2.2 XML, JSON and PDF metadata. Standard: DDI Codebook 1.2.2.",
+"List any other exchanges (partners, international programmes) with frequency."
+],
+"M10": [
+"partial",
+"Lineage (from Z-NADA): sample selection (Stratified two-stage design on the 2010 Census frame: 200 clusters selected with probability proportional to EA size within rural/urban stra…) → face-to-face collection → editing → weighting → anonymisation → V1.0: Edited, anonymised dataset for public distribution (2025-02).",
+"Confirm the steps and say how the anonymised file was derived from the master."
+],
+"C1": [
+"partial",
+"Statistical confidentiality: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency.",
+"Give DPC registration, record of processing, DPIA, DPO and breach procedure for the master file."
+],
+"C2": [
+"none",
+"",
+"State where the master data and backups are hosted (in Zambia?)."
+],
+"C3": [
+"full",
+"Machine-readable: Stata/SPSS data files with embedded variable and value labels; DDI XML/JSON metadata travels with the data on Z-NADA.",
+""
+],
+"C4": [
+"partial",
+"Outbound basis: Z-NADA licence terms (No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents.) Lawful basis: Statistics Act No. 13 of 2018. Citation: Zambia Statistics Agency, 2022 Micro Small and Medium Enterprise Survey, Version 1.0 of the public use dataset. https://nada.zamstats.gov.zm/",
+"Give the agreements (MoU/DSA) with partners and the Act section relied on."
+],
+"C5": [
+"none",
+"",
+"List any registers kept under written law, with the Act section (often N/A for survey files)."
+]
+},
 "files": [
 {
 "name": "Business-Business_Level_21B_Anonymised",
@@ -910,7 +1350,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 513,
 "labelled": 513,
 "codelists": 486,
-"categories": 10277
+"categories": 10277,
+"keys": ""
 },
 {
 "name": "MSME Households-DEMOGRAPHICS_9_anonymised",
@@ -919,7 +1360,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 68,
 "labelled": 68,
 "codelists": 57,
-"categories": 1414
+"categories": 1414,
+"keys": ""
 },
 {
 "name": "MSME Households-HH_CHARACTERISTICS_8_wealth_anonymised",
@@ -928,7 +1370,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 178,
 "labelled": 178,
 "codelists": 158,
-"categories": 1022
+"categories": 1022,
+"keys": ""
 }
 ],
 "related": [
@@ -1181,6 +1624,148 @@ window.ZNADA_SUPPLEMENT={
 "Micro data records are anonymised as per procedures before they are made available. No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents. Citation: Zambia Statistics Agency (ZamStats), National Access to Energy Survey 2023 (NEAS 2023), Lusaka, Zambia. (c) 2023, Zambia Statistics Agency"
 ]
 ],
+"sugg": {
+"D1": [
+"full",
+"Official name: 2023 National Energy Access Survey: {FILE}. Identifier: ZMB-ZSA-NEAS-2023-V1.0 / {FILE}. Description: {FDESC} Part of the 2023 National Energy Access Survey (First Edition), published on Z-NADA.",
+""
+],
+"D2": [
+"partial",
+"Purpose: Conducted by ZamStats with the Ministry of Energy to provide national indicators for energy policy: household demographics and characteristics, energy access, cost and affordability of energy sources, household energy expenditure, safe energy sources and energy use; also business and institutional energy access. Process supported: production of official statistics by ZamStats under the Statistics Act No. 13 of 2018 (Other Household Survey [hh/oth]). Likely main users (to confirm): Ministry of Energy (energy policy), Rural Electrification Authority, the World Bank, and researchers.",
+"Confirm the main users and the business process this file supports."
+],
+"D3": [
+"none",
+"",
+"Z-NADA has nothing on why ZST nominated this dataset: state its priority to the mandate and why it is a good pilot example."
+],
+"D4": [
+"partial",
+"Data Owner (organisation): Zambia Statistics Agency (Ministry of Finance and National Planning). Contact route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm.",
+"Name the Data Owner role and person, the steward, the custodian (archive/ICT) and a technical contact, with email or phone."
+],
+"D5": [
+"partial",
+"Source: SPSS (cleaning and tabulation; capture system not stated); survey data collected face-to-face by Zambia Statistics Agency. Authority: ZamStats is the official producer under the Statistics Act No. 13 of 2018. This file is the anonymised public-use version (Version 1.0: Edited final data, anonymised dataset for public distribution (2024-11)), a derived copy of the master survey file held by ZamStats.",
+"Name the system of record for the master (unanonymised) file and confirm the authority statement."
+],
+"D6": [
+"partial",
+"Subjects: unit of analysis Household. Universe: All households (respondent: household head or a knowledgeable person); businesses (administrator or sole owner); institutions (administration). File content: {FDESC} Topics: Demographic Characteristics; Education; Economic Activities; Energy Access; Household Amenities; Household Expenditure; Income; Household Assets. Keys: not marked on Z-NADA.",
+"Name the identifying fields (business keys) for each record."
+],
+"D7": [
+"partial",
+"Field list from the Z-NADA data dictionary: {VARS} variables, {LABELLED} with labels, {CODELISTS} with code lists ({CATS} codes), each with type (numeric/character), width, decimals and value range. Question wording: see the questionnaires on Z-NADA.",
+"Mark the key fields (PK/FK) and give definitions beyond the short labels for the main variables."
+],
+"D8": [
+"full",
+"Format: {FMT} as submitted; Nesstar on Z-NADA, distributed as Stata/SPSS with DDI XML/JSON metadata. Volume: {CASES} records × {VARS} variables.",
+""
+],
+"D9": [
+"full",
+"Period: data collected 2023-09 to 2023-10. Coverage: National; Province; Rural/Urban. Universe: All households (respondent: household head or a knowledgeable person); businesses (administrator or sole owner); institutions (administration).",
+""
+],
+"D10": [
+"full",
+"Originating activity: sample survey (Sample survey data [ssd]), Face-to-face [f2f]. Sampling and upstream input: 426 EAs and 8,520 households drawn from the 2022 Census of Population and Housing frame; reliable results at national, rural/urban and provincial levels. Instruments: Household, Business and Institutional questionnaires covering sources and uses of energy, electricity and renewable energy access.",
+""
+],
+"D11": [
+"partial",
+"Series: Other Household Survey [hh/oth], collected in periodic rounds (see the Z-NADA catalogue for earlier rounds). Currency: Version 1.0: Edited final data, anonymised dataset for public distribution (2024-11); metadata produced 2026-01-11.",
+"State the survey cycle (how often it is repeated) and the usual delay from fieldwork to release."
+],
+"D12": [
+"partial",
+"Sample: the full anonymised public-use file, {CASES} records, period 2023-09 to 2023-10. Masking: Micro data records are anonymised as per procedures before they are made available. Release: published by ZamStats as access authority on Z-NADA (Version 1.0: Edited final data, anonymised dataset for public distribution (2024-11)).",
+"Describe the anonymisation method per variable (manifest) and attach a profile comparison against the master file; give the release approval reference and date (Option B)."
+],
+"D13": [
+"partial",
+"Inbound contributors: Zambia Statistics Agency (Ministry of Finance and National Planning); Ministry of Energy. Funders: Government of the Republic of Zambia; World Bank; Rural Electrification Authority (resource management). Outbound: public and licensed users via Z-NADA (NADA access type 'licensed': public-use file, accessible for statistical and research purposes under conditions.).",
+"State how data flows in and out (method and frequency) and the agreement for each flow."
+],
+"M1": [
+"full",
+"{FDESC} This file is part of the 2023 National Energy Access Survey: Conducted by ZamStats with the Ministry of Energy to provide national indicators for energy policy: household demographics and characteristics, energy access, cost and affordability of energy sources, household energy expenditure, safe energy sources and energy use; also business and institutional e…",
+""
+],
+"M2": [
+"partial",
+"Schema: {VARS} variables with type, width, decimals, value ranges and {CODELISTS} code lists in the Z-NADA DDI; generated from the same file, so schema and sample align. Format: {FMT}; metadata as DDI Codebook 1.2.2 (UTF-8 XML).",
+"Identify the key fields and state the character encoding of the data file."
+],
+"M3": [
+"partial",
+"Source: SPSS (cleaning and tabulation; capture system not stated). Size: {CASES} records × {VARS} variables. Last update: Version 1.0: Edited final data, anonymised dataset for public distribution (2024-11). Status: published public-use version; metadata Version 1.0 (January 2026).",
+"State the update schedule (survey cycle)."
+],
+"M4": [
+"partial",
+"Accountable organisation: Zambia Statistics Agency (Ministry of Finance and National Planning). Issue route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm; users are asked to report inconsistencies to ZamStats.",
+"Name the accountable owner role, the steward and the custodian."
+],
+"M5": [
+"partial",
+"Current label: Z-NADA access type 'licensed' (public-use file). Restrictions: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency. Suggested level (to confirm): Level 2 for the anonymised public-use file; the master file is likely Level 3. Flags on the master file: personal Y, sensitive N, health N; statistical confidentiality under Statistics Act s.30.",
+"Assign the Government Level 1-4 and set the overlay flags yourselves; the suggestion is ours, not ZamStats'."
+],
+"M6": [
+"partial",
+"Editing: Extensive consistency and validation checks during data collection; data cleaning and tabulation in SPSS. Field supervision: Teams of seven: one supervisor, one driver and five enumerators; supervisors ensured household listing, sampled households and assigned work. Weights: Sampling weights correct for disproportionate allocation across strata; equal to the inverse of the product of the two stage selection probabilities.",
+"List known data-quality issues for this file, or state 'none known'."
+],
+"M7": [
+"none",
+"",
+"Z-NADA has no retention rule: state the retention/disposal rule (or 'not determined') and its basis."
+],
+"M8": [
+"partial",
+"Code lists: {CODELISTS} variables carry code lists ({CATS} codes) as value labels.",
+"Name the code-list standards and versions (e.g. province/district codes, ISIC/ISCO) and their owners."
+],
+"M9": [
+"partial",
+"Interface: Z-NADA catalogue (https://nada.zamstats.gov.zm) and NADA API. Counterparty: public and licensed users. Format: Stata/SPSS data with DDI Codebook 1.2.2 XML, JSON and PDF metadata. Standard: DDI Codebook 1.2.2.",
+"List any other exchanges (partners, international programmes) with frequency."
+],
+"M10": [
+"partial",
+"Lineage (from Z-NADA): sample selection (426 EAs and 8,520 households drawn from the 2022 Census of Population and Housing frame; reliable results at national, rural/urban and provi…) → face-to-face collection → editing in SPSS → weighting → anonymisation → Version 1.0: Edited final data, anonymised dataset for public distribution (2024-11).",
+"Confirm the steps and say how the anonymised file was derived from the master."
+],
+"C1": [
+"partial",
+"Statistical confidentiality: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency.",
+"Give DPC registration, record of processing, DPIA, DPO and breach procedure for the master file."
+],
+"C2": [
+"none",
+"",
+"State where the master data and backups are hosted (in Zambia?)."
+],
+"C3": [
+"full",
+"Machine-readable: Stata/SPSS data files with embedded variable and value labels; DDI XML/JSON metadata travels with the data on Z-NADA.",
+""
+],
+"C4": [
+"partial",
+"Outbound basis: Z-NADA licence terms (No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents.) Lawful basis: Statistics Act No. 13 of 2018. Citation: Zambia Statistics Agency (ZamStats), National Access to Energy Survey 2023 (NEAS 2023), Lusaka, Zambia.",
+"Give the agreements (MoU/DSA) with partners and the Act section relied on."
+],
+"C5": [
+"none",
+"",
+"List any registers kept under written law, with the Act section (often N/A for survey files)."
+]
+},
 "files": [
 {
 "name": "NEAS_householdroster",
@@ -1189,7 +1774,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 33,
 "labelled": 33,
 "codelists": 29,
-"categories": 1207
+"categories": 1207,
+"keys": ""
 },
 {
 "name": "NEAS_FINAL_MAIN",
@@ -1198,7 +1784,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 481,
 "labelled": 481,
 "codelists": 430,
-"categories": 5038
+"categories": 5038,
+"keys": ""
 }
 ],
 "related": [
@@ -1469,6 +2056,148 @@ window.ZNADA_SUPPLEMENT={
 "Micro data records are anonymised as per procedures before they are made available. No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents. Citation: Zambia Statistics Agency (2023). 2023 Employment and Earnings Inquiry Survey, Lusaka, Zambia. (c) 2025, Zambia Statistics Agency"
 ]
 ],
+"sugg": {
+"D1": [
+"full",
+"Official name: 2022/2023 Quarterly Employment and Earnings Inquiry: {FILE}. Identifier: ZMB-ZSA-EEI-2023-V1.0 / {FILE}. Description: {FDESC} Part of the 2022/2023 Quarterly Employment and Earnings Inquiry (13th Series), published on Z-NADA.",
+""
+],
+"D2": [
+"partial",
+"Purpose: Establishment-based sample survey estimating changes in formal-sector employment, earnings and vacancies (total workers, wage bill and vacancies at the reference period) to monitor economic performance and jobs. Process supported: production of official statistics by ZamStats under the Statistics Act No. 13 of 2018 (Enterprise Survey [en/oth]). Likely main users (to confirm): Ministry of Labour and Social Services, Ministry of Finance and National Planning (economic and jobs monitoring), and researchers.",
+"Confirm the main users and the business process this file supports."
+],
+"D3": [
+"none",
+"",
+"Z-NADA has nothing on why ZST nominated this dataset: state its priority to the mandate and why it is a good pilot example."
+],
+"D4": [
+"partial",
+"Data Owner (organisation): Zambia Statistics Agency (Ministry of Finance and National Planning). Contact route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm.",
+"Name the Data Owner role and person, the steward, the custodian (archive/ICT) and a technical contact, with email or phone."
+],
+"D5": [
+"partial",
+"Source: (capture system not stated on Z-NADA); survey data collected face-to-face by Zambia Statistics Agency. Authority: ZamStats is the official producer under the Statistics Act No. 13 of 2018. This file is the anonymised public-use version (V1.0: Edited, anonymised dataset for public distribution (2025-02)), a derived copy of the master survey file held by ZamStats.",
+"Name the system of record for the master (unanonymised) file and confirm the authority statement."
+],
+"D6": [
+"partial",
+"Subjects: unit of analysis Formal business establishments, including central government. Universe: All formal business establishments. File content: {FDESC} Topics: Identification Particulars; General Information (Firmographics); Employment; Decent Work; Salaries and Wages; Staff Turnover. Keys: not marked on Z-NADA.",
+"Name the identifying fields (business keys) for each record."
+],
+"D7": [
+"partial",
+"Field list from the Z-NADA data dictionary: {VARS} variables, {LABELLED} with labels, {CODELISTS} with code lists ({CATS} codes), each with type (numeric/character), width, decimals and value range. Question wording: see the questionnaires on Z-NADA.",
+"Mark the key fields (PK/FK) and give definitions beyond the short labels for the main variables."
+],
+"D8": [
+"full",
+"Format: {FMT} as submitted; Nesstar on Z-NADA, distributed as Stata/SPSS with DDI XML/JSON metadata. Volume: {CASES} records × {VARS} variables.",
+""
+],
+"D9": [
+"full",
+"Period: data collected 2023-12 to 2024-03. Coverage: National. Universe: All formal business establishments.",
+""
+],
+"D10": [
+"full",
+"Originating activity: sample survey (Sample survey data [ssd]), Face-to-face [f2f]. Sampling and upstream input: Frame: the Statistical Business Register (SBR) maintained by ZamStats, 433,492 formal establishments. Probability sample of about 2,000 formal-sector establishments. Instruments: One detailed establishment questionnaire on employees, employment, decent work, salaries and wages.",
+""
+],
+"D11": [
+"partial",
+"Series: Enterprise Survey [en/oth], collected in periodic rounds (see the Z-NADA catalogue for earlier rounds). Currency: V1.0: Edited, anonymised dataset for public distribution (2025-02); metadata produced 2026-01-16.",
+"State the survey cycle (how often it is repeated) and the usual delay from fieldwork to release."
+],
+"D12": [
+"partial",
+"Sample: the full anonymised public-use file, {CASES} records, period 2023-12 to 2024-03. Masking: Micro data records are anonymised as per procedures before they are made available. Release: published by ZamStats as access authority on Z-NADA (V1.0: Edited, anonymised dataset for public distribution (2025-02)).",
+"Describe the anonymisation method per variable (manifest) and attach a profile comparison against the master file; give the release approval reference and date (Option B)."
+],
+"D13": [
+"partial",
+"Inbound contributors: Ministry of Labour and Social Services (technical assistance: questionnaire design). Funders: Government of the Republic of Zambia; World Bank Group. Outbound: public and licensed users via Z-NADA (NADA access type 'licensed': public-use file, accessible for statistical and research purposes under conditions.).",
+"State how data flows in and out (method and frequency) and the agreement for each flow."
+],
+"M1": [
+"full",
+"{FDESC} This file is part of the 2022/2023 Quarterly Employment and Earnings Inquiry: Establishment-based sample survey estimating changes in formal-sector employment, earnings and vacancies (total workers, wage bill and vacancies at the reference period) to monitor economic performance and jobs.",
+""
+],
+"M2": [
+"partial",
+"Schema: {VARS} variables with type, width, decimals, value ranges and {CODELISTS} code lists in the Z-NADA DDI; generated from the same file, so schema and sample align. Format: {FMT}; metadata as DDI Codebook 1.2.2 (UTF-8 XML).",
+"Identify the key fields and state the character encoding of the data file."
+],
+"M3": [
+"partial",
+"Source: (capture system not stated on Z-NADA). Size: {CASES} records × {VARS} variables. Last update: V1.0: Edited, anonymised dataset for public distribution (2025-02). Status: published public-use version; metadata Version 1.0 (January 2026).",
+"State the update schedule (survey cycle)."
+],
+"M4": [
+"partial",
+"Accountable organisation: Zambia Statistics Agency (Ministry of Finance and National Planning). Issue route: Head of Dissemination, Zambia Statistics Agency, info@zamstats.gov.zm, https://nada.zamstats.gov.zm; users are asked to report inconsistencies to ZamStats.",
+"Name the accountable owner role, the steward and the custodian."
+],
+"M5": [
+"partial",
+"Current label: Z-NADA access type 'licensed' (public-use file). Restrictions: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency. Suggested level (to confirm): Level 2 for the anonymised public-use file; the master file is likely Level 3. Flags on the master file: personal Y, sensitive N, health N; statistical confidentiality under Statistics Act s.30.",
+"Assign the Government Level 1-4 and set the overlay flags yourselves; the suggestion is ours, not ZamStats'."
+],
+"M6": [
+"partial",
+"Editing: Enumerators edited all completed questionnaires for accuracy and completeness, then supervisors checked them. Field supervision: Enumerator teams led by a supervisor who organised day-to-day activities. Response rate: 87% (refusals and non-contacts were the main causes of non-response).",
+"List known data-quality issues for this file, or state 'none known'."
+],
+"M7": [
+"none",
+"",
+"Z-NADA has no retention rule: state the retention/disposal rule (or 'not determined') and its basis."
+],
+"M8": [
+"partial",
+"Code lists: {CODELISTS} variables carry code lists ({CATS} codes) as value labels.",
+"Name the code-list standards and versions (e.g. province/district codes, ISIC/ISCO) and their owners."
+],
+"M9": [
+"partial",
+"Interface: Z-NADA catalogue (https://nada.zamstats.gov.zm) and NADA API. Counterparty: public and licensed users. Format: Stata/SPSS data with DDI Codebook 1.2.2 XML, JSON and PDF metadata. Standard: DDI Codebook 1.2.2.",
+"List any other exchanges (partners, international programmes) with frequency."
+],
+"M10": [
+"partial",
+"Lineage (from Z-NADA): sample selection (Frame: the Statistical Business Register (SBR) maintained by ZamStats, 433,492 formal establishments. Probability sample of about 2,000 form…) → face-to-face collection → editing → weighting → anonymisation → V1.0: Edited, anonymised dataset for public distribution (2025-02).",
+"Confirm the steps and say how the anonymised file was derived from the master."
+],
+"C1": [
+"partial",
+"Statistical confidentiality: Statistics Act No. 13 of 2018: ZamStats must preserve the confidentiality of respondent information. Users formally agree to make no copies except as authorised, make no attempt to identify any person, establishment or sampling unit, and keep any inadvertent identification confidential and report it to the Agency.",
+"Give DPC registration, record of processing, DPIA, DPO and breach procedure for the master file."
+],
+"C2": [
+"none",
+"",
+"State where the master data and backups are hosted (in Zambia?)."
+],
+"C3": [
+"full",
+"Machine-readable: Stata/SPSS data files with embedded variable and value labels; DDI XML/JSON metadata travels with the data on Z-NADA.",
+""
+],
+"C4": [
+"partial",
+"Outbound basis: Z-NADA licence terms (No redistribution or sale without ZamStats' written agreement; statistical and research use only, aggregated reporting only; no attempt to re-identify respondents.) Lawful basis: Statistics Act No. 13 of 2018. Citation: Zambia Statistics Agency (2023). 2023 Employment and Earnings Inquiry Survey, Lusaka, Zambia.",
+"Give the agreements (MoU/DSA) with partners and the Act section relied on."
+],
+"C5": [
+"partial",
+"Statistical Business Register (SBR) maintained by ZamStats is the sampling frame (433,492 formal establishments).",
+"List any registers kept under written law, with the Act section (often N/A for survey files)."
+]
+},
 "files": [
 {
 "name": "ZM_EEI_Decent_work_RRRRR.rev",
@@ -1477,7 +2206,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 35,
 "labelled": 35,
 "codelists": 16,
-"categories": 1155
+"categories": 1155,
+"keys": ""
 },
 {
 "name": "ZM_EEI_Salaries_Wages.rev",
@@ -1486,7 +2216,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 10,
 "labelled": 10,
 "codelists": 5,
-"categories": 293
+"categories": 293,
+"keys": ""
 },
 {
 "name": "ZM_EEI_Employment",
@@ -1495,7 +2226,8 @@ window.ZNADA_SUPPLEMENT={
 "vars": 46,
 "labelled": 46,
 "codelists": 15,
-"categories": 364
+"categories": 364,
+"keys": ""
 }
 ],
 "related": [

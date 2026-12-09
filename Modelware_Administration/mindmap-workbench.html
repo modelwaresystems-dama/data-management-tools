@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.15.0">
+<meta name="version" content="2.15.1">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -1564,20 +1564,66 @@ function authorSig(v){
     if(c.response || c.direction) out.push(c.id + "|" + JSON.stringify(c.response || null) + "|" + JSON.stringify(c.direction || null));
   return out.sort().join("\n");
 }
-/* 2.14.2: on opening a map, compare this browser's answers and direction notes with the repo copy; any that never
-   reached the repo (a failed save in an earlier version) are marked unsaved and saved now */
+/* 2.15.1: merge, never overwrite. The repo copy is the base: it holds what the overlay builder wrote (new
+   comments, change history, decision cards) and any notes added there. From this browser's copy it takes only the
+   author's own work: answers and status where the browser's comment is newer, every direction note, comments the
+   author added here, and the layout. A stale browser copy can no longer replace newer repo content on save. */
+const LAYOUT_KEYS = ["collapsed","hidden","label_overrides","order_overrides","colour_overrides","manual_tags","tag_rules","layout_order"];
+function mergeAuthor(base, local){
+  const out = clone(base);
+  if(!local) return out;
+  for(const k of LAYOUT_KEYS) if(local[k] !== undefined) out[k] = clone(local[k]);
+  if(local.scorecards && !out.scorecards) out.scorecards = clone(local.scorecards);
+  const mine = {};
+  for(const nid in (local.comments || {})) for(const c of local.comments[nid]) if(c.id && !mine[c.id]) mine[c.id] = c;
+  const seen = new Set();
+  out.comments = out.comments || {};
+  for(const nid in out.comments) for(const c of out.comments[nid]){
+    seen.add(c.id);
+    const l = mine[c.id]; if(!l) continue;
+    if(String(l.updated_at || "") > String(c.updated_at || "")){
+      if(l.response) c.response = clone(l.response); else delete c.response;
+      if(l.status) c.status = l.status;
+      c.updated_at = l.updated_at;
+    }
+    const notes = new Map();
+    for(const d of (c.direction || [])) notes.set((d.by || "") + "|" + (d.at || ""), d);
+    for(const d of (l.direction || [])){
+      const k = (d.by || "") + "|" + (d.at || ""), r = notes.get(k);
+      if(!r || String(d.edited_at || "") > String(r.edited_at || "")) notes.set(k, clone(d));
+    }
+    const arr = [...notes.values()].sort((a,b) => String(a.at || "").localeCompare(String(b.at || "")));
+    if(arr.length) c.direction = arr; else delete c.direction;
+  }
+  /* comments the author added in this browser (ids "c" + time) that the repo copy does not have yet */
+  for(const nid in (local.comments || {})) for(const c of local.comments[nid])
+    if(/^c[0-9a-z]+$/.test(c.id || "") && !seen.has(c.id)) (out.comments[nid] = out.comments[nid] || []).push(clone(c));
+  return out;
+}
+function localOnlyComments(v, base){
+  const ids = new Set(); for(const nid in (base.comments || {})) for(const c of base.comments[nid]) ids.add(c.id);
+  let n = 0; for(const nid in (v.comments || {})) for(const c of v.comments[nid]) if(!ids.has(c.id)) n++;
+  return n;
+}
+async function fetchRepoView(){
+  const url = "https://api.github.com/repos/" + repoCfg.owner + "/" + repoCfg.repo + "/contents/" +
+    view.repo_path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(repoCfg.branch) + "&t=" + Date.now();
+  const r = await fetch(url, { cache:"no-store", headers:{ "Accept":"application/vnd.github.raw", "Authorization":"Bearer " + repoCfg.token } });
+  if(r.status === 404) return null;
+  if(!r.ok) throw new Error("GitHub " + r.status + " reading " + view.repo_path);
+  return await r.json();
+}
+/* on opening a map: take the repo copy, merged with this browser's own answers and notes. Save only if the
+   browser holds author work the repo does not have yet. */
 async function checkRepoCopy(){
   if(!current || !repoCfg.token || !repoReady() || !view.repo_path) return;
-  const mine = authorSig(view); if(!mine) return;
   try {
-    const url = "https://api.github.com/repos/" + repoCfg.owner + "/" + repoCfg.repo + "/contents/" +
-      view.repo_path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(repoCfg.branch) + "&t=" + Date.now();
-    const r = await fetch(url, { cache:"no-store", headers:{ "Accept":"application/vnd.github.raw", "Authorization":"Bearer " + repoCfg.token } });
-    if(!r.ok) return;
-    const theirs = await r.json();
-    if(authorSig(theirs) === mine) return;
-    if(!view.unsaved_since) view.unsaved_since = new Date().toISOString();
-    syncView(); saveState(); saveViewToRepo(true);
+    const theirs = await fetchRepoView(); if(!theirs) return;
+    const merged = mergeAuthor(theirs, view);
+    const ahead = authorSig(merged) !== authorSig(theirs) || localOnlyComments(merged, theirs) > 0;
+    if(ahead){ merged.unsaved_since = view.unsaved_since || new Date().toISOString(); }
+    view = merged; syncView(); detectTags(); setView(view); saveState();
+    if(ahead) saveViewToRepo(true);
   } catch(e){ console.warn("repo copy check failed", e); }
 }
 function markUnsaved(){ if(!view.unsaved_since) view.unsaved_since = new Date().toISOString(); }
@@ -1606,11 +1652,20 @@ async function saveViewToRepo(quiet){
   view.repo_path = viewRepoPath();
   view.updated_at = new Date().toISOString();
   try {
-    const since = view.unsaved_since; const out = clone(view); delete out.unsaved_since; delete out.save_error;
+    const since = view.unsaved_since;
     saveState("saving");
+    /* 2.15.1: fetch the repo copy first and merge into it, so a save never drops what was added there since */
+    const theirs = await fetchRepoView();
+    let grew = false;
+    if(theirs){ const keep = { u:view.unsaved_since, e:view.save_error }, n0 = JSON.stringify(view.comments || {}).length;
+      view = mergeAuthor(theirs, view); grew = JSON.stringify(view.comments || {}).length !== n0;
+      view.repo_path = viewRepoPath(); if(keep.u) view.unsaved_since = keep.u; if(keep.e) view.save_error = keep.e; }
+    view.updated_at = new Date().toISOString();
+    const out = clone(view); delete out.unsaved_since; delete out.save_error;
     await ghPut(view.repo_path, out, "Mind map overlay: " + (data.map.title || view.map_id) + " (Mind Map Workbench v" + BUILD + ")");
     if(view.unsaved_since === since){ delete view.unsaved_since; } delete view.save_error;
     syncView(); saveState();
+    if(grew && current){ detectTags(); render(); chips(); if(selected) select(selected); }
     toast((quiet ? "Saved to " : "Overlay saved to ") + repoCfg.repo + "/" + view.repo_path);
   } catch(err){
     view.save_error = err.message + " (" + new Date().toLocaleTimeString() + ")"; syncView(); saveState();
@@ -2158,10 +2213,14 @@ function addView(v){
   const e = library.find(x => x.key === v.map_id);
   if(!e) return { ok:false, why:"no map with id " + v.map_id };
   /* 2.14.2: never let a repo copy overwrite changes made in this browser that have not reached the repo yet */
-  if(e.view && ((localEditsAt(e.view) && String(localEditsAt(e.view)) > String(v.updated_at || "")) ||
-                (authorSig(e.view) && authorSig(e.view) !== authorSig(v) && String(e.view.updated_at || "") >= String(v.updated_at || "")))){
-    if(!e.view.unsaved_since) e.view.unsaved_since = new Date().toISOString();
-    keptLocal.push(e.title || v.map_id); return { ok:true, kept:true };
+  /* 2.15.1: the repo copy wins for everything the builder writes; this browser's answers and notes are merged in */
+  if(e.view){
+    const merged = mergeAuthor(v, e.view);
+    if(authorSig(merged) !== authorSig(v) || localOnlyComments(merged, v) > 0){
+      merged.unsaved_since = e.view.unsaved_since || new Date().toISOString();
+      keptLocal.push(e.title || v.map_id); e.view = merged; return { ok:true, kept:true };
+    }
+    e.view = merged; return { ok:true };
   }
   e.view = v; return { ok:true };
 }

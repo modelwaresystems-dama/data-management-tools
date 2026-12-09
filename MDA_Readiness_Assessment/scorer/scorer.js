@@ -1,10 +1,10 @@
-/* MDA Readiness Scorer engine, scorer.js v1.2.0 (updated 2026-12-08 14:48 SAST).
+/* MDA Readiness Scorer engine, scorer.js v1.2.1 (updated 2026-12-09 05:55 SAST).
    Shared by the MDA Readiness Assessment console (Import & score) and the standalone scorer page.
    Same rules as mda_readiness_scorer.py v1.2.0, including the Option B sample intake gate. Ingests MDA response workbooks (MDA Metadata Pack
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.2.0';
+const SCORER_VERSION='1.2.1';
 const TITLES={D1:'Dataset identity',D2:'Purpose and mandate use',D3:'Nomination rationale',D4:'Ownership and contacts',D5:'Source and authoritativeness',D6:'Subject/entity coverage',D7:'Structure and schema',D8:'Representation and volume',D9:'Coverage and history',D10:'Origination',D11:'Refresh and timeliness',D12:'Representative sample',D13:'Sharing and dependency context',M1:'Business metadata',M2:'Technical metadata',M3:'Operational metadata',M4:'Governance / stewardship',M5:'Data sensitivity classification',M6:'Data-quality metadata',M7:'Lifecycle / retention',M8:'Reference / master / identifier',M9:'Interoperability / exchange',M10:'Provenance / lineage',C1:'Privacy and DPC readiness',C2:'Hosting / data residency',C3:'Machine-readable + metadata',C4:'Data-sharing basis',C5:'Statutory registers maintained'};
 const AS=(function(){
  const EMAIL='[\\w.+-]+@[\\w-]+\\.[\\w.]+', PHONE='\\+?\\d[\\d \\-]{7,}\\d', YEAR='\\b(19|20)\\d\\d\\b';
@@ -365,7 +365,10 @@ function sheetsFromArrayBuffer(XLSX,buf){
   const wb=XLSX.read(buf,{type:'array',cellDates:true});
   return wb.SheetNames.map(n=>({name:n,rows:XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,blankrows:true,defval:'',raw:false,dateNF:'yyyy-mm-dd'})}));
 }
-function sastStamp(iso){ const d=iso?new Date(iso):new Date(); const t=new Date(d.getTime()+2*3600e3); return t.toISOString().slice(0,16).replace('T',' ')+' SAST'; }
+function sastStamp(iso){ // accepts an ISO time, or a stamp already in SAST (the Python scorer writes '2026-12-08 14:50 SAST')
+  if(typeof iso==='string'&&/SAST\s*$/.test(iso)) return iso.trim();
+  const d=iso?new Date(iso):new Date(); if(isNaN(d.getTime())) return String(iso);
+  const t=new Date(d.getTime()+2*3600e3); return t.toISOString().slice(0,16).replace('T',' ')+' SAST'; }
 const CODES=Object.keys(TITLES);
 function buildScoredWorkbook(XLSX,results){
   results=Array.isArray(results)?results:[results];

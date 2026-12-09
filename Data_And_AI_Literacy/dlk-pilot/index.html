@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.25.0">
-<meta name="build-timestamp" content="2026-12-04 17:05 SAST">
+<meta name="version" content="3.26.0">
+<meta name="build-timestamp" content="2026-12-09 07:10 SAST">
 <title>Capability Pilot — CA&amp;I</title>
 <style>
 :root{
@@ -453,6 +453,16 @@ hr.sep{border:none;border-top:1px solid var(--line2);margin:14px 0}
     </div>
     <div class="grid g4" id="mgrKpis"></div>
     <div class="panel" id="asmtAgg"></div>
+    <div class="panel" id="mgrProfiles">
+      <div class="toprow" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <h3 style="margin:0">Assessment profiles <span class="muted small">— Thinking Styles, Strengths and PDMMA, the same visuals as the three viewers</span></h3>
+        <label class="small" style="margin-left:auto">Department <select id="mgrDept"></select></label>
+        <span id="mgrN"></span>
+        <button class="btn ghost sm" id="mgrReport" type="button">Department report (print / PDF)</button>
+      </div>
+      <div class="mtabs" style="display:flex;gap:6px;margin:10px 0" id="mgrTabs"><button class="btn sm" data-a="ts">Thinking Styles</button><button class="btn ghost sm" data-a="sf">Strengths</button><button class="btn ghost sm" data-a="pd">PDMMA</button></div>
+      <div id="mgrProfBody"><div class="muted small">Load the tenant from the repo to see its assessment profiles.</div></div>
+    </div>
     <div class="panel" style="overflow:auto">
       <h3>Capability coverage — required band vs cohort coverage</h3>
       <div id="heatmap"></div>
@@ -545,6 +555,7 @@ hr.sep{border:none;border-top:1px solid var(--line2);margin:14px 0}
   </div>
 </div>
 
+<script src="../shared/team-visuals.js"></script>
 <script>
 /* ---------- version badge (project standard) ---------- */
 (function(){var m=document.querySelector('meta[name="version"]').content;
@@ -1133,6 +1144,60 @@ function renderCohortInsights(){ const host=document.getElementById('ciBody'); i
   host.querySelectorAll('[data-topn]').forEach(b=>b.onclick=()=>{SF_TOPN=+b.dataset.topn;renderCohortInsights();});
 }
 
+
+/* ======================= MANAGER VIEW · ASSESSMENT PROFILES (v3.26.0) =======================
+   The three viewers' team visuals (shared/team-visuals.js) by department, plus a printable report of every department. */
+let MGR={dept:'*',app:'ts',N:10}, KAMETA=null;
+async function loadKaMeta(){ if(KAMETA||!ghToken())return KAMETA;
+  try{ const r=await fetch(ghPathUrl('Data_And_AI_Literacy/pdmma-viewer/ka-meta.json',true),{headers:ghHeaders(true),cache:'no-store'}); if(r.ok){ const j=JSON.parse(await r.text());
+    const g=j.groups||[]; KAMETA=(j.knowledgeAreas||[]).slice().sort((a,b)=>(g.indexOf(a.group)-g.indexOf(b.group))||(a.areaId-b.areaId)); } }catch(e){} return KAMETA; }
+function mgrPeople(){ const reg=PREG, tn={}; ((reg&&reg.teams)||[]).forEach(t=>tn[t.id]=t.name);
+  const byN={}; ((reg&&reg.people)||[]).forEach(r=>{ [r.name,...(r.aliases||[])].forEach(n=>byN[tsNz(n)]=r); if(r.pilotId)byN['#'+r.pilotId]=r; });
+  return (ENTERED.people||[]).filter(p=>p.alias&&p.alias.trim()).map(p=>{ const r=byN['#'+p.id]||byN[tsNz(p.alias)];
+    return {alias:p.alias, teamId:(r&&r.team)||'', dept:(r&&tn[r.team])||p.unit||'No department yet', thinking:p.thinking, strengths:p.strengths, ka:(p.pdmma&&p.pdmma.ka)||null}; }); }
+function mgrDepts(ppl){ const order=((PREG&&PREG.teams)||[]).map(t=>t.name); const seen=[...new Set(ppl.map(p=>p.dept))];
+  return seen.sort((a,b)=>((order.indexOf(a)+1||99)-(order.indexOf(b)+1||99))||a.localeCompare(b)); }
+const hasTS=p=>p.thinking&&['CS','AS','AR','CR'].some(k=>p.thinking[k]!=null), hasSF=p=>Array.isArray(p.strengths)&&p.strengths.length, hasPD=p=>p.ka&&Object.keys(p.ka).length;
+function mgrSection(app,ppl,N,id){
+  if(app==='ts'){ const x=ppl.filter(hasTS); return '<div class="muted small">'+x.length+' of '+ppl.length+' with a Thinking Styles result</div>'+MWTV.thinking(x); }
+  if(app==='sf'){ const x=ppl.filter(hasSF); return '<div class="muted small">'+x.length+' of '+ppl.length+' with a Strengths result · '+(N>=34?'all 34 themes':'top 10 themes')+'</div>'+MWTV.strengths(x,N); }
+  const x=ppl.filter(hasPD), tids=[...new Set(ppl.map(p=>p.teamId))], R=PDREQ||{}, req={};
+  if(PDREQ) Object.assign(req,R.organisation||{}); if(PDREQ&&tids.length===1&&(R.teams||{})[tids[0]]) Object.assign(req,R.teams[tids[0]]);
+  return '<div class="muted small">'+x.length+' of '+ppl.length+' with a PDMMA'+(PDREQ?' · Required from the PDMMA Viewer':'')+'</div>'+(KAMETA?MWTV.pdmma(x,KAMETA,{id,req:PDREQ?req:null}):'<div class="muted small">PDMMA Knowledge Area list not loaded (needs the GitHub token).</div>'); }
+async function renderMgrProfiles(){ const body=document.getElementById('mgrProfBody'); if(!body||!window.MWTV)return;
+  await loadKaMeta(); const all=mgrPeople(); if(!all.length){ body.innerHTML='<div class="muted small">No people in this cohort yet.</div>'; return; }
+  const depts=mgrDepts(all), sel=document.getElementById('mgrDept');
+  if(MGR.dept!=='*'&&!depts.includes(MGR.dept))MGR.dept='*';
+  sel.innerHTML='<option value="*">Whole organisation ('+all.length+')</option>'+depts.map(d=>'<option'+(d===MGR.dept?' selected':'')+'>'+esc(d)+'</option>').join('');
+  sel.value=MGR.dept; sel.onchange=()=>{MGR.dept=sel.value;renderMgrProfiles();};
+  document.getElementById('mgrN').innerHTML=MGR.app==='sf'?MWTV.nSwitch(MGR.N,'mgrNsw'):'';
+  document.querySelectorAll('#mgrTabs button').forEach(b=>{ b.className='btn sm'+(b.dataset.a===MGR.app?'':' ghost'); b.onclick=()=>{MGR.app=b.dataset.a;renderMgrProfiles();}; });
+  const ppl=MGR.dept==='*'?all:all.filter(p=>p.dept===MGR.dept);
+  body.innerHTML=mgrSection(MGR.app,ppl,MGR.N,'mgrPd'); MWTV.wire(body);
+  document.querySelectorAll('#mgrNsw button').forEach(b=>b.onclick=()=>{MGR.N=+b.dataset.n;renderMgrProfiles();});
+  document.getElementById('mgrReport').onclick=openDeptReport; }
+/* Printable report: the whole organisation first, then each department, each with all three assessments */
+async function openDeptReport(){ await loadKaMeta(); const all=mgrPeople(), depts=mgrDepts(all), N=MGR.N;
+  const ver=document.querySelector('meta[name="version"]').content, now=new Date().toLocaleString('en-ZA',{dateStyle:'medium',timeStyle:'short'});
+  const block=(title,ppl,k)=>'<section class="dept"><h2>'+esc(title)+' <span class="muted">· '+ppl.length+' '+(ppl.length===1?'person':'people')+': '+ppl.map(p=>esc(p.alias)).join(', ')+'</span></h2>'+
+    '<h3>Thinking Styles</h3>'+mgrSection('ts',ppl,N)+'<h3>Strengths</h3>'+mgrSection('sf',ppl,N)+'<h3>PDMMA</h3>'+mgrSection('pd',ppl,N,'rpd'+k)+'</section>';
+  const cover='<table class="sum"><thead><tr><th>Department</th><th>People</th><th>Thinking Styles</th><th>Strengths</th><th>PDMMA</th></tr></thead><tbody>'+
+    depts.map(d=>{const x=all.filter(p=>p.dept===d);return '<tr><td>'+esc(d)+'</td><td>'+x.length+'</td><td>'+x.filter(hasTS).length+'</td><td>'+x.filter(hasSF).length+'</td><td>'+x.filter(hasPD).length+'</td></tr>';}).join('')+
+    '<tr><td><b>Whole organisation</b></td><td><b>'+all.length+'</b></td><td><b>'+all.filter(hasTS).length+'</b></td><td><b>'+all.filter(hasSF).length+'</b></td><td><b>'+all.filter(hasPD).length+'</b></td></tr></tbody></table>';
+  const w=window.open('','_blank'); if(!w){ alert('Allow pop-ups to open the report.'); return; }
+  w.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(activeTenantName())+' assessment report</title>'+
+    '<style>:root{--line:#d9dee2;--muted:#5c6673;--panel:#fff;--panel2:#eef2f1;--accent:#2f5bd0;--accent-ink:#1b3a8f;--mono:ui-monospace,Menlo,monospace}body{font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;color:#15181d;background:#fff;margin:0 auto;max-width:1000px;padding:24px 16px}'+
+    'h1{margin:0 0 4px}h2{border-top:3px solid #2f5bd0;padding-top:10px;margin:28px 0 6px}h2 .muted{font-size:13px;font-weight:400}h3{margin:18px 0 4px;color:#1b3a8f}.muted{color:#5c6673}'+
+    'table.sum{border-collapse:collapse;margin:12px 0}table.sum td,table.sum th{border-bottom:1px solid #d9dee2;padding:5px 12px;text-align:left}.bar{display:flex;gap:8px;margin:10px 0}button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid #2f5bd0;background:#2f5bd0;color:#fff;cursor:pointer}'+
+    '@media print{.bar{display:none}section.dept{break-before:page}h3{break-after:avoid}.mwtv .ci-two{break-inside:avoid}}</style></head><body>'+
+    '<div class="bar"><button onclick="print()">Print / save as PDF</button></div>'+
+    '<h1>'+esc(activeTenantName())+' · assessment report by department</h1><div class="muted">Thinking Styles, Strengths ('+(N>=34?'all 34 themes':'top 10 themes')+') and PDMMA (current mastery) · generated '+esc(now)+' · Modelware Pilot v'+esc(ver)+'</div>'+
+    '<p class="muted">Named individual results; share only with people who have agreed to their results being shown to colleagues.</p>'+cover+
+    '<div id="rep">'+block('Whole organisation',all,0)+depts.map((d,i)=>block(d,all.filter(p=>p.dept===d),i+1)).join('')+'</div></body></html>');
+  w.document.close();
+  /* the shared visuals' stylesheet travels with the report; every person is drawn on the radars */
+  const st=w.document.createElement('style'); st.textContent=[...document.querySelectorAll('style')].map(x=>x.textContent).filter(t=>t.indexOf('.mwtv')>=0).join('\n'); w.document.head.appendChild(st);
+  w.document.querySelectorAll('.mwtv polygon.pP').forEach(p=>p.classList.remove('off')); w.document.querySelectorAll('.mwtv .mwleg input[data-r]').forEach(cb=>{cb.checked=true;cb.disabled=true;}); }
 /* ======================= TEAM STRENGTHS (Gallup baselines) ======================= */
 const THEME_DOMAIN={"Achiever":"Executing","Arranger":"Executing","Belief":"Executing","Consistency":"Executing","Deliberative":"Executing","Discipline":"Executing","Focus":"Executing","Responsibility":"Executing","Restorative":"Executing","Activator":"Influencing","Command":"Influencing","Communication":"Influencing","Competition":"Influencing","Maximizer":"Influencing","Self-Assurance":"Influencing","Significance":"Influencing","Woo":"Influencing","Adaptability":"Relationship Building","Connectedness":"Relationship Building","Developer":"Relationship Building","Empathy":"Relationship Building","Harmony":"Relationship Building","Includer":"Relationship Building","Individualization":"Relationship Building","Positivity":"Relationship Building","Relator":"Relationship Building","Analytical":"Strategic Thinking","Context":"Strategic Thinking","Futuristic":"Strategic Thinking","Ideation":"Strategic Thinking","Input":"Strategic Thinking","Intellection":"Strategic Thinking","Learner":"Strategic Thinking","Strategic":"Strategic Thinking"};
 const TS_DOMS=['Executing','Influencing','Relationship Building','Strategic Thinking'];
@@ -1941,6 +2006,7 @@ function renderAssessmentsAgg(){
 }
 function renderManager(){
   const rb=ROLEBY();
+  try{ renderMgrProfiles(); }catch(e){ console.error(e); }
   renderAssessmentsAgg();
   const anySelf = ACTIVE.some(l=>Object.values(l.caps).some(o=>o.self!=null));
   document.getElementById('mgrSelfNote').innerHTML = anySelf
@@ -2067,13 +2133,36 @@ const ASSESS_ENGINES=[
   {dir:'Data_And_AI_Literacy/strengths-engine/results', kind:'strengths', flag:'SF'},
   {dir:'Data_And_AI_Literacy/pdmma-viewer/results', kind:'pdmma', flag:'PD'}
 ];
+let PREG=null, PDREQ=null;
+
+/* v3.26.0: Required for a tenant's job-title roles comes from the PDMMA Required levels set in the PDMMA Viewer
+   (Ontology/tenants/<id>/pdmma-required.json: organisation default, per-team override), mapped Knowledge Area oid -> Pilot capability.
+   Only roles with no required capabilities of their own (or previously filled this way) are filled; roles mapped by hand are left alone.
+   Re-applied on every load, so a change in the PDMMA Viewer flows through. */
+async function applyPdmmaRequired(){
+  if(!ghToken()||!PREG) return false;
+  let R; PDREQ=null; try{ const r=await fetch(ghPathUrl(GH.base+'/tenants/'+activeTenantId()+'/pdmma-required.json',true),{headers:ghHeaders(true),cache:'no-store'}); if(!r.ok) return false; R=JSON.parse(await r.text()); PDREQ=R; }catch(e){ return false; }
+  const capByOid={}; (CAP_CATALOG||[]).forEach(c=>{ if(c.oid) capByOid[c.oid]=c.id; });
+  const teamOf={}; (PREG.people||[]).forEach(p=>{ if(p.pilotId) teamOf[p.pilotId]=p.team||''; });
+  const reqFor=(team,oid)=>{ const t=team&&(R.teams||{})[team]; if(t&&t[oid]!=null) return t[oid]; const o=R.organisation||{}; return o[oid]!=null?o[oid]:null; };
+  let n=0;
+  ENTERED.roles.forEach(role=>{
+    if(role.req&&Object.keys(role.req).length&&role.reqSource!=='pdmma-required') return;
+    const teams=[...new Set((ENTERED.people||[]).filter(p=>personRoles(p).includes(role.id)).map(p=>teamOf[p.id]).filter(x=>x!=null))];
+    if(!teams.length) return;
+    const req={}; Object.keys(capByOid).forEach(oid=>{ teams.forEach(t=>{ const v=reqFor(t,oid); if(v!=null&&v>=0){ const c=capByOid[oid]; if(req[c]==null||v>req[c]) req[c]=v; } }); });
+    if(!Object.keys(req).length) return;
+    role.req=req; role.reqSource='pdmma-required'; n++;
+  });
+  return n>0;
+}
 async function syncAssessmentResults(){
   if(!ghToken()) return {ok:false};
   const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
   const byKey={}; (ENTERED.people||[]).forEach(p=>{ if(p.alias)byKey[norm(p.alias)]=p; if(p.email)byKey[norm(p.email)]=p; });
   /* v3.24.0: the tenant's people registry (tenants/<id>/people.json) ties each person's result files and name variants together */
   try{ const rr=await fetch(ghPathUrl(GH.base+'/tenants/'+activeTenantId()+'/people.json',true),{headers:ghHeaders(true),cache:'no-store'});
-    if(rr.ok){ const reg=JSON.parse(await rr.text());
+    if(rr.ok){ const reg=JSON.parse(await rr.text()); PREG=reg;
       (reg.people||[]).forEach(r=>{ const keys=[r.name,r.email,...(r.aliases||[])].map(norm).filter(Boolean);
         const p=(ENTERED.people||[]).find(x=>(r.pilotId&&x.id===r.pilotId))||keys.map(k=>byKey[k]).find(Boolean); if(!p) return;
         keys.forEach(k=>{ byKey[k]=p; });
@@ -2101,7 +2190,7 @@ async function syncAssessmentResults(){
         Object.keys(byOid).forEach(oid=>{ const v=byOid[oid],c={}; v.forEach(n=>c[n]=(c[n]||0)+1); const A=+Object.keys(c).sort((a,b)=>c[b]-c[a]||b-a)[0];
           const hit=(CAP_CATALOG||[]).find(x=>x.oid===oid);
           if(hit){ byCap[hit.id]={A,R:-1,D:-1}; } else { pdUnmatched.push(oid); } });
-        person.pdmma={byCap,unmatched:pdUnmatched}; person.assessments.DMMA='complete'; pd++;
+        person.pdmma={byCap,unmatched:pdUnmatched,ka:Object.fromEntries((res.maturityRollup||[]).filter(k=>k.currentMastery!=null).map(k=>[k.oid,+k.currentMastery]))}; person.assessments.DMMA='complete'; pd++;
         /* PDMMA is the self-assessment → fill the self-reported level (Acquired, 1:1 M-level, conf 3); always sync */
         person.caps=person.caps||{};
         Object.keys(byCap).forEach(cid=>{ const A=byCap[cid].A; if(A!=null&&A>=0){ person.caps[cid]=Object.assign({},person.caps[cid],{self:A,conf:3}); } });
@@ -2119,6 +2208,7 @@ async function ghLoadCohort(silent){
     const d=JSON.parse(await r.text());
     if(d&&d.roles&&d.people){ ENTERED={caps:d.caps||DEFAULT_CAPS.slice(),roles:d.roles,people:d.people,strategy:d.strategy||defaultStrategy()}; rebuildCaps(); persist(); renderCohortEditor(); renderStrategy(); setSource('entered');
       let _sy=null; try{ _sy=await syncAssessmentResults(); }catch(e){}
+      try{ if(await applyPdmmaRequired()&&typeof refreshAll==='function')refreshAll(); }catch(e){}
       if(_sy&&_sy.ok&&(_sy.ts||_sy.sf||_sy.pd)){ persist(); renderCohortEditor(); renderStrategy(); if(typeof refreshAll==='function')refreshAll(); }
       if(!silent){ let _m='Loaded '+activeTenantName()+' from the private repo.'; if(_sy&&_sy.ok&&(_sy.ts||_sy.sf||_sy.pd))_m+=' · synced '+_sy.ts+' Thinking Styles + '+_sy.sf+' Strengths + '+_sy.pd+' PDMMA from the engines (“Save to GitHub” to persist)'; ghMsg(_m,'ok'); } return true; }
     if(!silent) ghMsg('That file has no roles/people.','bad'); return false;

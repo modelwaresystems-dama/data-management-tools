@@ -1,4 +1,4 @@
-/* Modelware team visuals  v1.0.0  (2026-12-04)
+/* Modelware team visuals  v1.1.0  (2026-12-09)
  * ---------------------------------------------------------------------------
  * The cohort / team visuals of the Capability Pilot (dlk-pilot, "11 · Cohort insights"),
  * moved into one file so the Thinking Styles and Strengths team views draw exactly the
@@ -9,6 +9,11 @@
  *   MWTV.strengths(people, N)      people: [{alias, strengths:[{rank,theme,domain}]}], N = 10 or 34
  *       -> domain mix (weighted 35-rank), most-common themes, per-person domain mix,
  *          coverage gaps, team shape radar + heat table with the Omni balanced benchmark
+ *
+ *   MWTV.pdmma(people, kas, opts)  v1.1.0  people: [{alias, ka:{<oid>: currentMastery}}], kas: [{oid, abbr, name}]
+ *       -> the PDMMA Viewer's team visuals: team radar (team mean + per-person overlays, KA codes as axes),
+ *          heat map person x Knowledge Area, strongest-to-weakest bars. opts: {id, named (default true), req: {<oid>: level}}
+ *   MWTV.wire(root)                 hooks up the per-person tick boxes of every radar drawn by MWTV.pdmma
  *
  * Works with each app's own colour tokens (falls back across --muted/--ink-soft/--ink-2 etc.).
  */
@@ -123,5 +128,61 @@
   /* A Top 10 / All switch; onChange(N) is called with 10 or 34 */
   function nSwitch(N, id) { return '<span class="mwtv"><span class="mwtv-sw" id="' + id + '"><button type="button" data-n="10"' + (N < 34 ? ' class="on"' : "") + '>Top 10</button><button type="button" data-n="34"' + (N >= 34 ? ' class="on"' : "") + '>All 34</button></span></span>'; }
 
-  window.MWTV = { version: "1.0.0", thinking, strengths, nSwitch, TSI_C, TSI_NM, SFI_DOMC, TS_DOMC };
+  /* ---------------- PDMMA (same drawing as the PDMMA Viewer's Team view) ---------------- */
+  const PCOL = ["#e4572e", "#17bebb", "#76b041", "#ffc914", "#9c51b6", "#2e86de", "#d81159", "#8f5b3a", "#3d9970", "#f39237", "#5c6bc0", "#c2185b"];
+  const MCOL = { "-1": "#c0c7d0", "0": "#d98b84", "1": "#e0a35c", "2": "#e3c45c", "3": "#b2c76a", "4": "#5fae86", "5": "#2f9e6a" };
+  const mcol = v => v == null ? MCOL["-1"] : MCOL[String(Math.max(0, Math.min(5, Math.floor(v))))];
+  const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  css.textContent += ".mwtv svg.mwr{max-width:100%;height:auto}.mwtv .mwr polygon.grid{fill:none;stroke:" + LINE + "}.mwtv .mwr line.axis{stroke:" + LINE + "}" +
+    ".mwtv .mwr text.sp{fill:" + MUTED + ";font:700 11px " + MONO + "}.mwtv .mwr text.rg{fill:" + MUTED + ";font:9px " + MONO + ";opacity:.8}" +
+    ".mwtv .mwr polygon.pT{fill:color-mix(in srgb," + ACC + " 18%,transparent);stroke:" + ACC + ";stroke-width:2.6;stroke-linejoin:round}" +
+    ".mwtv .mwr polygon.pR{fill:none;stroke:#c0392b;stroke-width:1.8;stroke-dasharray:6 4;stroke-linejoin:round}.mwtv .mwsw.r{border-top:3px dashed #c0392b}" +
+    ".mwtv .mwr polygon.pP{fill:none;stroke-width:1.5;stroke-linejoin:round}.mwtv .mwr polygon.pP.off{display:none}" +
+    ".mwtv .mwrwrap{display:flex;gap:18px;flex-wrap:wrap;align-items:center;justify-content:center}.mwtv .mwleg{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:160px}" +
+    ".mwtv .mwleg label{display:flex;gap:7px;align-items:center;cursor:pointer}.mwtv .mwsw{width:22px;border-top:3px solid " + ACC + "}" +
+    ".mwtv table.mwheat{border-collapse:collapse;font-size:12px}.mwtv table.mwheat th,.mwtv table.mwheat td{padding:4px 3px;text-align:center;white-space:nowrap;border-bottom:1px solid " + LINE + "}" +
+    ".mwtv table.mwheat th{font:700 10px " + MONO + ";color:" + MUTED + "}.mwtv table.mwheat .l{text-align:left}.mwtv table.mwheat td.c{color:#fff;font-weight:700;font-family:" + MONO + ";min-width:30px}" +
+    "@media print{.mwtv .mwr polygon.pP.off{display:none}.mwtv .mwleg label input{display:none}}";
+  function pdRadar(kas, series, W) {
+    const N = kas.length, cx = W / 2, cy = W / 2, R = Math.round(W * .36), ang = i => -Math.PI / 2 + i / N * 2 * Math.PI,
+      pt = (i, v) => [cx + Math.max(0, v || 0) / 5 * R * Math.cos(ang(i)), cy + Math.max(0, v || 0) / 5 * R * Math.sin(ang(i))];
+    let g = ""; for (let r = 1; r <= 5; r++) g += '<polygon class="grid" points="' + kas.map((_, i) => pt(i, r).join(",")).join(" ") + '"/><text class="rg" x="' + (cx + 4) + '" y="' + (pt(0, r)[1] + 3) + '">M' + r + '</text>';
+    kas.forEach((a, i) => { const p = pt(i, 5), ca = Math.cos(ang(i)); g += '<line class="axis" x1="' + cx + '" y1="' + cy + '" x2="' + p[0] + '" y2="' + p[1] + '"/><text class="sp" x="' + (cx + (R + 16) * ca) + '" y="' + (cy + (R + 16) * Math.sin(ang(i)) + 3) + '" text-anchor="' + (Math.abs(ca) < .3 ? "middle" : ca > 0 ? "start" : "end") + '"><title>' + esc(a.name || "") + '</title>' + esc(a.abbr) + '</text>'; });
+    series.forEach(s => { g += '<polygon class="' + s.cls + '" ' + (s.attrs || "") + ' points="' + s.vals.map((v, i) => pt(i, v).join(",")).join(" ") + '"><title>' + esc(s.title || "") + '</title></polygon>'; });
+    return '<svg class="mwr" viewBox="0 0 ' + W + ' ' + W + '" width="' + W + '" height="' + W + '" role="img" aria-label="PDMMA team radar">' + g + '</svg>';
+  }
+  let PDN = 0;
+  function pdmma(people, kas, opts) {
+    opts = opts || {}; const named = opts.named !== false, id = opts.id || ("mwpd" + (++PDN));
+    const ok = people.filter(p => p.ka && kas.some(k => p.ka[k.oid] != null));
+    const K = kas.filter(k => ok.some(p => p.ka[k.oid] != null));
+    if (!ok.length || K.length < 3) return '<div class="mwtv"><div class="mwtv-muted">No PDMMA results in this selection.</div></div>';
+    const tm = K.map(k => mean(ok.map(p => p.ka[k.oid]).filter(v => v != null)));
+    const series = named ? ok.map((p, j) => ({ cls: "pP off", attrs: 'data-r="' + j + '" style="stroke:' + PCOL[j % PCOL.length] + '"', title: p.alias, vals: K.map(k => p.ka[k.oid]) })) : [];
+    series.push({ cls: "pT", title: "Team mean", vals: tm });
+    const rq = opts.req ? K.map(k => opts.req[k.oid] != null ? +opts.req[k.oid] : null) : null, hasR = rq && rq.every(v => v != null);
+    if (hasR) series.push({ cls: "pR", title: "Required", vals: rq });
+    const leg = '<div class="mwleg"><div style="display:flex;gap:7px;align-items:center"><span class="mwsw"></span><b>Team mean</b> (current)</div>' + (hasR ? '<div style="display:flex;gap:7px;align-items:center"><span class="mwsw r"></span><b>Required</b></div>' : "") +
+      (named ? ok.map((p, j) => '<label><input type="checkbox" data-r="' + j + '"><span class="mwsw" style="border-color:' + PCOL[j % PCOL.length] + '"></span>' + esc(p.alias) + '</label>').join("") : "") +
+      '<div class="mwtv-muted">Centre = M0, rim = M5. ' + (named ? "Tick a name to overlay that person. " : "") + 'Hover a code for the Knowledge Area name.</div></div>';
+    const all = ok.flatMap(p => K.map(k => p.ka[k.oid]).filter(v => v != null));
+    let heat = "";
+    if (named) {
+      heat = '<div style="overflow-x:auto"><table class="mwheat"><thead><tr><th class="l">Person</th>' + K.map(k => '<th title="' + esc(k.name || "") + '">' + esc(k.abbr) + '</th>').join("") + '<th>Mean</th></tr></thead><tbody>' +
+        ok.map(p => { const v = K.map(k => p.ka[k.oid]), m = mean(v.filter(x => x != null)); return '<tr><td class="l">' + esc(p.alias) + '</td>' + v.map(x => x == null ? '<td>—</td>' : '<td class="c" style="background:' + mcol(x) + '">' + x.toFixed(1) + '</td>').join("") + '<td class="c" style="background:' + mcol(m) + '">' + (m == null ? "—" : m.toFixed(1)) + '</td></tr>'; }).join("") +
+        '<tr><td class="l"><b>Team mean</b></td>' + tm.map(m => '<td class="c" style="background:' + mcol(m) + '">' + m.toFixed(1) + '</td>').join("") + '<td class="c" style="background:' + mcol(mean(all)) + '">' + mean(all).toFixed(1) + '</td></tr></tbody></table></div>';
+    }
+    const order = K.map((k, i) => ({ k, m: tm[i] })).sort((a, b) => b.m - a.m);
+    const bars = order.map(x => ciBar(x.k.abbr + " · " + (x.k.name || ""), x.m, 5, mcol(x.m), "M" + x.m.toFixed(1))).join("");
+    return '<div class="mwtv" id="' + id + '"><div class="mwtv-muted" style="margin-bottom:6px">' + ok.length + ' ' + (ok.length === 1 ? "person" : "people") + ' with a PDMMA · team mean M' + mean(all).toFixed(1) + '</div>' +
+      '<div class="ci-fld">Team profile across the Knowledge Areas</div><div class="mwrwrap">' + pdRadar(K, series, 420) + leg + '</div>' +
+      (heat ? '<div class="ci-fld" style="margin-top:14px">Current mastery by person and Knowledge Area</div>' + heat : "") +
+      '<div class="ci-fld" style="margin-top:14px">Where the team is strongest and weakest (team mean)</div>' + bars + '</div>';
+  }
+  function wire(root) {
+    (root || document).querySelectorAll(".mwtv .mwleg input[data-r]").forEach(cb => cb.onchange = () => {
+      const w = cb.closest(".mwtv"); const p = w && w.querySelector('polygon.pP[data-r="' + cb.dataset.r + '"]'); if (p) p.classList.toggle("off", !cb.checked); });
+  }
+
+  window.MWTV = { version: "1.1.0", thinking, strengths, pdmma, wire, nSwitch, TSI_C, TSI_NM, SFI_DOMC, TS_DOMC };
 })();

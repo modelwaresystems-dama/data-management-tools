@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.14.1">
+<meta name="version" content="2.14.2">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -375,6 +375,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
   <button class="t back" id="btnBack" title="Back to the inventory">← Inventory</button>
   <div class="mapname" id="mapname"></div>
   <div class="badge" id="prov"></div>
+  <button class="badge" id="repoSaveState" style="cursor:pointer" title=""></button>
   <button class="t on" id="btnTaxo" title="Hide the taxonomy drill-down bar">Taxonomy ▾</button>
   <div class="tools" id="mapTools">
     <select class="t sel" id="depth" title="How much detail to show">
@@ -876,7 +877,7 @@ function resetSiblingOrder(id){
 }
 let curSaveTimer = null;
 function curationChanged(){
-  syncView();
+  markUnsaved(); syncView();
   if(repoCfg.token && repoReady()){ clearTimeout(curSaveTimer); curSaveTimer = setTimeout(() => saveViewToRepo(true), 1500); }
 }
 function layout(){
@@ -1428,9 +1429,53 @@ function facetLine(c){
   return bits.length ? `<div class="rv-facets">${escapeHtml(bits.join(" · "))}</div>` : "";
 }
 function autoGrow(el){ el.style.height = "auto"; el.style.height = (el.scrollHeight + 2) + "px"; }
-let rvSaveTimer = null;
+let rvSaveTimer = null, keptLocal = [];
+/* 2.14.2: a visible save state. view.unsaved_since marks changes not yet in the repo (kept in this browser);
+   view.save_error holds the last failure. Neither is written to the repo. */
+/* edits made before 2.14.2 carry no unsaved_since: an answer or direction note newer than the last repo save counts too */
+function localEditsAt(v){
+  let t = v.unsaved_since || "";
+  const base = String(v.updated_at || "");
+  for(const k in (v.comments || {})) for(const c of v.comments[k]) if(c.updated_at && String(c.updated_at) > base && String(c.updated_at) > t) t = c.updated_at;
+  return t;
+}
+/* the author's own work on a view: every answer and direction note, as one comparable string */
+function authorSig(v){
+  const out = [];
+  for(const k of Object.keys(v.comments || {}).sort()) for(const c of v.comments[k])
+    if(c.response || c.direction) out.push(c.id + "|" + JSON.stringify(c.response || null) + "|" + JSON.stringify(c.direction || null));
+  return out.sort().join("\n");
+}
+/* 2.14.2: on opening a map, compare this browser's answers and direction notes with the repo copy; any that never
+   reached the repo (a failed save in an earlier version) are marked unsaved and saved now */
+async function checkRepoCopy(){
+  if(!current || !repoCfg.token || !repoReady() || !view.repo_path) return;
+  const mine = authorSig(view); if(!mine) return;
+  try {
+    const url = "https://api.github.com/repos/" + repoCfg.owner + "/" + repoCfg.repo + "/contents/" +
+      view.repo_path.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(repoCfg.branch) + "&t=" + Date.now();
+    const r = await fetch(url, { cache:"no-store", headers:{ "Accept":"application/vnd.github.raw", "Authorization":"Bearer " + repoCfg.token } });
+    if(!r.ok) return;
+    const theirs = await r.json();
+    if(authorSig(theirs) === mine) return;
+    if(!view.unsaved_since) view.unsaved_since = new Date().toISOString();
+    syncView(); saveState(); saveViewToRepo(true);
+  } catch(e){ console.warn("repo copy check failed", e); }
+}
+function markUnsaved(){ if(!view.unsaved_since) view.unsaved_since = new Date().toISOString(); }
+function saveState(mode){
+  const el = $("repoSaveState"); if(!el) return;
+  if(!current || !view){ el.textContent = ""; return; }
+  if(mode === "saving"){ el.textContent = "Saving to repository…"; el.className = "badge quiet"; el.title = ""; return; }
+  if(view.save_error){ el.textContent = "Not saved to repository: click to retry"; el.className = "badge warn";
+    el.title = "Last error: " + view.save_error + ". Your changes are kept in this browser until a save succeeds."; return; }
+  if(view.unsaved_since){ el.textContent = "Changes not yet in repository: click to save"; el.className = "badge warn";
+    el.title = "Changed " + new Date(view.unsaved_since).toLocaleString() + ". Kept in this browser until saved."; return; }
+  el.textContent = view.updated_at ? "Saved to repository " + new Date(view.updated_at).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}) : "";
+  el.className = "badge quiet"; el.title = view.repo_path || "";
+}
 function reviewChanged(id){
-  syncView(); detectTags(); render(); chips(); select(id);
+  markUnsaved(); syncView(); detectTags(); render(); chips(); select(id);
   if(repoCfg.token){ clearTimeout(rvSaveTimer); rvSaveTimer = setTimeout(() => saveViewToRepo(true), 1500); }
   else toast("Saved in this browser. Connect the repository to save the overlay there.");
 }
@@ -1443,10 +1488,17 @@ async function saveViewToRepo(quiet){
   view.repo_path = viewRepoPath();
   view.updated_at = new Date().toISOString();
   try {
-    await ghPut(view.repo_path, view, "Mind map overlay: " + (data.map.title || view.map_id) + " (Mind Map Workbench v" + BUILD + ")");
-    syncView();
+    const since = view.unsaved_since; const out = clone(view); delete out.unsaved_since; delete out.save_error;
+    saveState("saving");
+    await ghPut(view.repo_path, out, "Mind map overlay: " + (data.map.title || view.map_id) + " (Mind Map Workbench v" + BUILD + ")");
+    if(view.unsaved_since === since){ delete view.unsaved_since; } delete view.save_error;
+    syncView(); saveState();
     toast((quiet ? "Saved to " : "Overlay saved to ") + repoCfg.repo + "/" + view.repo_path);
-  } catch(err){ toast("Could not save the overlay: " + err.message); }
+  } catch(err){
+    view.save_error = err.message + " (" + new Date().toLocaleTimeString() + ")"; syncView(); saveState();
+    toast("Could not save the overlay: " + err.message);
+    console.error("Mind map overlay save failed", view.repo_path, err);
+  }
 }
 
 /* ============ reviewer scorecards (2.13.0) ============
@@ -1986,6 +2038,12 @@ function addMap(j, origin){
 function addView(v){
   const e = library.find(x => x.key === v.map_id);
   if(!e) return { ok:false, why:"no map with id " + v.map_id };
+  /* 2.14.2: never let a repo copy overwrite changes made in this browser that have not reached the repo yet */
+  if(e.view && ((localEditsAt(e.view) && String(localEditsAt(e.view)) > String(v.updated_at || "")) ||
+                (authorSig(e.view) && authorSig(e.view) !== authorSig(v) && String(e.view.updated_at || "") >= String(v.updated_at || "")))){
+    if(!e.view.unsaved_since) e.view.unsaved_since = new Date().toISOString();
+    keptLocal.push(e.title || v.map_id); return { ok:true, kept:true };
+  }
   e.view = v; return { ok:true };
 }
 function blankView(id){
@@ -3106,7 +3164,7 @@ function openCards(e){
 /* ============ view switching ============ */
 function showInventory(){
   document.body.className = "view-inventory";
-  current = null; $("panel").classList.remove("open");
+  current = null; $("panel").classList.remove("open"); saveState();
   renderInventory();
 }
 function openMap(e, vi){
@@ -3133,6 +3191,11 @@ function openMap(e, vi){
   const dsel = $("depth"), deepest = deepestLevel();
   [...dsel.options].forEach(o => { if(o.value !== "all") o.hidden = +o.value > deepest; });
   dsel.value = (view.collapsed||[]).length ? dsel.value : "all";
+  { const le = localEditsAt(view); if(le && !view.unsaved_since) view.unsaved_since = le; }
+  saveState();
+  /* 2.14.2: changes left in this browser by a failed save go to the repo as soon as the map opens */
+  if(view.unsaved_since && repoCfg.token && repoReady()) setTimeout(() => saveViewToRepo(true), 800);
+  else setTimeout(checkRepoCopy, 800);
 }
 function bootMap(){
   const lo = $("layoutOrder"); if(lo) lo.value = layoutMode();
@@ -3326,6 +3389,7 @@ async function loadFromGitHub(full){
     for(const mf of manifests) applyManifest(mf);
     for(const e of library) e.summary = null;
     persist(); persistSeen(); renderInventory();
+    if(keptLocal.length){ setTimeout(() => toast("Kept your changes not yet saved to the repository on: " + keptLocal.join(", ") + ". Open the map to save them."), 2500); keptLocal = []; }
     const head = n + " item" + (n===1?"":"s") + (incremental ? " added/updated" : " loaded") +
           " from " + repoCfg.owner + "/" + repoCfg.repo;
     toast(head + (incremental && skipped ? " · " + skipped + " unchanged" : "") +
@@ -3830,6 +3894,7 @@ document.addEventListener("DOMContentLoaded", () => {
     reviewChanged(selected);
   };
   $("pRevSave").onclick = () => saveViewToRepo(false);
+  $("repoSaveState").onclick = () => { if(current) saveViewToRepo(false); };
   $("pTagSave").onclick = () => {
     if(!selected) return;
     const v = ($("pTagIn").value || "").trim();

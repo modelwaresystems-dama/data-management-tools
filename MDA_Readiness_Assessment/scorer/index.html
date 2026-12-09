@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.5.0">
-<meta name="updated" content="2026-12-09 09:55 SAST">
+<meta name="version" content="1.6.0">
+<meta name="updated" content="2026-12-09 10:40 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -43,6 +43,7 @@ details.org[open]>summary .org-name::before{content:'▾ '}
 details.org>.org-body{padding:0 12px 2px}
 details.org .card{margin-bottom:12px}
 @media print{.orgbar,header .btn,#drop,.card:first-of-type{display:none}}
+.zn{border-left:4px solid var(--brand2)} .zn table td{font-size:12px} .zn .lead{font-size:13px;margin:4px 0 10px} .zn details{margin:6px 0 10px} .zn h4{margin:10px 0 4px;font-size:13px} .znf{font-size:12px;color:var(--muted);margin-top:3px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;margin:8px 0}
 .grid span{font-size:11px;text-align:center;border-radius:5px;padding:3px 0}
 .err{color:var(--bad)}
@@ -79,6 +80,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:v
 </main>
 <footer>Automated first pass: an assessor confirms every result in the console before it is reported. To load results into an assessment, use <b>Import &amp; score</b> in the assessor console. Definitions source: DM Artefact Metamodel (5W1H), the property of Modelware Systems. <span id="engine"></span></footer>
 <script src="scorer.js"></script>
+<script src="znada_supplement.js" onerror="window.ZNADA_SUPPLEMENT=null"></script>
 <script>
 const meta=n=>{const m=document.querySelector('meta[name="'+n+'"]');return m?m.content:'';};
 document.getElementById('appVersion').textContent='v'+meta('version')+' · updated '+meta('updated');
@@ -117,7 +119,7 @@ function render(){
   const mean=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length*10)/10:'-';
   return '<details class="org" data-org="'+esc(o)+'"'+(orgClosed.has(o)?'':' open')+'><summary><span><b class="org-name">'+esc(o)+'</b> <span class="small muted">'+rs.length+' file(s) · '+ds.length+' dataset(s)</span></span>'
    +'<span class="small"><span class="pill Ready">'+n('Ready')+' Ready</span> <span class="pill Ready-with-gaps">'+n('Ready with gaps')+' With gaps</span> <span class="pill Not-ready">'+n('Not ready')+' Not ready</span> · mean '+mean+'%'
-   +(orgFilter?'':' · <a href="#" class="only" data-org="'+esc(o)+'">show only this</a>')+'</span></summary><div class="org-body">'+rs.map(card).join('')+'</div></details>'; });
+   +(orgFilter?'':' · <a href="#" class="only" data-org="'+esc(o)+'">show only this</a>')+'</span></summary><div class="org-body">'+znadaPanel(o,rs)+rs.map(card).join('')+'</div></details>'; });
  const out=document.getElementById('out'); out.innerHTML=groups.join('');
  out.querySelectorAll('details.org').forEach(d=>d.addEventListener('toggle',()=>{ d.open?orgClosed.delete(d.dataset.org):orgClosed.add(d.dataset.org); }));
  out.querySelectorAll('a.only').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); orgFilter=a.dataset.org; orgClosed.delete(orgFilter); render(); window.scrollTo(0,0); });
@@ -129,7 +131,7 @@ function card(r){
    +'<div class="small">'+o.datasets+' dataset(s): <span class="pill Ready">'+o.ready+' Ready</span> <span class="pill Ready-with-gaps">'+o.ready_with_gaps+' With gaps</span> <span class="pill Not-ready">'+o.not_ready+' Not ready</span> · mean '+(o.mean_score_pct??'-')+'%</div></div>';
   h+='<table><thead><tr><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th title="Option B minimum acceptance standard: every mandatory intake check must pass">Sample intake gate (Option B)</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
   r.datasets.forEach((d,i)=>{ const s=d.summary;
-   h+='<tr><td>'+esc(d.identifier)+'</td><td><details><summary>'+esc(d.title)+'</summary><div class="grid">'
+   h+='<tr><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+'<details><summary>'+esc(d.title)+'</summary><div class="grid">'
     +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+'">'+q.code+'</span>').join('')
     +'</div><div class="small muted">'+esc(s.reasons)+'</div><ul class="small">'
     +d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').map(q=>'<li><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+'): '+esc([...new Set(q.asks)].join(' '))+'</li>').join('')
@@ -139,6 +141,36 @@ function card(r){
   if(r.mda_checks) h+='<div class="small" style="margin-top:8px"><b>Institution checks:</b> '+r.mda_checks.map(c=>'<span class="pill '+(c.ok?'Met':'Not-met')+'">'+esc(c.check)+'</span>').join(' ')+'</div>';
   return h+'</div>';
 }
+// ---- Z-NADA supplement (v1.6.0): metadata ZamStats publishes on Z-NADA that was not in ZST's submission ----
+const ZN=()=>window.ZNADA_SUPPLEMENT||null;
+const isZST=r=>(MDAScorer.codeFromPath(r.source_path)||MDAScorer.codeFromPath(r._json))==='ZST';
+function znStudyOf(d){ const z=ZN(); if(!z) return null; const k=String(d.title||d.identifier||'').toLowerCase(); const nid=z.fileIndex[k]||z.fileIndex[String(d.identifier||'').toLowerCase()]; return nid?z.studies[nid]:null; }
+function znadaFileLine(r,d){ if(!isZST(r)) return ''; const st=znStudyOf(d); if(!st) return '';
+  const nm=String(d.title||'').toLowerCase().replace(/\.rev$/,''); const f=st.files.find(x=>x.name.toLowerCase()===String(d.title||'').toLowerCase())||st.files.find(x=>x.name.toLowerCase()===nm);
+  return '<div class="znf">Z-NADA: <a href="'+esc(st.url)+'" target="_blank" rel="noopener">'+esc(st.idno)+'</a>'+(f?' · '+esc(f.desc)+' · '+f.cases.toLocaleString()+' cases × '+f.vars.toLocaleString()+' variables':'')+'</div>'; }
+function znadaPanel(org,rs){ const z=ZN(); if(!z||!rs.some(isZST)) return '';
+  const ds=rs.filter(isZST).flatMap(r=>r.datasets||[]); const by={};
+  ds.forEach(d=>{ const st=znStudyOf(d); if(st) (by[st.nid]=by[st.nid]||[]).push(d); });
+  const nids=Object.keys(by); if(!nids.length) return '';
+  const unmatched=ds.filter(d=>!znStudyOf(d)).map(d=>d.title);
+  let h='<div class="card zn"><b>Metadata from Z-NADA not in ZST\'s submission</b> <span class="small muted">supplement v'+esc(z.version)+' · read '+esc(z.read)+' · '+esc(z.source)+'</span>'
+   +'<div class="lead">ZST sent data files only. ZamStats already publishes full DDI metadata for these studies on Z-NADA. It is listed here, by requirement, as evidence for the assessor. The automated scores above do <b>not</b> yet include it.</div>';
+  nids.forEach(nid=>{ const st=z.studies[nid], mine=by[nid];
+    const subm=new Set(mine.map(d=>String(d.title).toLowerCase().replace(/\.rev$/,'')));
+    const notSent=st.files.filter(f=>!subm.has(f.name.toLowerCase().replace(/\.rev$/,''))).map(f=>f.name);
+    const now=code=>{ const c={}; mine.forEach(d=>{ const q=(d.requirements||[]).find(x=>x.code===code); const k=q?q.result:'-'; c[k]=(c[k]||0)+1; }); return Object.entries(c).map(([k,n])=>'<span class="pill '+cls(k==='N/A'?'NA':k)+'">'+esc(k)+' '+n+'/'+mine.length+'</span>').join(' '); };
+    h+='<details><summary>'+esc(st.title)+' <span class="small muted">'+esc(st.idno)+' · '+mine.length+' submitted file(s)</span></summary>'
+     +'<div class="small" style="margin:6px 0"><a href="'+esc(st.url)+'" target="_blank" rel="noopener">Open on Z-NADA</a> · <a href="'+esc(st.url.replace('/catalog/','/metadata/export/'))+'/ddi" target="_blank" rel="noopener">DDI/XML</a>'
+     +(notSent.length?' · On Z-NADA but not submitted: '+esc(notSent.join(', ')):'')+'</div>'
+     +'<table><thead><tr><th>Req.</th><th>Element</th><th>Z-NADA metadata</th><th>DDI element</th><th>Submission scored now</th></tr></thead><tbody>';
+    let last='';
+    st.items.forEach(it=>{ const first=it[0]!==last; last=it[0];
+      h+='<tr><td>'+(first?'<b>'+esc(it[0])+'</b><div class="small muted">'+esc(MDAScorer.TITLES[it[0]]||'')+'</div>':'')+'</td><td>'+esc(it[1])+'</td><td>'+esc(it[3])+'</td><td class="small muted">'+esc(it[2])+'</td><td>'+(first?now(it[0]):'')+'</td></tr>'; });
+    h+='</tbody></table><h4>Files on Z-NADA</h4><table><thead><tr><th>File</th><th>Description</th><th>Cases</th><th>Variables</th><th>Labelled</th><th>With code lists</th><th>Submitted</th></tr></thead><tbody>'
+     +st.files.map(f=>'<tr><td>'+esc(f.name)+'</td><td>'+esc(f.desc)+'</td><td>'+f.cases.toLocaleString()+'</td><td>'+f.vars.toLocaleString()+'</td><td>'+f.labelled.toLocaleString()+'</td><td>'+f.codelists.toLocaleString()+' ('+f.categories.toLocaleString()+' codes)</td><td>'+(notSent.includes(f.name)?'No':'Yes')+'</td></tr>').join('')
+     +'</tbody></table><h4>Related materials on Z-NADA</h4><ul class="small">'+st.related.map(m=>'<li>'+esc(m.cat)+': <a href="'+esc(m.url)+'" target="_blank" rel="noopener">'+esc(m.title)+'</a> ('+esc(m.fmt)+')</li>').join('')+'</ul></details>'; });
+  if(unmatched.length) h+='<div class="small muted">Not matched to a Z-NADA study: '+esc(unmatched.join(', '))+'</div>';
+  return h+'<div class="small muted">Not available on Z-NADA (still to request from ZST): D3 nomination rationale, named owner/steward/custodian (D4, M4), key fields (D7, M2), update frequency (D11, M3), Level 1-4 and overlay flags (M5), retention (M7), hosting (C2), Data Protection Act duties (C1). See ZNADA_to_MDA_Pack_Crosswalk in Claude outputs.</div></div>'; }
 // ---- GitHub: read scored results from the private data repo (MDA-Readiness/scored/), using the console's saved connection ----
 function ghConf(){ let c={owner:'modelwaresystems-dama',repo:'modelware_app_storage',branch:'main',path:'MDA-Readiness/database'};
   try{ c=Object.assign(c,JSON.parse(localStorage.getItem('mdaReadiness.gh')||'{}')); }catch(e){} c.pat=localStorage.getItem('mdaReadiness.ghpat')||''; return c; }

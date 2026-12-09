@@ -1,8 +1,8 @@
-/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.1.0 (adds suggested answers per requirement), read 2026-12-09 from nada.zamstats.gov.zm.
+/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.2.0 (adds suggested answers per requirement; 1.2.0 adds projected scores from the suggested packs), read 2026-12-09 from nada.zamstats.gov.zm.
    Metadata ZamStats publishes on Z-NADA for the studies behind its submitted files, shown on the Scorer page as evidence not in the submission.
    Long texts are trimmed; follow each study link for the full DDI. Built by Claude for Modelware Systems. */
 window.ZNADA_SUPPLEMENT={
-"version": "1.1.0",
+"version": "1.2.0",
 "read": "2026-12-09",
 "source": "Z-NADA (nada.zamstats.gov.zm), DDI Codebook 1.2.2 exports",
 "org": "ZST",
@@ -2276,5 +2276,388 @@ window.ZNADA_SUPPLEMENT={
 "zm_eei_salaries_wages.rev": "33",
 "zm_eei_employment": "33",
 "zm_eei_employment.rev": "33"
+},
+"projected": {
+"zm_eei_decent_work_rrrrr.rev": {
+"score": 67.9,
+"det": "Not ready",
+"met": 15,
+"partial": 8,
+"not_met": 5,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_EEI2023_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:04 SAST",
+"scorer": "1.3.3"
+},
+"zm_eei_employment.rev": {
+"score": 67.9,
+"det": "Not ready",
+"met": 15,
+"partial": 8,
+"not_met": 5,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_EEI2023_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:04 SAST",
+"scorer": "1.3.3"
+},
+"zm_eei_employment": {
+"score": 67.9,
+"det": "Not ready",
+"met": 15,
+"partial": 8,
+"not_met": 5,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_EEI2023_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:04 SAST",
+"scorer": "1.3.3"
+},
+"icts2022_households_dataset": {
+"score": 66.1,
+"det": "Not ready",
+"met": 15,
+"partial": 7,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ICTS2022_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"icts2022_persons_dataset": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ICTS2022_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"business-business_level_21b_anonymised": {
+"score": 64.3,
+"det": "Not ready",
+"met": 14,
+"partial": 8,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_MSME2022_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"msme households-demographics_9_anonymised": {
+"score": 66.1,
+"det": "Not ready",
+"met": 15,
+"partial": 7,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_MSME2022_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"msme households-hh_characteristics_8_wealth_anonymised": {
+"score": 66.1,
+"det": "Not ready",
+"met": 15,
+"partial": 7,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_MSME2022_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"neas_final_main": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_NEAS2023_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"neas_householdroster": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_NEAS2023_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmbr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmcr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmgr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmhr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmir81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmkr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmmr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmnr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmpr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
+},
+"zmsr81fl": {
+"score": 69.6,
+"det": "Not ready",
+"met": 17,
+"partial": 5,
+"not_met": 6,
+"bnm": [
+"D12",
+"C1",
+"C2"
+],
+"bp": [
+"D4",
+"M4"
+],
+"pack": "ZST_ZDHS2024_SUGGESTED_Metadata_Pack_v1.0.0.xlsx",
+"scored": "2026-12-09 11:05 SAST",
+"scorer": "1.3.3"
 }
+},
+"projected_note": "Projected score: the five suggested ZST Metadata Packs (Z-NADA metadata plus the assessor's profile of ZST's files) scored with the unchanged scorer. Items only ZST can give (owners, Level 1-4, retention, hosting, DPA duties, anonymisation manifest) are left blank, so they stay gaps. Not a ZST submission; the actual score is unchanged."
 };

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.16.0">
+<meta name="version" content="2.17.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -331,6 +331,20 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
 .sctile{cursor:pointer}
 .sctile:hover rect:first-child,.sctile:focus rect:first-child{stroke-width:2.2}
 /* 2.15.0 change history */
+#todoModal{position:fixed;inset:0;background:rgba(20,24,31,.45);display:none;z-index:62;align-items:flex-start;justify-content:center;overflow:auto;padding:34px 16px}
+#todoModal.open{display:flex}
+#todoModal .tdbox{background:#fff;border-radius:10px;max-width:980px;width:100%;box-shadow:0 18px 60px rgba(0,0,0,.25);padding:18px 22px 26px;font-size:13px;color:#2E3440}
+#todoModal .tdtop{display:flex;align-items:center;gap:10px}#todoModal .tdtop h2{font-size:18px;margin:0;flex:1}
+#todoModal .tdx{border:0;background:none;font-size:22px;cursor:pointer}
+#todoModal h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;margin:20px 0 6px;color:#5A6270}
+#todoModal .tdsub{color:#6B7280;font-size:12px;margin:2px 0 8px}
+#todoModal .tdcard{border:1px solid #E3E6EA;border-left:4px solid #B45309;border-radius:8px;padding:10px 12px;margin:8px 0}
+#todoModal .tdcard.wait{border-left-color:#9AA1AC}#todoModal .tdcard.apply{border-left-color:#3F7D55}
+#todoModal .tdcard .tdh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+#todoModal .tdcard .tdh b{font-size:13.5px}#todoModal .tdcard .tdw{color:#6B7280;font-size:11.5px}
+#todoModal .tdcard ul{margin:6px 0 6px 18px;padding:0}#todoModal .tdcard li{margin:2px 0}
+#todoModal .tdacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}#todoModal .tdacts button{font-size:12px;padding:4px 10px}
+#todoModal textarea{width:100%;min-height:54px;border:1px solid #D5D9DE;border-radius:6px;padding:7px 9px;font:inherit;font-size:12.5px;margin-top:6px}
 #chModal{position:fixed;inset:0;background:rgba(20,24,31,.45);display:none;z-index:61;align-items:flex-start;justify-content:center;overflow:auto;padding:34px 16px}
 #chModal.open{display:flex}
 #chModal .chbox{background:#fff;border-radius:10px;max-width:1080px;width:100%;box-shadow:0 18px 60px rgba(0,0,0,.25);padding:18px 22px 26px;font-size:13px;color:#2E3440}
@@ -434,6 +448,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
       <option value="balanced">Order: Balanced by size</option>
     </select>
     <button class="t" id="btnScore" title="Fluency, Editorial and Technical scorecards for this review" style="display:none">Scorecards</button>
+    <button class="t" id="btnTodo" title="Only the cards that need your answer now, in one list" style="display:none;background:#B45309;color:#fff;font-weight:600">To do</button>
     <button class="t" id="btnChanges" title="Every change made to fix the review findings: what changed, why, and how the scores moved" style="display:none">Changes</button>
     <button class="t" id="btnExpand" title="Expand everything">Expand all</button>
     <input type="search" id="mapSearch" class="t find" placeholder="Filter nodes…"
@@ -809,13 +824,15 @@ function nodeMatches(n){
   if(keyword && !rawLabel(n).toLowerCase().includes(keyword)) return false;
   return true;
 }
+let forceOpen = null;   /* 2.16.1: while filtering, the path to every hit is unfolded so matches are never hidden */
 function computeKeep(){
+  forceOpen = null;
   if(!filter && !keyword && !facetActive()){ keepSet = null; return; }
-  keepSet = new Set();
+  keepSet = new Set(); forceOpen = new Set();
   const hit = data.nodes.filter(n => n.level >= 1 && nodeMatches(n));
   for(const n of hit){
     let c = n;                                   /* the node and its ancestors */
-    while(c){ keepSet.add(c.id); c = c.parent_id ? byId[c.parent_id] : null; }
+    while(c){ keepSet.add(c.id); if(c !== n) forceOpen.add(c.id); c = c.parent_id ? byId[c.parent_id] : null; }
     (function down(x){ for(const k of (kids[x.id]||[])){ keepSet.add(k.id); down(k); } })(n);
   }
 }
@@ -829,7 +846,7 @@ function branchVisible(b){
   if(!keepSet) return true;
   return keepSet.has(b.id);                      /* B10c: no survivors -> branch goes too */
 }
-function collapsed(n){ return (view.collapsed||[]).includes(n.id); }
+function collapsed(n){ if(forceOpen && forceOpen.has(n.id)) return false; return (view.collapsed||[]).includes(n.id); }
 
 /* ============ layout ============
    Every level extends OUTWARD from the root. A node's children sit in a column
@@ -1037,6 +1054,8 @@ function render(){
   laid.root._scBottom = null;
   drawScoreTiles(laid.root, gn);
   const sb = $("btnScore"); if(sb) sb.style.display = (view.review||{}).project_id ? "" : "none";
+  const tb = $("btnTodo"); if(tb){ const t = todoGroups(); tb.style.display = (t.answer.length + t.apply.length + t.waiting.length) ? "" : "none";
+    tb.textContent = t.answer.length ? "To do · " + t.answer.length : "To do · done"; tb.style.background = t.answer.length ? "#B45309" : "#3F7D55"; }
   const cb = $("btnChanges"); if(cb){ const nch = chList().length; cb.style.display = nch ? "" : "none"; cb.textContent = "Changes · " + nch; }
   applyTransform();
 }
@@ -1394,6 +1413,68 @@ function chHistoryHTML(){
   const list = order.map(k => { const nid = (bySec[k][0] || {}).node_id;
     return `<h4>${nid ? `<a class="go" data-ch-go="${escapeHtml(nid)}">${escapeHtml(k)}</a>` : escapeHtml(k)} · ${bySec[k].length}</h4>` + bySec[k].map(c => chCard(c, false)).join(""); }).join("");
   return (parts || "") + `<h4 style="border:0;margin-top:22px">Every change, by section</h4>` + list;
+}
+/* ============ 2.17.0: "To do" — one flat list of what needs the author now ============
+   needs your answer: open cards with a recommended resolution and no Accept/Reword/Reject yet
+   answered: open cards you have answered (the fix is applied next, then the card closes)
+   waiting on others: open cards marked waiting_on (Board decisions, other chapters, re-renders) */
+function todoGroups(){
+  const seen = new Set(), g = { answer:[], apply:[], waiting:[] };
+  for(const nid in (view.comments || {})){ if(!byId[nid]) continue;
+    for(const c of view.comments[nid]){
+      if(seen.has(c.id) || c.status === "resolved") continue; seen.add(c.id);
+      if(c.waiting_on) g.waiting.push([nid, c]);
+      else if(c.response && c.response.decision) g.apply.push([nid, c]);
+      else if(c.recommendation) g.answer.push([nid, c]);
+    } }
+  const key = x => (byId[x[0]] ? rawLabel(byId[x[0]]) : "") + " " + (x[1].title || "");
+  for(const k in g) g[k].sort((a, b) => key(a).localeCompare(key(b), undefined, { numeric:true }));
+  return g;
+}
+let todoEdit = null;
+function openTodo(){
+  let m = $("todoModal");
+  if(!m){ m = document.createElement("div"); m.id = "todoModal"; document.body.appendChild(m);
+    m.addEventListener("click", ev => { if(ev.target === m) m.classList.remove("open"); }); }
+  const g = todoGroups();
+  const recText = c => { const r = c.recommendation || {}; const t = Array.isArray(r.text) ? r.text : (r.text ? [r.text] : []);
+    return t.length ? "<ul>" + t.map(x => "<li>" + escapeHtml(x) + "</li>").join("") + "</ul>" : ""; };
+  const where = nid => byId[nid] ? escapeHtml(rawLabel(byId[nid])) : "";
+  const card = ([nid, c], kind) => `<div class="tdcard ${kind}">
+      <div class="tdh"><b>${escapeHtml(c.title || c.ref || c.id)}</b><span class="tdw">${where(nid)}</span></div>
+      ${kind === "wait" ? `<div class="tdsub">Waiting on: ${escapeHtml(c.waiting_on)}</div>` : ""}
+      ${kind === "apply" ? `<div class="tdsub">You ${escapeHtml(c.response.decision)} this ${escapeHtml((c.response.at || "").slice(0, 10))}. The fix is applied next, then the card closes.</div>` : ""}
+      ${kind !== "apply" ? recText(c) : ""}
+      ${todoEdit && todoEdit.id === c.id ? `<textarea data-td-text placeholder="${todoEdit.mode === "reworded" ? "Your wording" : "Why you reject it"}"></textarea>
+        <div class="tdacts"><button class="s" data-td-save="${escapeHtml(c.id)}">Save ${todoEdit.mode === "reworded" ? "your wording" : "rejection"}</button><button class="s" data-td-cancel>Cancel</button></div>`
+      : `<div class="tdacts">${kind === "answer" ? `<button class="s" data-td-acc="${escapeHtml(c.id)}">Accept</button><button class="s" data-td-rew="${escapeHtml(c.id)}">Reword</button><button class="s warn" data-td-rej="${escapeHtml(c.id)}">Reject</button>` : ""}
+        <button class="s" data-td-go="${escapeHtml(nid)}">Show on the map</button></div>`}
+    </div>`;
+  m.innerHTML = `<div class="tdbox" role="dialog" aria-modal="true" aria-label="To do">
+    <div class="tdtop"><h2>To do</h2><button class="tdx" title="Close">×</button></div>
+    <div class="tdsub">Only what is still open. Everything else on the map is closed or for information.</div>
+    <h3>Needs your answer · ${g.answer.length}</h3>
+    ${g.answer.length ? g.answer.map(x => card(x, "answer")).join("") : '<div class="tdsub">Nothing. All answered.</div>'}
+    ${g.apply.length ? `<h3>Answered, being applied · ${g.apply.length}</h3>` + g.apply.map(x => card(x, "apply")).join("") : ""}
+    ${g.waiting.length ? `<h3>Waiting on others · ${g.waiting.length}</h3><div class="tdsub">Nothing for you to do here until the item named is settled.</div>` + g.waiting.map(x => card(x, "wait")).join("") : ""}
+  </div>`;
+  m.querySelector(".tdx").onclick = () => m.classList.remove("open");
+  const answer = (cid, resp) => { setResponse(cid, Object.assign({ by: ($("pRevWho") && $("pRevWho").value) || whoAmI() || "Author", at: new Date().toISOString() }, resp));
+    todoEdit = null; markUnsaved(); syncView(); render(); chips();
+    if(repoCfg.token){ clearTimeout(rvSaveTimer); rvSaveTimer = setTimeout(() => saveViewToRepo(true), 1500); }
+    openTodo(); };
+  m.querySelectorAll("[data-td-acc]").forEach(b => b.onclick = () => answer(b.dataset.tdAcc, { decision:"accepted" }));
+  m.querySelectorAll("[data-td-rew]").forEach(b => b.onclick = () => { todoEdit = { id:b.dataset.tdRew, mode:"reworded" }; openTodo(); });
+  m.querySelectorAll("[data-td-rej]").forEach(b => b.onclick = () => { todoEdit = { id:b.dataset.tdRej, mode:"rejected" }; openTodo(); });
+  m.querySelectorAll("[data-td-cancel]").forEach(b => b.onclick = () => { todoEdit = null; openTodo(); });
+  m.querySelectorAll("[data-td-save]").forEach(b => b.onclick = () => {
+    const v = (m.querySelector("[data-td-text]").value || "").trim(); if(!v){ toast("Write your wording or reason first."); return; }
+    answer(b.dataset.tdSave, todoEdit.mode === "reworded" ? { decision:"reworded", text:v } : { decision:"rejected", reason:v }); });
+  m.querySelectorAll("[data-td-go]").forEach(b => b.onclick = () => { m.classList.remove("open"); const nid = b.dataset.tdGo; let c = byId[nid];
+    while(c && c.parent_id){ c = byId[c.parent_id]; if(c) view.collapsed = (view.collapsed || []).filter(x => x !== c.id); }
+    syncView(); select(nid); });
+  const ta = m.querySelector("[data-td-text]"); if(ta){ autoGrow(ta); ta.addEventListener("input", () => autoGrow(ta)); ta.focus(); }
+  m.classList.add("open");
 }
 function openChanges(){
   let m = $("chModal");
@@ -4110,6 +4191,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("depth").onchange = e => { if(e.target.value) applyDepth(e.target.value); };
   $("btnScore").onclick = () => openScorecards();
   $("btnChanges").onclick = () => openChanges();
+  $("btnTodo").onclick = () => openTodo();
   $("btnExpand").onclick = () => { $("depth").value = "all"; applyDepth("all"); };
   $("btnTagMode").onclick = e => {
     tagMode = tagMode === "lifted" ? "inline" : "lifted";

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.10.0">
-<meta name="updated" content="2026-12-09 12:00 SAST">
+<meta name="version" content="1.11.0">
+<meta name="updated" content="2026-12-09 12:30 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -55,6 +55,9 @@ details.org>summary .org-name::before{content:'▸ ';color:var(--muted,#667)}
 details.org[open]>summary .org-name::before{content:'▾ '}
 details.org>.org-body{padding:0 12px 2px}
 details.org .card{margin-bottom:12px}
+td.pk,th.pk{width:26px;text-align:center}
+.pick,.pickfile,.pickorg input{width:16px;height:16px;cursor:pointer;accent-color:#0b5d8a}
+.pickorg{font-weight:400;font-size:12px;margin-right:8px;cursor:pointer}
 @media print{.orgbar,header .btn,#drop,.card:first-of-type{display:none}}
 .zn{border-left:4px solid var(--brand2)} .zn table td{font-size:12px} .zn .lead{font-size:13px;margin:4px 0 10px} .zn details{margin:6px 0 10px} .zn h4{margin:10px 0 4px;font-size:13px} .znf{font-size:12px;color:var(--muted);margin-top:3px} .zs{margin:4px 0 8px;padding:6px 9px;border-radius:7px;border:1px dashed var(--brand2);background:rgba(10,122,176,.06)} .zs .tag{font-size:11px;font-weight:700;color:var(--brand2);text-transform:uppercase;letter-spacing:.03em} .zs .still{color:var(--warn);margin-top:3px} .zproj{font-size:11px;margin-top:4px;padding:3px 6px;border:1px dashed var(--brand2);border-radius:6px;color:var(--brand2)} .zrd td{font-size:12px} tr.zdiff td{background:rgba(201,122,0,.10)} .zrdl{margin:2px 0} .zsum{font-size:12px;margin:6px 0;padding:5px 9px;border-radius:7px;background:rgba(10,122,176,.08)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;margin:8px 0}
@@ -87,6 +90,10 @@ footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:v
   <label class="small"><b>Organisation</b> <select id="orgSel"><option value="">All organisations</option></select></label>
   <button class="btn" id="btnExp">Expand all</button>
   <button class="btn" id="btnCol">Collapse all</button>
+  <span style="border-left:1px solid var(--line);height:22px"></span>
+  <button class="btn" id="btnPickAll" title="Tick every dataset shown">Select all shown</button>
+  <button class="btn" id="btnPickNone">Clear selection</button>
+  <button class="btn primary" id="btnSend" disabled title="Add the ticked datasets to the MDA Assessor Console">➡ Send to Assessor Console</button>
   <span class="small muted" id="orgNote"></span>
  </div>
  <div id="out"></div>
@@ -120,6 +127,11 @@ async function handle(files){
 let orgFilter=''; const orgClosed=new Set();
 const orgOf=r=>MDAScorer.institutionOf(r,r._json)||'(institution not named)';
 const visible=()=>results.filter(r=>!orgFilter||orgOf(r)===orgFilter);
+// ---- Send to Assessor Console (v1.11.0): tick datasets, the console picks them up from shared browser storage ----
+const picked=new Set();
+const rkey=r=>r.source_path||r._json||r.file;
+const dkey=(r,i)=>rkey(r)+'#'+i;
+function updSend(){ const b=document.getElementById('btnSend'); const n=picked.size; b.disabled=!n; b.textContent='➡ Send '+(n?n+' ':'')+'to Assessor Console'; }
 function render(){
  const orgs=[...new Set(results.map(orgOf))].sort((a,b)=>a.localeCompare(b));
  if(orgFilter&&!orgs.includes(orgFilter)) orgFilter='';
@@ -132,11 +144,13 @@ function render(){
  const groups=orgs.filter(o=>!orgFilter||o===orgFilter).map(o=>{ const rs=results.filter(r=>orgOf(r)===o), ds=rs.flatMap(r=>r.datasets||[]);
   const n=k=>ds.filter(d=>d.summary&&d.summary.determination===k).length; const sc=ds.map(d=>d.summary&&d.summary.score_pct).filter(v=>v!=null);
   const mean=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length*10)/10:'-';
-  return '<details class="org" data-org="'+esc(o)+'"'+(orgClosed.has(o)?'':' open')+'><summary><span><b class="org-name">'+esc(o)+'</b> <span class="small muted">'+rs.length+' file(s) · '+ds.length+' dataset(s)</span></span>'
+  return '<details class="org" data-org="'+esc(o)+'"'+(orgClosed.has(o)?'':' open')+'><summary><span><label class="pickorg" title="Tick every dataset of this organisation"><input type="checkbox" data-pickorg="'+esc(o)+'"'+(ds.length&&rs.every(r=>(r.datasets||[]).every((d,i)=>picked.has(dkey(r,i))))?' checked':'')+'></label><b class="org-name">'+esc(o)+'</b> <span class="small muted">'+rs.length+' file(s) · '+ds.length+' dataset(s)</span></span>'
    +'<span class="small"><span class="pill Ready">'+n('Ready')+' Ready</span> <span class="pill Ready-with-gaps">'+n('Ready with gaps')+' With gaps</span> <span class="pill Not-ready">'+n('Not ready')+' Not ready</span> · mean '+mean+'%'
    +(orgFilter?'':' · <a href="#" class="only" data-org="'+esc(o)+'">show only this</a>')+'</span></summary><div class="org-body">'+znadaPanel(o,rs)+zrdPanel(o,rs)+rs.map(card).join('')+'</div></details>'; });
  const out=document.getElementById('out'); out.innerHTML=groups.join('');
  out.querySelectorAll('details.org').forEach(d=>d.addEventListener('toggle',()=>{ d.open?orgClosed.delete(d.dataset.org):orgClosed.add(d.dataset.org); }));
+ out.querySelectorAll('label.pickorg').forEach(l=>l.addEventListener('click',e=>e.stopPropagation()));
+ updSend();
  out.querySelectorAll('a.only').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); orgFilter=a.dataset.org; orgClosed.delete(orgFilter); render(); window.scrollTo(0,0); });
 }
 function card(r){
@@ -144,9 +158,9 @@ function card(r){
   const o=r.overall;
   let h='<div class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><div><b>'+esc(MDAScorer.institutionOf(r,r._json)||'(institution not named)')+'</b>'+((!r.mda_name||r.mda_name_source==='folder')&&MDAScorer.institutionOf(r,r._json)?' <span class="small muted" title="The file does not name its institution; taken from its Responses folder">(from folder)</span>':'')+' <span class="small muted">'+esc(r.file)+(r._source?' · from GitHub':'')+' · '+({data_pack:'15-requirement Data Pack',register:"MDA's own register",sample_only:'Data file only, no metadata'}[r.layout]||'MDA Metadata Pack')+' · scored '+esc(MDAScorer.sastStamp(r.scored_at))+'</span></div>'
    +'<div class="small">'+o.datasets+' dataset(s): <span class="pill Ready">'+o.ready+' Ready</span> <span class="pill Ready-with-gaps">'+o.ready_with_gaps+' With gaps</span> <span class="pill Not-ready">'+o.not_ready+' Not ready</span> · mean '+(o.mean_score_pct??'-')+'%</div></div>';
-  h+='<table><thead><tr><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th title="Option B minimum acceptance standard: every mandatory intake check must pass">Sample intake gate (Option B)</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
+  h+='<table><thead><tr><th class="pk"><input type="checkbox" class="pickfile" title="Tick every dataset in this file" data-rk="'+esc(rkey(r))+'"'+(r.datasets.length&&r.datasets.every((d,i)=>picked.has(dkey(r,i)))?' checked':'')+'></th><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th title="Option B minimum acceptance standard: every mandatory intake check must pass">Sample intake gate (Option B)</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
   r.datasets.forEach((d,i)=>{ const s=d.summary;
-   h+='<tr><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+profLine(d)+'<details><summary>'+esc(d.title)+'</summary><div class="grid">'
+   h+='<tr><td class="pk"><input type="checkbox" class="pick" data-k="'+esc(dkey(r,i))+'"'+(picked.has(dkey(r,i))?' checked':'')+'></td><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+profLine(d)+'<details><summary>'+esc(d.title)+'</summary><div class="grid">'
     +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+'">'+q.code+'</span>').join('')
     +'</div><div class="small muted">'+esc(s.reasons)+'</div>'+znSummary(r,d)+'<ul class="small">'
     +d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').map(q=>'<li><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+'): '+esc([...new Set(q.asks)].join(' '))+znSuggest(r,d,q)+'</li>').join('')
@@ -317,6 +331,38 @@ document.getElementById('btnDl').onclick=async()=>{ const X=await loadX(); const
  X.writeFile(MDAScorer.buildScoredWorkbook(X,visible().filter(r=>!r.error)),'MDA_Readiness_SCORED_'+(orgFilter?orgFilter.replace(/.*\((\w+)\).*/,'$1').replace(/[^\w]+/g,'_')+'_':'')+stamp+'.xlsx'); };
 document.getElementById('btnJson').onclick=()=>{ const b=new Blob([JSON.stringify(visible().filter(r=>!r.error),null,2)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='MDA_Readiness_SCORED.json'; a.click(); };
 document.getElementById('orgSel').onchange=e=>{ orgFilter=e.target.value; if(orgFilter) orgClosed.delete(orgFilter); render(); };
+// change handlers for the tick boxes
+document.getElementById('out').addEventListener('change',e=>{ const t=e.target;
+  if(t.classList.contains('pick')){ t.checked?picked.add(t.dataset.k):picked.delete(t.dataset.k); render(); }
+  else if(t.classList.contains('pickfile')){ const r=results.find(x=>rkey(x)===t.dataset.rk); if(r) r.datasets.forEach((d,i)=>t.checked?picked.add(dkey(r,i)):picked.delete(dkey(r,i))); render(); }
+  else if(t.dataset.pickorg!=null){ results.filter(r=>!r.error&&orgOf(r)===t.dataset.pickorg).forEach(r=>r.datasets.forEach((d,i)=>t.checked?picked.add(dkey(r,i)):picked.delete(dkey(r,i)))); render(); } });
+document.getElementById('btnPickAll').onclick=()=>{ visible().filter(r=>!r.error).forEach(r=>r.datasets.forEach((d,i)=>picked.add(dkey(r,i)))); render(); };
+document.getElementById('btnPickNone').onclick=()=>{ picked.clear(); render(); };
+function extrasFor(r,d){ const x={};
+  try{ if(typeof isZST==='function'&&isZST(r)){ const st=znStudyOf(d);
+      if(st&&st.sugg){ const lab={full:'resolves this (suggested answer for the MDA to confirm)',partial:'resolves part of this (suggested answer for the MDA to confirm)',none:'not on Z-NADA'}; const sugg={};
+        d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').forEach(q=>{ const g=st.sugg[q.code]; if(g) sugg[q.code]={label:lab[g[0]]||g[0],text:g[1]?znFill(g[1],r,d,st):'',still:g[2]||''}; });
+        x.znada={idno:st.idno,sugg}; }
+      const p=znProjOf(d); if(p) x.projected={score:p.score,det:p.det,bnm:p.bnm,bp:p.bp,pack:p.pack}; } }catch(e){}
+  return Object.keys(x).length?x:null; }
+function refDataFor(r){ const z=window.ZST_REFERENCE_DATA; if(!z||typeof isZST!=='function'||!isZST(r)) return null;
+  return {version:z.version,master:z.master.length,lists:z.lists.length,codes:z.lists.reduce((a,l)=>a+l[6].length,0),where:'Each data set downloads as CSV from the ZST group on the Scorer page; the full set is ZST_Reference_Data_Sets_v'+z.version+' in Claude outputs.'}; }
+document.getElementById('btnSend').onclick=()=>{ const st=document.getElementById('status'); const runs=[];
+  results.filter(r=>!r.error).forEach(r=>{ const idx=r.datasets.map((d,i)=>i).filter(i=>picked.has(dkey(r,i))); if(!idx.length) return;
+    const run=Object.assign({},r,{mda_name:MDAScorer.institutionOf(r,r._json)||r.mda_name||'',datasets:idx.map(i=>Object.assign({},r.datasets[i],{_extras:extrasFor(r,r.datasets[i])}))});
+    delete run._sheets; const rd=refDataFor(r); if(rd) run._refdata=rd; runs.push(run); });
+  if(!runs.length) return;
+  const payload={at:new Date().toISOString(),from:document.querySelector('meta[name="version"]').content,runs};
+  try{ localStorage.setItem('mdaReadiness.transfer',JSON.stringify(payload)); }
+  catch(e){ st.innerHTML='<span class="err">Too much to send in one go for this browser. Send fewer datasets at a time.</span>'; return; }
+  const n=runs.reduce((a,r)=>a+r.datasets.length,0);
+  st.textContent='Sent '+n+' dataset(s) to the Assessor Console. It opens in its own tab and adds them straight away.';
+  const w=window.open('../index.html#from-scorer','mdaAssessorConsole'); if(!w) st.innerHTML+=' <a href="../index.html#from-scorer" target="mdaAssessorConsole">Open the console</a> (your browser blocked the new tab).';
+  picked.clear(); render(); };
+// deep link from the console: #profile=<file>|<dataset id> opens that data profile
+(async()=>{ const m=location.hash.match(/^#profile=([^|]+)\|?(.*)$/); if(!m) return;
+  try{ const pf=await loadProfile(decodeURIComponent(m[1])); const id=decodeURIComponent(m[2]||''); const ds=pf.datasets.find(x=>String(x.identifier)===id)||pf.datasets[0];
+    profState={pf,ds,q:'',type:'',limit:400}; renderProf(); }catch(e){ document.getElementById('status').innerHTML='<span class="err">'+esc(e.message)+'</span>'; } })();
 document.getElementById('btnExp').onclick=()=>{ orgClosed.clear(); render(); };
 document.getElementById('btnCol').onclick=()=>{ results.forEach(r=>orgClosed.add(orgOf(r))); render(); };
 document.getElementById('btnClear').onclick=()=>{ results=[]; orgFilter=''; orgClosed.clear(); render(); document.getElementById('status').textContent=''; };

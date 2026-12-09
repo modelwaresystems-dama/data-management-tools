@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="3.7.3">
-<meta name="updated" content="2026-12-09 09:25 SAST">
+<meta name="version" content="3.8.0">
+<meta name="updated" content="2026-12-09 12:30 SAST">
 <title>MDA Readiness Assessment</title>
 <meta name="description" content="Assessor console for the MDA Dataset and Metadata Readiness Assessment, Digital Zambia Acceleration Project. Captures D1-D13 and M1-M10 evidence, computes Ready / Ready-with-gaps / Not-ready / Restricted, and scores the Metadata Fitness-for-Purpose Index (MFPI) with seven dimensions, five non-compensable gates and four fitness bands.">
 <style>
@@ -337,7 +337,7 @@ if(!state.inception) state.inception={};
 if(!Array.isArray(state.lessons)) state.lessons=[];
 if(!state.mfpiCfg||typeof state.mfpiCfg!=='object') state.mfpiCfg=defaultMfpiCfg();
 else { const dc=defaultMfpiCfg(); state.mfpiCfg.weights=Object.assign({},dc.weights,state.mfpiCfg.weights||{}); state.mfpiCfg.targets=Object.assign({},dc.targets,state.mfpiCfg.targets||{}); state.mfpiCfg.bands=Object.assign({},dc.bands,state.mfpiCfg.bands||{}); if(typeof state.mfpiCfg.dimFloor!=='number')state.mfpiCfg.dimFloor=dc.dimFloor; if(typeof state.mfpiCfg.gatePass!=='number')state.mfpiCfg.gatePass=dc.gatePass; if(typeof state.mfpiCfg.gateCond!=='number')state.mfpiCfg.gateCond=dc.gateCond; }
-function save(){ try{ state.meta.appVersion=VERSION; localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){} }
+function save(){ try{ state.meta.appVersion=VERSION; localStorage.setItem(LS_KEY, JSON.stringify(state)); return true; }catch(e){ return false; } }
 
 function curMda(){ return state.mdas.find(m=>m.id===state.ui.mda) || null; }
 function curDs(){ const m=curMda(); return m? (m.datasets.find(d=>d.id===state.ui.ds)||null):null; }
@@ -1353,9 +1353,16 @@ function autoScoreCard(d,onQuality){ const a=d.autoScore; if(!a) return '';
    +'<b>Auto-score</b><span class="pill '+detClass(s.determination)+'">'+esc(s.determination||'')+'</span><span>'+esc(s.score_pct)+'%</span>'
    +'<span class="small muted">'+esc(a.file)+' · scored '+esc(a.scoredAt)+' · scorer v'+esc(a.scorerVersion)+' · '+fu.length+' follow-up item(s)</span>'
    +'<button class="btn" data-autodl="1" style="margin-left:auto">Download follow-ups (.xlsx)</button></div>'
-   +sampleLine(a)
+   +sampleLine(a)+extrasLine(a)
    +(onQuality?'<div class="small muted" style="margin-top:4px">Critical gates below are pre-filled from the auto-score (Met = Pass, Partial = Conditional, Not met = Fail) until you set them. The 167 MFPI checks are not ticked automatically: they need the assessor\'s judgement on the evidence. Requirement-level results are on the Assessment tab.</div>':'')
    +'<div class="small muted" style="margin-top:4px">'+esc(s.reasons||'')+' Statuses below were pre-filled from the workbook where you had not set them; the assessor confirms each one.</div></div>'; }
+function extrasLine(a){ let h=''; const p=a.profile, x=a.extras||{}, m=curMda();
+  if(p&&p.summary){ const s=p.summary; h+='<div class="small" style="margin-top:6px">📊 <b>Data profile</b>: '+Number(s.rows).toLocaleString()+' rows × '+s.columns+' columns, '+s.numeric+' numeric, '+s.text+' text, '+s.date+' date, '+s.null_cells_pct+'% NULL cells'
+    +(s.truncated?' · <b style="color:var(--bad)">file cut short: '+Number(s.truncated.readable_rows).toLocaleString()+' of '+Number(s.truncated.declared_rows).toLocaleString()+' rows readable</b>':'')
+    +' · <a href="scorer/index.html#profile='+encodeURIComponent(p.file)+'|'+encodeURIComponent(p.identifier||'')+'" target="_blank" rel="noopener">open the column-by-column profile</a></div>'; }
+  if(x.projected){ const q=x.projected; h+='<div class="small" style="margin-top:4px">Projected if the MDA accepts the Z-NADA metadata: <b>'+esc(q.score)+'% ('+esc(q.det)+')</b>, still blocked by '+esc([].concat(q.bnm||[],(q.bp||[]).map(c=>c+' partial')).join(', ')||'nothing')+'. Z-NADA suggestions are in each requirement\'s evidence note.</div>'; }
+  if(m&&m.refData){ const r=m.refData; h+='<div class="small" style="margin-top:4px">Reference and master data built from this MDA\'s files: '+r.master+' master/reference data sets and '+r.lists+' code lists ('+Number(r.codes).toLocaleString()+' codes), v'+esc(r.version)+'. '+esc(r.where||'')+'</div>'; }
+  return h; }
 function sampleLine(a){ const sc=a.response&&a.response.sample_check;
   if(!sc) return a.layout==='data_pack'?'<div class="small" style="margin-top:4px"><span class="pill Not-ready" style="padding:1px 8px">Sample: none supplied</span></div>':'';
   const c=sc.verdict==='Accept for DQ assessment'?'Ready':sc.verdict==='Escalate to secure mode'?'Ready-with-gaps':'Not-ready';
@@ -1369,8 +1376,14 @@ function scoreFiles(files){ const ov=document.getElementById('scoreOverlay'), bo
         r._sheets=sheets.map(s=>({name:s.name,rows:s.rows.filter(row=>row.some(c=>String(c).trim()!==''))})); _scoreRuns.push(r);
       }catch(e){ _scoreRuns.push({file:f.name,error:e.message||String(e),datasets:[]}); } }
     renderScorePreview(); }).catch(e=>{ body.innerHTML='<p class="small" style="color:var(--bad)">'+esc(e.message)+'</p>'; }); }
-function matchMda(name){ const n=String(name||'').toLowerCase().replace(/[^a-z0-9]/g,''); if(!n) return null;
-  return state.mdas.find(m=>{ const k=m.name.toLowerCase().replace(/[^a-z0-9]/g,''); return k&&(k===n||k.includes(n)||n.includes(k)); })||null; }
+function matchMda(name){ const raw=String(name||''), n=raw.toLowerCase().replace(/[^a-z0-9]/g,''); if(!n) return null;
+  const hit=state.mdas.find(m=>{ const k=m.name.toLowerCase().replace(/[^a-z0-9]/g,''); return k&&(k===n||k.includes(n)||n.includes(k)); }); if(hit) return hit;
+  // "Zambia Revenue Authority (ZRA)" also matches an MDA held as "ZRA" or "Zambia Revenue Authority"
+  const abbr=[...raw.matchAll(/\(([^)]+)\)/g)].flatMap(x=>x[1].split(/[^A-Za-z0-9]+/)).filter(x=>x.length>=2).map(x=>x.toLowerCase());
+  const bare=raw.replace(/\([^)]*\)/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  return state.mdas.find(m=>{ const k=m.name.toLowerCase().replace(/[^a-z0-9]/g,''); const ka=[...m.name.matchAll(/\(([^)]+)\)/g)].flatMap(x=>x[1].split(/[^A-Za-z0-9]+/)).map(x=>x.toLowerCase());
+    const words=m.name.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=2);
+    return (bare&&k&&(k.includes(bare)||bare.includes(k)))||abbr.some(a=>a===k||ka.includes(a)||words.includes(a)); })||null; }
 function renderScorePreview(){ const body=document.getElementById('scoreBody');
   body.innerHTML=_scoreRuns.map((r,i)=>{ if(r.error) return '<div class="card" style="padding:10px"><b>'+esc(r.file)+'</b><div class="small" style="color:var(--bad)">'+esc(r.error)+'</div></div>';
     const hit=matchMda(r.mda_name);
@@ -1383,7 +1396,7 @@ function renderScorePreview(){ const body=document.getElementById('scoreBody');
      +'<label class="small"><input type="checkbox" data-scoreover="'+i+'"> overwrite statuses I set by hand</label>'
      +'<button class="btn-primary" data-scoreapply="'+i+'">Add to console</button><button class="btn" data-scoredl="'+i+'">Download scored workbook</button></div></div>'); }).join('')
    +'<p class="small muted">Automated first pass, same rules as the standalone Scorer. Each requirement becomes Present / Partial / Absent / N/A on the Assessment tab, with the response, what is missing and what to ask the MDA in its evidence note.</p>'; }
-function applyScore(i,mdaId,overwrite){ const r=_scoreRuns[i]; if(!r||r.error||!r.datasets.length) return;
+function applyScore(i,mdaId,overwrite,opt){ opt=opt||{}; const r=_scoreRuns[i]; if(!r||r.error||!r.datasets.length) return;
   let m=mdaId&&mdaId!=='__new'? state.mdas.find(x=>x.id===mdaId):null;
   if(!m){ m={id:uid(),name:r.mda_name||r.file.replace(/\.xlsx?$/i,''),area:'',provisional:false,pack:{},packNotes:{},datasets:[]}; state.mdas.push(m); }
   const stamp=MDAScorer.sastStamp(r.scored_at); let first=null;
@@ -1399,13 +1412,18 @@ function applyScore(i,mdaId,overwrite){ const r=_scoreRuns[i]; if(!r||r.error||!
       const cur=d.reqs[q.code]||{}; if(cur.status&&!cur.auto&&!overwrite) return;
       const ask=(q.result!=='Met'&&q.asks.length)?'\nAsk the MDA: '+[...new Set(q.asks)].join(' '):'';
       const miss=q.missing.filter(x=>!/\(optional\)/.test(x));
+      const zs=sd._extras&&sd._extras.znada&&sd._extras.znada.sugg&&sd._extras.znada.sugg[q.code];
+      const znote=zs?'\nZ-NADA ('+sd._extras.znada.idno+'), '+zs.label+(zs.text?': '+zs.text:'')+(zs.still?'\nStill needed from the MDA: '+zs.still:''):'';
       d.reqs[q.code]=Object.assign({},cur,{status:AUTO2STATUS[q.result]||'',auto:true,
-        evidence:'[Auto-score v'+r.scorer_version+', '+r.file+', '+stamp+'] '+q.result+'.\nResponse: '+(q.response||'(none)').slice(0,1200)+(miss.length?'\nMissing: '+miss.join('; '):'')+ask+(q.notes.length?'\nNote: '+q.notes.join(' '):'')}); });
-    d.autoScore={file:r.file,scoredAt:stamp,scorerVersion:r.scorer_version,layout:r.layout,summary:sd.summary,results,response:sd};
+        evidence:'[Auto-score v'+r.scorer_version+', '+r.file+', '+stamp+'] '+q.result+'.\nResponse: '+(q.response||'(none)').slice(0,1200)+(miss.length?'\nMissing: '+miss.join('; '):'')+ask+(q.notes.length?'\nNote: '+q.notes.join(' '):'')+znote}); });
+    d.autoScore={file:r.file,scoredAt:stamp,scorerVersion:r.scorer_version,layout:r.layout,summary:sd.summary,results,response:sd,sourcePath:r.source_path||'',
+      profile:sd.profile_file?{file:sd.profile_file,summary:sd.profile_summary||null,identifier:sd.identifier}:null,extras:sd._extras||null,transferredAt:opt.transfer?new Date().toISOString():undefined};
     if(r.datasets.length===1&&r._sheets){ const entry={id:uid(),name:r.file,kind:'xlsx',at:new Date().toISOString(),sheets:r._sheets};
       if(JSON.stringify(entry).length<=FILE_CAP){ d.files=(d.files||[]).filter(f=>f.name!==r.file); d.files.push(entry); } }
     autoFillGates(d);
     if(!first) first=d; });
+  if(r._refdata) m.refData=r._refdata;
+  if(opt.transfer){ return {mda:m,datasets:r.datasets.length,first}; }
   state.ui.mda=m.id; state.ui.ds=first?first.id:null; state.ui.tab='assessment'; save(); renderSide(); renderMain();
   const b=document.querySelector('[data-scoreapply="'+i+'"]'); if(b){ b.textContent='Added ✓'; b.disabled=true; }
   if(ghGetPat()){ ghPutScored(r).then(x=>{ if(b) b.textContent='Added ✓ · scored JSON saved to GitHub'; }).catch(e=>{ if(b) b.textContent='Added ✓ · GitHub save failed: '+e.message; }); }
@@ -1481,6 +1499,25 @@ document.getElementById('fileTabs').addEventListener('click',e=>{ const t=e.targ
 document.getElementById('fileIn2').onchange=e=>{ const f=e.target.files[0]; if(f) processUpload(f); e.target.value=''; };
 
 renderSide(); renderMain(); save();
+// ---------- Transfer from the Scorer page (v3.8.0): datasets ticked on the Scorer arrive here through shared browser storage ----------
+const XFER_KEY='mdaReadiness.transfer';
+function receiveTransfer(){ let t; try{ t=JSON.parse(localStorage.getItem(XFER_KEY)||'null'); }catch(e){ t=null; } if(!t||!Array.isArray(t.runs)||!t.runs.length) return;
+  try{ localStorage.removeItem(XFER_KEY); }catch(e){}
+  _scoreRuns=t.runs; const done=[]; let last=null;
+  t.runs.forEach((r,i)=>{ if(r.error||!r.datasets||!r.datasets.length) return; const hit=matchMda(r.mda_name);
+    const res=applyScore(i,hit?hit.id:'__new',false,{transfer:true}); if(res){ done.push({name:res.mda.name,isNew:!hit,file:r.file,n:res.datasets,mda:res.mda.id,ds:res.first&&res.first.id,titles:r.datasets.map(d=>d.title)}); last=res; } });
+  const ok=save(); if(last){ state.ui.mda=last.mda.id; state.ui.ds=last.first?last.first.id:null; state.ui.tab='assessment'; save(); } renderSide(); renderMain();
+  const n=done.reduce((a,x)=>a+x.n,0), mdas=[...new Set(done.map(x=>x.name))];
+  const ov=document.getElementById('scoreOverlay'), body=document.getElementById('scoreBody'); ov.hidden=false;
+  body.innerHTML='<div class="card" style="padding:12px 14px"><b>Received '+n+' dataset(s) from the Scorer</b> <span class="small muted">into '+mdas.length+' MDA(s) · sent '+esc(MDAScorer.sastStamp(t.at))+' by Scorer v'+esc(t.from||'')+'</span>'
+   +(ok?'':'<div class="small" style="color:var(--bad);margin-top:6px">This browser\'s storage is full, so the console could not keep everything. Publish to GitHub now, or send fewer datasets at a time.</div>')
+   +'<table class="small" style="width:100%;border-collapse:collapse;margin-top:8px">'+done.map(x=>'<tr style="border-bottom:1px solid var(--line)"><td style="padding:4px 6px"><b>'+esc(x.name)+'</b>'+(x.isNew?' <span class="pill na" style="padding:0 6px">new MDA</span>':'')+'</td><td style="padding:4px 6px">'+esc(x.file)+'</td><td style="padding:4px 6px">'+esc(x.titles.join(', '))+'</td><td><button class="btn" data-xopen="'+x.mda+'|'+(x.ds||'')+'">Open</button></td></tr>').join('')+'</table>'
+   +'<p class="small muted" style="margin-top:8px">Each requirement is pre-filled from the auto-score (Present / Partial / Absent / N/A) with the evidence, what is missing and what to ask; statuses you had set by hand were kept. Critical gates are pre-filled too. Publish to GitHub when you are happy.</p></div>'; }
+document.getElementById('scoreBody').addEventListener('click',e=>{ const t=e.target.closest('[data-xopen]'); if(!t) return; const [m,d]=t.dataset.xopen.split('|');
+  state.ui.mda=m; state.ui.ds=d||null; state.ui.tab='assessment'; save(); renderSide(); renderMain(); document.getElementById('scoreOverlay').hidden=true; });
+window.addEventListener('storage',e=>{ if(e.key===XFER_KEY&&e.newValue) receiveTransfer(); });
+window.addEventListener('focus',receiveTransfer);
+receiveTransfer();
 </script>
 </body>
 </html>

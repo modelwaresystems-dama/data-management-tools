@@ -75,3 +75,12 @@ Every data file ingested (sample-only files, register and Data Pack sample sheet
 - Damaged files: if an SPSS or Stata file declares more rows than can be read, the profile covers the readable rows and records `truncated`.
 
 Outputs: `<file>__PROFILE.json` beside `__SCORED.json`, a "Data profile" sheet in the scored workbook, and `profile_summary` plus `profile_file` on each dataset in the scored JSON. On the Scorer page (1.9.0), each profiled dataset has a **📊 Data profile** button. It loads the profile from GitHub and lets you search and filter it and download it as CSV.
+
+## Scorer page 1.11.0 and console 3.8.0: send datasets to the Assessor Console
+
+Tick datasets on the Scorer page (one at a time, a whole file, a whole organisation, or "Select all shown") and press **➡ Send to Assessor Console**. The page hands the selection to the console through shared browser storage on the same site, and the console adds it straight away. The console opens in its own tab if it isn't already open, then shows what arrived and where. Each dataset goes to the matching MDA, matched by name or by the abbreviation in brackets; a new MDA is created if there is no match. The console then:
+- pre-fills each requirement (Present / Partial / Absent / N/A) with evidence, what is missing and what to ask, keeping statuses the assessor set by hand;
+- pre-fills the critical gates;
+- shows the data profile summary with a link that opens the full profile on the Scorer page (`#profile=<file>|<dataset>`).
+
+For ZST it also brings each requirement's Z-NADA suggestion into that requirement's evidence note, the projected score, and a note on the reference and master data sets. Nothing is written to GitHub until the assessor presses Publish.

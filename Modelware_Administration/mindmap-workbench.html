@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.17.2">
+<meta name="version" content="2.17.3">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -1343,15 +1343,23 @@ function reviewMarks(g, it){
   const ts = revTagsOf[it.node.id]; if(!ts || !ts.length) return;
   const cs = commentsOf(it.node.id);
   ts.forEach((t, i) => {
-    const n = cs.filter(c => c.tag === t && (reviewFiltering() ? commentPasses(c, t) : c.status !== "resolved")).length;
-    if(reviewFiltering() && !n) return;
+    /* 2.17.3: with a filter on, the mark counts matching cards but is green only if one of them is still open;
+       matching cards that are all closed show grey with a tick, so a closed card never looks like an open flag */
+    const match = reviewFiltering() ? cs.filter(c => c.tag === t && commentPasses(c, t)) : cs.filter(c => c.tag === t && c.status !== "resolved");
+    if(reviewFiltering() && !match.length) return;
+    const n = match.filter(c => c.status !== "resolved").length, nClosed = match.length - n;
     const cx = it.x + it.w - 8 - g.querySelectorAll(".rvmark").length * 19, cy = it.y - 3;
     const m = svgEl("g", { "class":"rvmark" });
     m.appendChild(svgEl("circle", { cx, cy, r:8, fill: n ? reviewColour(t) : "#B8BEC7", stroke:"#fff", "stroke-width":1.5 }));
     const tx = svgEl("text", { x:cx, y:cy + 3.3, "text-anchor":"middle", "font-family":"MMSans, sans-serif",
       "font-size":9, "font-weight":"700", fill:"#fff", "pointer-events":"none" });
     tx.textContent = t.charAt(0) + (n > 1 ? n : (n ? "" : "\u2713"));
-    const tip = svgEl("title", {}); tip.textContent = n ? (t + ": " + n + (reviewFiltering() ? " matching" : " open") + " comment" + (n === 1 ? "" : "s")) : (t + ": all comments here are closed, nothing to do");
+    const tip = svgEl("title", {}); tip.textContent = (n ? (t + ": " + n + (reviewFiltering() ? " matching open" : " open") + " comment" + (n === 1 ? "" : "s"))
+      : (t + ": " + (nClosed ? nClosed + " matching comment" + (nClosed === 1 ? "" : "s") + ", all closed" : "all comments here are closed") + ", nothing to do")) + ". Click to open the card" + (n + nClosed === 1 ? "" : "s") + ".";
+    /* 2.17.3: clicking a mark opens this node's panel showing only that tag's cards */
+    m.style.cursor = "pointer";
+    m.addEventListener("click", ev => { ev.stopPropagation(); rvPanelFor = it.node.id; rvPanelTag = t; select(it.node.id);
+      const first = $("pRev") && $("pRev").querySelector(".rv-card"); if(first) first.scrollIntoView({ block:"start", behavior:"smooth" }); });
     m.appendChild(tx); m.appendChild(tip); g.appendChild(m);
   });
 }
@@ -1527,7 +1535,7 @@ function renderReviewPanel(id){
       ${facetLine(c)}
       ${c.title ? `<div class="rv-title">${escapeHtml(c.title)}</div>` : ""}
       ${origBlock(c)}${rvPart("Why it should change", c.why_change)}
-      ${rvPart("Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
+      ${closedBlock(c)}${rvPart(c.kind === "Your action" ? "What you were asked to do" : c.kind === "Decision needed" ? "Decision" : "Finding", c.text)}${rvPart("Action", c.action)}${rvPart("Done when", c.done_when)}
       ${rvPart("Where in the draft", c.where)}${rvPart("How the other reviews saw it", c.alignment)}${rvPart("Author decision", c.decision)}${rvPart("Source", c.source)}
       ${recBlock(c, i)}${dirBlock(c, i)}
       <div class="rv-acts"><button class="s" data-rv-res="${i}">${c.status === "resolved" ? "Reopen" : "Resolve"}</button>
@@ -1598,6 +1606,15 @@ function origBlock(c){
   const o = c.original || []; if(!o.length) return "";
   return `<div class="rv-part"><b>Original text (draft)</b></div>` + o.map(x =>
     `<div class="rv-orig">${x.where ? `<div class="w">${escapeHtml(x.where)}${x.ref ? " · " + escapeHtml(x.ref) : ""}</div>` : ""}<p>\u201c${escapeHtml(x.text)}\u201d</p></div>`).join("");
+}
+/* 2.17.3: a closed card says so at the top, with the note that closed it; an action card says it carries no fix */
+function closedBlock(c){
+  const last = (c.direction || []).slice(-1)[0];
+  const noFix = !c.recommendation && !c.compliment && (c.kind === "Your action" || c.kind === "Decision needed")
+    ? `<p style="margin:4px 0 0">No problem or fix on this card: it was ${c.kind === "Your action" ? "an action asked of you" : "a decision for you"}, not a review finding.</p>` : "";
+  if(c.status !== "resolved") return noFix ? `<div class="rv-part"><b>Note</b>${noFix}</div>` : "";
+  return `<div class="rv-part" style="background:#E7F3EC;border-radius:6px;padding:6px 8px;opacity:1"><b>Closed${last && last.at ? " " + escapeHtml(String(last.at).slice(0, 10)) : ""}</b>
+    ${last ? `<p style="margin:4px 0 0">${escapeHtml(last.text || "")}</p>` : "<p style=\"margin:4px 0 0\">Nothing left to do.</p>"}${noFix}</div>`;
 }
 function recBlock(c, i){
   const r = c.recommendation;

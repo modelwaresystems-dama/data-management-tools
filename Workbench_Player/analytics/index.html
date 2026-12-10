@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.64.0">
+<meta name="version" content="1.65.0">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -434,7 +434,7 @@ var CORE = (function(){
   // assessments (Pre-Assessment / Post-Assessment) from the ordinary quizzes.
   var PRE_RE  = /\bpre[\s._-]*assessment\b/i;
   var POST_RE = /\bpost[\s._-]*assessment\b/i;
-  function parseMoodleDetail(enrolJson, gradeJson){
+  function parseMoodleDetail(enrolJson, gradeJson, counts){
     var byId={};
     function blank(id,name,username,roles,la){ return { id:id, name:name, username:username||null,
       roles:roles||[], lastaccess:la||0, enrolled:true, grade:null,
@@ -454,6 +454,7 @@ var CORE = (function(){
         if(it.itemtype==="course"){ u.grade = (it.percentageformatted!=null?pctNum(it.percentageformatted):ratio(it.graderaw,it.grademax)); }
         if(it.itemmodule==="quiz"){
           var nm=String(it.itemname||"");
+          if(counts && !counts(nm)) return;   // legacy quiz excluded by the course's quiz list
           var has=(it.graderaw!=null&&it.graderaw!=="");
           var p=has?ratio(it.graderaw,it.grademax):null;
           if(PRE_RE.test(nm)){ if(p!=null) u.pre.push({name:nm,pct:p}); }
@@ -635,8 +636,20 @@ var CORE = (function(){
   // The optional DMBOK knowledge-area "X Fundamentals" quizzes that sit in some course shells.
   // SES time-on-task and persistence use only the course's own quizzes when both kinds exist.
   var DMBOK_FUND_RE=/^(?!.*\bquiz\b).*\bfundamentals\s*$/i;
+  // Per-course list of the quizzes that count (moodle-config.json courseQuizzes.<courseid>):
+  // {"include":[exact quiz names]} and/or {"excludeRe":"regex"}. Legacy quizzes left in a course
+  // shell (course 11 has ~40 "... Old"/"v1") otherwise sit in the Completion denominator.
+  // Pre/Post-Assessments are never affected. No rule => every quiz counts (old behaviour).
+  function quizCounter(rule){
+    if(!rule||typeof rule!=="object") return null;
+    var inc=Array.isArray(rule.include)&&rule.include.length? {} : null, re=null;
+    if(inc) rule.include.forEach(function(n){ inc[String(n).trim().toLowerCase()]=1; });
+    if(rule.excludeRe){ try{ re=new RegExp(rule.excludeRe,"i"); }catch(e){ re=null; } }
+    if(!inc&&!re) return null;
+    return function(name){ var n=String(name||"").trim(); if(PRE_RE.test(n)||POST_RE.test(n)) return true; if(re&&re.test(n)) return false; if(inc) return !!inc[n.toLowerCase()]; return true; };
+  }
   function sesQuizzes(qs){ qs=qs||[]; var own=qs.filter(function(q){ return !DMBOK_FUND_RE.test(String(q.name||"")); }); return (own.length && own.length<qs.length)? own : qs; }
-  return { SES_WEIGHTS:SES_WEIGHTS, SES_WEIGHTS_CURRENT:SES_WEIGHTS_CURRENT, sesFromBreakdown:sesFromBreakdown, DMBOK_FUND_RE:DMBOK_FUND_RE, sesQuizzes:sesQuizzes, num:num, nameKey:nameKey, baseTitle:baseTitle, cohortOf:cohortOf, pct:pct,
+  return { SES_WEIGHTS:SES_WEIGHTS, SES_WEIGHTS_CURRENT:SES_WEIGHTS_CURRENT, sesFromBreakdown:sesFromBreakdown, DMBOK_FUND_RE:DMBOK_FUND_RE, sesQuizzes:sesQuizzes, quizCounter:quizCounter, num:num, nameKey:nameKey, baseTitle:baseTitle, cohortOf:cohortOf, pct:pct,
     normalize:normalize, dedupe:dedupe, preferBest:preferBest, select:select,
     perStudent:perStudent, dropoff:dropoff, quizRuns:quizRuns, cohorts:cohorts, kpis:kpis,
     parseMoodleCourse:parseMoodleCourse, parseMoodleDetail:parseMoodleDetail, pctNum:pctNum,
@@ -732,14 +745,14 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
   async function ghPut(path,obj,sha,msg){ var c=ghCfg(); var body={ message:msg, content:b64e(JSON.stringify(obj,null,2)), branch:c.branch }; if(sha) body.sha=sha; var r=await fetch(ghApiUrl(path),{method:"PUT",headers:ghHdr(),body:JSON.stringify(body)}); if(!r.ok){ var m=""; try{m=(await r.json()).message||"";}catch(e){} throw new Error("PUT "+r.status+" "+m); } return await r.json(); }
   async function loadMoodleConfig(){
     // Read via the Worker /asset (works even before /moodle is deployed); fall back to the GitHub API.
-    function apply(j){ if(!j) return false; if(j.bands){ state.bands=Object.assign({}, state.bands, j.bands); } if(j.ignoredGroups){ state.ignoredGroups=j.ignoredGroups; } if(j.cohortMap){ state.map=j.cohortMap; return true; } return false; }
+    function apply(j){ if(!j) return false; if(j.bands){ state.bands=Object.assign({}, state.bands, j.bands); } if(j.ignoredGroups){ state.ignoredGroups=j.ignoredGroups; } if(j.courseQuizzes){ state.courseQuizzes=j.courseQuizzes; } if(j.cohortMap){ state.map=j.cohortMap; return true; } return false; }
     try{ if(ASSET){ var j=await fetchJSON(ASSET+"?path="+encodeURIComponent(MOODLE_CFG_PATH)); if(apply(j)) return; } }catch(e){}
     try{ var g=await ghGet(DATA_PREFIX+MOODLE_CFG_PATH); if(g.json&&apply(g.json)) return; }catch(e){}
     if(!state.map) state.map={};
   }
   async function saveMoodleConfig(){
     var cur=await ghGet(DATA_PREFIX+MOODLE_CFG_PATH).catch(function(){ return {sha:null}; });
-    await ghPut(DATA_PREFIX+MOODLE_CFG_PATH, { cohortMap:state.map, bands:state.bands, ignoredGroups:state.ignoredGroups||[], updatedAt:new Date().toISOString() }, cur.sha, "Analytics: update Moodle cohort→course/group map + bands");
+    await ghPut(DATA_PREFIX+MOODLE_CFG_PATH, { cohortMap:state.map, bands:state.bands, ignoredGroups:state.ignoredGroups||[], courseQuizzes:state.courseQuizzes||{}, updatedAt:new Date().toISOString() }, cur.sha, "Analytics: update Moodle cohort→course/group map + bands");
   }
   async function saveSnapshot(name, obj){
     if(!hasToken()) return;
@@ -1276,7 +1289,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
     var clampTs = cohortClampTs(cohort); // cohort start date (from the name) minus CLAMP_LEAD_DAYS; null if the name has no date
     var enrol=await fetchJSON(MOODLE+"?fn=enroll&courseid="+encodeURIComponent(courseid));
     var gr=await fetchGrades(courseid, groupid), grades=gr.json;
-    var byId=CORE.parseMoodleDetail(enrol, grades);
+    var qRule=(state.courseQuizzes||{})[String(courseid)]||null, qCount=CORE.quizCounter(qRule);
+    var byId=CORE.parseMoodleDetail(enrol, grades, qCount);
     var memberIds = groupid? groupMemberIdsFromEnrol(enrol, groupid, mapGroupName(entry)||cohort) : null;
     var courseName=cohort, courseCode="", teacher="";
     try{ var cj=await fetchJSON(MOODLE+"?fn=courses"); var list=Array.isArray(cj)?cj:(cj.courses||[]); var cc=list.find(function(c){ return String(c.id)===String(courseid); }); if(cc){ courseName=cc.fullname||cc.displayname||cc.shortname||cohort; courseCode=cc.idnumber||cc.shortname||""; } }catch(e){}
@@ -1302,7 +1316,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       courseName:courseName, courseCode:courseCode, teacher:teacher,
       students:students, enrolledCount:enrolledCount, hasGroup:!!groupid,
       clampTs:clampTs||null, clampSource:(clampTs?'cohort start minus '+CLAMP_LEAD_DAYS+'d':null),
-      gradeErr:gr.err||null, gradeRows:((grades&&grades.usergrades)||[]).length };
+      gradeErr:gr.err||null, gradeRows:((grades&&grades.usergrades)||[]).length,
+      quizRule:(qCount? (qRule.include? "include list ("+qRule.include.length+")" : "excludeRe") : null) };
   }
   async function refreshAll(){
     await load();
@@ -2684,6 +2699,8 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
 
       var quizWrap=await fetchJSON(MOODLE+"?fn=quizzes&courseid="+encodeURIComponent(courseid));
       var quizzes=((quizWrap&&quizWrap.quizzes)||(Array.isArray(quizWrap)?quizWrap:[])||[]).map(function(q){ return {id:q.id, name:q.name, timelimit:CORE.num(q.timelimit), grade:CORE.num(q.grade)||CORE.num(q.sumgrades)||10}; });
+      var _qCount=CORE.quizCounter((state.courseQuizzes||{})[String(courseid)]), _qAll=quizzes.length;
+      if(_qCount) quizzes=quizzes.filter(function(q){ return _qCount(q.name); });
 
       var gradeJson=(await fetchGrades(courseid, groupid)).json;
       var courseGrades={}, assessGrades={}, upliftByUser={}, quizComp={}, quizAvgByUser={};
@@ -2699,6 +2716,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
           var nm=String(it.itemname||"");
           var has=(it.graderaw!=null&&it.graderaw!=="");
           var p=has?(it.percentageformatted!=null?pctNumUI(it.percentageformatted):ratioUI(it.graderaw,it.grademax)):null;
+          if(_qCount && !_qCount(nm)) return;   // legacy quiz excluded by the course's quiz list
           if(CORE.PRE_RE.test(nm) || CORE.POST_RE.test(nm)){ if(p!=null){ if(CORE.PRE_RE.test(nm)) preV=p; else postV=p; } return; }
           // practice quiz (not pre/post): counts toward completion + practice average
           qTot++; if(has && p!=null){ qGr++; qSum+=p; qN++; }
@@ -2767,7 +2785,7 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
         completions_by_user:completions, attempts_by_user_quiz:attempts, live_by_user:liveByUser,
         forum_discussions:discussions, forum_posts_by_discussion:postsByDisc, course_grades:courseGrades, assess_grades:assessGrades, uplift_by_user:upliftByUser, teams_eng:engByUser, quiz_completion:quizComp };
       var _ses=CORE.computeSES(payload);
-      var _meta={ students:students.length, quizzes:quizzes.length, hasForums:hasForums, hasCompletion:(_nSt>0), nStatuses:_nSt, nAttempts:_nAt, nLive:nLive, noEffortData:(_nSt===0&&_nAt===0&&nLive===0), compErr:compErr, attErr:attErr, attemptsMissing:!!(attErr && _nAt===0), sesQuizzes:_sesQ.length, optionalQuizzesExcluded:(quizzes.length-_sesQ.length), forumErr:forumErr, attendErr:attendErr };
+      var _meta={ students:students.length, quizzes:quizzes.length, hasForums:hasForums, hasCompletion:(_nSt>0), nStatuses:_nSt, nAttempts:_nAt, nLive:nLive, noEffortData:(_nSt===0&&_nAt===0&&nLive===0), compErr:compErr, attErr:attErr, attemptsMissing:!!(attErr && _nAt===0), sesQuizzes:_sesQ.length, optionalQuizzesExcluded:(quizzes.length-_sesQ.length), legacyQuizzesExcluded:(_qAll-quizzes.length), forumErr:forumErr, attendErr:attendErr };
       return { ses:_ses, sesMeta:_meta, attendance:_att };
     }catch(e){ throw e; }
   }

@@ -94,3 +94,8 @@ For ZST it also brings each requirement's Z-NADA suggestion into that requiremen
 - **blocking items first**, then the other gaps. Each item says what is missing, what to provide, and what a complete answer covers (the pack's own wording).
 
 For ZST, the report also shows each Z-NADA suggestion and the projected score. The report opens in a new tab, where you can print or save it as PDF, or download it as Word (.doc) or HTML.
+
+## v1.4.1 / scorer.js 1.3.4 (2026-12-11)
+
+- MDA-level checks no longer accept a placeholder as an answer: "To be completed by ...", "complete before submission", "not identified", "Unsigned ..." and TBC-style values now fail the check (seen in the ZDHS 2024 pack, where "Nominated representative" held a to-do note).
+- ZDH folder code added to ENTITY_NAMES (ZDHS 2024 response, Zambia Statistics Agency).

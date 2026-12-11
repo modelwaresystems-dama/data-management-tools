@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.1.1">
+<meta name="version" content="1.2.0">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-11T15:55:00+02:00">
+<meta name="build-time" content="2026-12-11T16:20:00+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A Golden Thread value realisation dashboard for a municipal fleet. Four workspaces trace stakeholders, value streams, capabilities, processes, decisions, AI use cases, data products and platform, with a benefits ledger, CPMAI gate cockpit, readiness scorecards, operating-model RACI and an assurance strip. Data loads from a private repository or a local JSON file.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -152,11 +152,15 @@ const ucOK=u=>!ucF||u===ucF||u==="All";
 function kpiObs(k){return E("KPIObservation").filter(o=>o.kpi===k).sort((a,b)=>String(a.period).localeCompare(b.period))}
 function kpiTgt(k){return E("KPITarget").find(t=>t.kpi===k)}
 function kpiStatus(k){const d=IDX[k],o=kpiObs(k),t=kpiTgt(k);if(!o.length)return["N","Not measured"];const a=o[o.length-1].actual;
-  if(!t||t.target==null||d.direction==="Contextual")return["N","No target"];const T=t.target;
-  if(d.direction==="Lower")return a<=T?["G","On target"]:a<=T*1.1?["A","Near target"]:["R","Off target"];
-  return a>=T?["G","On target"]:a>=T*0.9?["A","Near target"]:["R","Off target"]}
+  if(!t||t.target==null||d.direction==="Contextual")return["N","No target"];const T=t.target,f=tolPct(t)/100;
+  if(d.direction==="Lower")return a<=T?["G","On target"]:a<=T*(1+f)?["A","Near target"]:["R","Off target"];
+  return a>=T?["G","On target"]:a>=T*(1-f)?["A","Near target"]:["R","Off target"]}
+function tolPct(t){return t&&t.tolerancePct!=null?Number(t.tolerancePct):(RAW.rollup&&RAW.rollup.amberDefaultPct!=null?RAW.rollup.amberDefaultPct:10)}
+/* Decision 9: value rolls up use case -> decision & process -> capability -> value stage -> value stream; the Outcome KPI is the one measuring the value stage */
+function stagesOf(u){return walk(u,"up").filter(x=>IDX[x]&&IDX[x]._type==="ValueStage")}
+function outcomeKPIs(u){const st=stagesOf(u);return [...new Set(LINKS.filter(l=>l.verb==="measures"&&st.includes(l.target)).map(l=>l.source))].filter(k=>IDX[k])}
 const worst=arr=>{const o={R:3,A:2,G:1,N:0};let w=["N","Not assessed"];for(const s of arr)if(o[s[0]]>o[w[0]])w=s;return w};
-function valueStatus(u){const ks=E("KPIDefinition").filter(k=>k.useCase===u).map(k=>kpiStatus(k.id)).filter(s=>s[0]!=="N");if(!ks.length)return["N","Value: not measured"];const w=worst(ks);return[w[0],"Value: "+({G:"on target",A:"near target",R:"off target"})[w[0]]]}
+function valueStatus(u){const ok=outcomeKPIs(u);if(!ok.length)return["N","Value: no outcome KPI"];const ks=ok.map(kpiStatus).filter(s=>s[0]!=="N");if(!ks.length)return["N","Value: not measured"];const w=worst(ks);return[w[0],"Value: "+({G:"on target",A:"near target",R:"off target"})[w[0]]]}
 function scorePct(rows){const s=rows.filter(r=>r.score!=null&&r.score!=="");if(!s.length)return null;return Math.round(s.reduce((a,r)=>a+Number(r.score)/5,0)/s.length*100)}
 function band(p){if(p==null)return["N","Not assessed"];const t=RAW.reference.readinessThresholds;for(const [min,lab] of t)if(p>=min)return[p>=80?"G":p>=60?"A":"R",lab];return["R","Not ready"]}
 function readiness(u){const sc=E("ReadinessAssessment").filter(r=>r.useCase===u&&r.kind==="scorecard");const rows=sc.length?sc:E("ReadinessAssessment").filter(r=>r.useCase===u);const p=scorePct(rows);const b=band(p);return[b[0],"Readiness: "+(p==null?"not assessed":p+"%")]}
@@ -194,15 +198,24 @@ const q=(...n)=>n.map(i=>`<div class="q">Q${i}. ${esc(Q[i])}</div>`).join("");
 /* ---------- workspace 1 ---------- */
 function wsValue(){
   const kd=E("KPIDefinition").filter(k=>ucOK(k.useCase));
+  const OUTK=new Set(UCS.flatMap(outcomeKPIs));
   const kr=kd.map(k=>{const o=kpiObs(k.id),t=kpiTgt(k.id),last=o[o.length-1],base=t&&t.baseline!=null?t.baseline:(o.length>1?o[0].actual:null);
     const ch=last&&base!=null&&typeof last.actual==="number"?last.actual-base:null;
-    return`<tr><td>${ent(k.id)}<br>${dcl(last||k)}</td><td>${esc(k.useCase)}</td><td class="n">${fmt(base,k.unit)}</td><td class="n">${fmt(last&&last.actual,k.unit)}</td><td class="n">${fmt(t&&t.target,k.unit)}</td><td class="n">${ch==null?"—":(ch>0?"+":"")+fmt(ch)}</td><td>${spark(k.id)}</td><td>${stc(kpiStatus(k.id))}</td><td>${esc(last?last.evidenceStatus:"No observation")}</td></tr>`});
+    return`<tr><td>${ent(k.id)}<br>${dcl(last||k)}</td><td>${esc(k.useCase)}<br><span class="dc">${OUTK.has(k.id)?"Outcome":"Supporting"}</span></td><td class="n">${fmt(base,k.unit)}</td><td class="n">${fmt(last&&last.actual,k.unit)}</td><td class="n">${fmt(t&&t.target,k.unit)}${t&&t.target!=null?`<br><span class="dc">amber ±${tolPct(t)}%${t.tolerancePct==null?" (default)":""}</span>`:""}</td><td class="n">${ch==null?"—":(ch>0?"+":"")+fmt(ch)}</td><td>${spark(k.id)}</td><td>${stc(kpiStatus(k.id))}</td><td>${esc(last?last.evidenceStatus:"No observation")}</td></tr>`});
   const vp=E("Stakeholder").map(s=>{const vps=LINKS.filter(l=>l.source===s.id&&l.verb==="receives").map(l=>l.target);return vps.map(v=>{const outs=LINKS.filter(l=>l.source===v&&l.verb==="contributes to").map(l=>l.target);return`<tr><td>${ent(s.id)}</td><td>${ent(v)}</td><td>${outs.map(ent).join("<br>")}</td><td>${outs.flatMap(o=>LINKS.filter(l=>l.source===o&&l.verb==="realized through").map(l=>ent(l.target))).join("<br>")}</td></tr>`}).join("")});
-  const vs=E("ValueStream").map(s=>{const st=E("ValueStage").filter(x=>x.valueStream===s.id).sort((a,b)=>a.sequence-b.sequence);return`<div class="card"><div>${ent(s.id)}</div><div style="font-size:13px;margin:4px 0"><b>OMTM:</b> ${esc(s.omtm)} <span class="dc">${esc(s.omtmStatus||"")}</span></div>${st.length?`<ul class="thread">${st.map(x=>`<li>${ent(x.id)}</li>`).join("")}</ul>`:"<div class='dc'>No stages modelled yet</div>"}${s.id==="VS-08"?"<div class='warn'>Named in the data model for U08 but not one of the spec’s seven Value Streams. Open question in the decision register.</div>":""}</div>`}).join("");
+  const vs=E("ValueStream").map(s=>{const st=E("ValueStage").filter(x=>x.valueStream===s.id).sort((a,b)=>a.sequence-b.sequence);return`<div class="card"><div>${ent(s.id)}</div><div style="font-size:13px;margin:4px 0"><b>OMTM:</b> ${esc(s.omtm)} <span class="dc">${esc(s.omtmStatus||"")}</span></div>${st.length?`<ul class="thread">${st.map(x=>`<li>${ent(x.id)}</li>`).join("")}</ul>`:"<div class='dc'>No stages modelled yet</div>"}${s.id==="VS-08"?"<div class='warn'>Eighth stream, kept per decision 8. Its OMTM is a proposal awaiting your approval.</div>":""}</div>`}).join("");
   const jr=E("StakeholderJourney").map(j=>`<div class="card">${ent(j.id)}<div class="dc">${esc(j.persona||"")}</div><ul class="thread">${E("JourneyStep").filter(s=>s.journey===j.id).sort((a,b)=>a.sequence-b.sequence).map(s=>`<li>${esc(s.name)}</li>`).join("")}</ul></div>`).join("");
-  return q(1)+`<h2>What changed against baseline and target</h2>`+table(["KPI","Use case","#Baseline","#Latest","#Target","#Change","Trend","Status","Evidence"],kr)+
+  return q(1)+`<h2>What changed against baseline and target</h2>`+table(["KPI","Use case / role","#Baseline","#Latest","#Target","#Change","Trend","Status","Evidence"],kr)+`<h2>How each use case’s value rolls up</h2><p style="font-size:13px;color:var(--mut)">${esc(RAW.rollup?RAW.rollup.rule:"")}</p>`+rollup()+
   `<h2>Who was promised what</h2>`+table(["Stakeholder","Value proposition","Outcome","Value stream"],vp)+
   `<h2>Value streams and their One Metric That Matters</h2><div class="grid">${vs}</div><h2>Stakeholder journeys</h2><div class="grid">${jr}</div>`}
+
+function rollup(){return UCS.filter(ucOK).map(u=>{const up=walk(u,"up"),of=t=>up.filter(x=>IDX[x]._type===t);
+  const sup=[...new Set(LINKS.filter(l=>l.verb==="measures"&&(of("BusinessDecision").includes(l.target)||of("BusinessProcess").includes(l.target))).map(l=>l.source))];
+  const rows=[["AI use case",ent(u),""],["Decision & process",[...of("BusinessDecision"),...of("BusinessProcess")].map(ent).join("<br>"),sup.map(k=>ent(k)+" "+stc(kpiStatus(k))).join("<br>")||"<span class='dc'>No supporting KPI</span>"],
+    ["Business capability",of("BusinessCapability").map(c=>ent(c)+(IDX[c].currentMaturity!=null?` <span class="dc">maturity ${IDX[c].currentMaturity} of required ${IDX[c].requiredMaturity}</span>`:"")).join("<br>"),""],
+    ["Value stage (outcome)",of("ValueStage").map(ent).join("<br>"),outcomeKPIs(u).map(k=>ent(k)+" "+stc(kpiStatus(k))).join("<br>")||"<span class='dc'>No outcome KPI</span>"],
+    ["Value stream (OMTM)",of("ValueStream").map(v=>ent(v)+`<br><span class="dc">${esc(IDX[v].omtm)}</span>`).join("<br>"),""]];
+  return`<div class="card" style="margin:10px 0"><b>${esc(u)}</b> ${stc(valueStatus(u))}<ul class="thread">${rows.map(r=>`<li><span class="dc">${r[0]}</span><br>${r[1]}${r[2]?`<div style="margin-top:3px">${r[2]}</div>`:""}</li>`).join("")}</ul></div>`}).join("")}
 
 /* ---------- workspace 2 ---------- */
 function wsBusiness(){

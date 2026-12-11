@@ -109,3 +109,8 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 ## Scorer page 1.14.0 (2026-12-11)
 
 - Each dataset row has a "📄 Dataset report" button. One click opens the fix-list report for that dataset only, titled with the dataset name, whatever is ticked. Print it to PDF, or download it as Word (.doc) or HTML. It includes the Z-NADA suggestions and projection for ZST and ZDH.
+
+## Scorer page 1.15.0 / znada_supplement 1.3.1 (2026-12-11)
+
+- Click a requirement tile (D1 to C5) to show only that item in the list below it, with the MDA's response, Provided?, found and missing items, notes and evidence. Click more tiles to add them, click a tile again to remove it, or use "show all issues". Met and N/A items, normally hidden, appear when their tile is clicked.
+- Caveat on C1 for the ZDH projection: the scorer credits C1 because Z-NADA states statistical confidentiality, but Z-NADA has no DPC registration, record of processing, DPIA, DPO or breach procedure. The caveat shows on the page (projection, summary, C1 suggestion) and in the reports.

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.14.0">
-<meta name="updated" content="2026-12-11 06:10 SAST">
+<meta name="version" content="1.15.0">
+<meta name="updated" content="2026-12-11 06:20 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -61,7 +61,11 @@ td.pk,th.pk{width:26px;text-align:center}
 @media print{.orgbar,header .btn,#drop,.card:first-of-type{display:none}}
 .zn{border-left:4px solid var(--brand2)} .zn table td{font-size:12px} .zn .lead{font-size:13px;margin:4px 0 10px} .zn details{margin:6px 0 10px} .zn h4{margin:10px 0 4px;font-size:13px} .znf{font-size:12px;color:var(--muted);margin-top:3px} .zs{margin:4px 0 8px;padding:6px 9px;border-radius:7px;border:1px dashed var(--brand2);background:rgba(10,122,176,.06)} .zs .tag{font-size:11px;font-weight:700;color:var(--brand2);text-transform:uppercase;letter-spacing:.03em} .zs .still{color:var(--warn);margin-top:3px} .zproj{font-size:11px;margin-top:4px;padding:3px 6px;border:1px dashed var(--brand2);border-radius:6px;color:var(--brand2)} .zrd td{font-size:12px} tr.zdiff td{background:rgba(201,122,0,.10)} .zrdl{margin:2px 0} .zsum{font-size:12px;margin:6px 0;padding:5px 9px;border-radius:7px;background:rgba(10,122,176,.08)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;margin:8px 0}
-.grid span{font-size:11px;text-align:center;border-radius:5px;padding:3px 0}
+.grid span{font-size:11px;text-align:center;border-radius:5px;padding:3px 0;cursor:pointer;user-select:none}
+.grid span:hover{box-shadow:0 0 0 1px #0A7AB0}.grid span.on{box-shadow:0 0 0 2px #0B5D8A;font-weight:700}
+ul.iss li.okq,ul.iss li .resp{display:none}ul.iss.filtered li{display:none}ul.iss.filtered li.sel{display:list-item}ul.iss.filtered li.sel .resp{display:block}
+.zcav{margin-top:4px;color:#9a3412;font-size:12px}
+.resp{margin:3px 0 6px;padding:4px 8px;background:#f6f8fa;border-left:3px solid #c9d4de;white-space:pre-wrap}.fnote{margin:2px 0 4px}.fnote a{cursor:pointer}
 .err{color:var(--bad)}
 footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:var(--muted)}
 </style>
@@ -162,15 +166,30 @@ function card(r){
   h+='<table><thead><tr><th class="pk"><input type="checkbox" class="pickfile" title="Tick every dataset in this file" data-rk="'+esc(rkey(r))+'"'+(r.datasets.length&&r.datasets.every((d,i)=>picked.has(dkey(r,i)))?' checked':'')+'></th><th>Ref</th><th>Dataset</th><th>Determination</th><th>Score</th><th title="Option B minimum acceptance standard: every mandatory intake check must pass">Sample intake gate (Option B)</th><th>Blocking gaps</th><th>Flags</th></tr></thead><tbody>';
   r.datasets.forEach((d,i)=>{ const s=d.summary;
    h+='<tr><td class="pk"><input type="checkbox" class="pick" data-k="'+esc(dkey(r,i))+'"'+(picked.has(dkey(r,i))?' checked':'')+'></td><td>'+esc(d.identifier)+'</td><td>'+znadaFileLine(r,d)+profLine(d)+'<div class="small"><button class="btn dsrep" style="white-space:nowrap" data-k="'+esc(dkey(r,i))+'" title="Fix-list report for this dataset only: print to PDF or download for Word">📄 Dataset report</button></div><details><summary>'+esc(d.title)+'</summary><div class="grid">'
-    +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+'">'+q.code+'</span>').join('')
-    +'</div><div class="small muted">'+esc(s.reasons)+'</div>'+znSummary(r,d)+'<ul class="small">'
-    +d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met').map(q=>'<li><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+'): '+esc([...new Set(q.asks)].join(' '))+znSuggest(r,d,q)+'</li>').join('')
+    +d.requirements.map(q=>'<span class="'+cls(q.result==='N/A'?'NA':q.result)+'" data-code="'+q.code+'" tabindex="0" title="'+esc(MDAScorer.TITLES[q.code]+': '+q.result+(q.asks.length?' · '+q.asks.join(' '):''))+' (click to show only this item; click more to add)">'+q.code+'</span>').join('')
+    +'</div><div class="small fnote" hidden></div><div class="small muted">'+esc(s.reasons)+'</div>'+znSummary(r,d)+'<ul class="small iss">'
+    +d.requirements.map(q=>{ const gap=q.result==='Partial'||q.result==='Not met';  // every item is listed; Met/N/A ones show only when their tile is clicked (v1.15.0)
+      return '<li data-code="'+q.code+'"'+(gap?'':' class="okq"')+'><b>'+q.code+'</b> '+esc(MDAScorer.TITLES[q.code])+' ('+q.result+(q.blocking?', blocking':'')+')'+(gap?': '+esc([...new Set(q.asks)].join(' ')):'')+znSuggest(r,d,q)+issDetail(q)+'</li>'; }).join('')
     +'</ul></details></td><td><span class="pill '+cls(s.determination)+'">'+s.determination+'</span>'+znProj(r,d,'det')+'</td><td>'+s.score_pct+'%'+znProj(r,d,'score')+'</td><td class="small">'+(d.sample_check?'<span class="pill '+(d.sample_check.verdict==='Accept for DQ assessment'?'Met':d.sample_check.verdict==='Escalate to secure mode'?'Partial':'Not-met')+'" title="'+esc(d.sample_check.checks.map(c=>(c.na?'– ':c.ok?'✓ ':'✗ ')+(c.gate?c.gate+' ':'')+c.check+(c.mandatory===false?' (advisory)':'')+': '+c.detail).join('\n'))+'">'+esc(d.sample_check.verdict)+'</span><div class="muted">'+esc(d.sample_check.provenance||'')+(d.sample_check.rows!=null?', '+d.sample_check.rows+' row(s)':'')+'</div>'+(d.sample_check.failed_gates&&d.sample_check.failed_gates.length?'<div class="muted">Failed: '+esc(d.sample_check.failed_gates.join(', '))+'</div>':''):(r.layout==='data_pack'?'<span class="pill Not-met">No sample</span>':'<span class="muted">sample is a separate file</span>'))+'</td><td class="small">'
     +esc([].concat(s.blocking_not_met.map(c=>c+' not met'),s.blocking_partial.map(c=>c+' partial')).join(', '))+'</td><td class="small">'+esc(s.flags_on.join(', '))+'</td></tr>'; });
   h+='</tbody></table>';
   if(r.mda_checks) h+='<div class="small" style="margin-top:8px"><b>Institution checks:</b> '+r.mda_checks.map(c=>'<span class="pill '+(c.ok?'Met':'Not-met')+'">'+esc(c.check)+'</span>').join(' ')+'</div>';
   return h+'</div>';
 }
+// ---- Click a requirement tile to filter the issue list below it (v1.15.0) ----
+function issDetail(q){ const parts=[]; const resp=String(q.response||'').trim();
+  if(resp) parts.push('Response: '+(resp.length>900?resp.slice(0,900)+'…':resp));
+  if(q.provided) parts.push('Provided?: '+q.provided); if(q.found&&q.found.length) parts.push('Found: '+q.found.join(', '));
+  if(q.missing&&q.missing.length) parts.push('Missing: '+q.missing.join(', ')); if(q.notes&&q.notes.length) parts.push('Notes: '+q.notes.join(' '));
+  if(q.evidence) parts.push('Evidence: '+(Array.isArray(q.evidence)?q.evidence.join(', '):q.evidence));
+  return parts.length?'<div class="resp">'+esc(parts.join('\n'))+'</div>':''; }
+function issFilter(grid){ const box=grid.parentElement, ul=box.querySelector('ul.iss'), note=box.querySelector('.fnote'); if(!ul) return;
+  const on=[...grid.querySelectorAll('span.on')].map(x=>x.dataset.code);
+  ul.classList.toggle('filtered',on.length>0); ul.querySelectorAll('li').forEach(li=>li.classList.toggle('sel',on.includes(li.dataset.code)));
+  if(note){ note.hidden=!on.length; note.innerHTML=on.length?'Showing only <b>'+esc(on.join(', '))+'</b> · <a class="fclear">show all issues</a>':''; } }
+document.addEventListener('click',e=>{ const t=e.target.closest('.grid span[data-code]'); if(t){ e.preventDefault(); t.classList.toggle('on'); issFilter(t.parentElement); return; }
+  const c=e.target.closest('.fnote a.fclear'); if(c){ e.preventDefault(); const grid=c.closest('details').querySelector('.grid'); grid.querySelectorAll('span.on').forEach(x=>x.classList.remove('on')); issFilter(grid); } });
+document.addEventListener('keydown',e=>{ const t=e.target.closest&&e.target.closest('.grid span[data-code]'); if(t&&(e.key==='Enter'||e.key===' ')){ e.preventDefault(); t.click(); } });
 // ---- Z-NADA supplement (v1.6.0): metadata ZamStats publishes on Z-NADA that was not in ZST's submission ----
 const ZN=()=>window.ZNADA_SUPPLEMENT||null;
 const isZST=r=>['ZST','ZDH'].includes(MDAScorer.codeFromPath(r.source_path)||MDAScorer.codeFromPath(r._json));  // ZDH = ZDHS 2024 pack from ZamStats (v1.13.0)
@@ -238,17 +257,17 @@ function znFill(txt,r,d,st){ const f=znFileOf(st,d)||{};
    .replace(/\{CODELISTS\}/g,n(f.codelists)).replace(/\{CATS\}/g,n(f.categories)).replace(/\{KEYS\}/g,f.keys||'not known').replace(/\{FMT\}/g,fmt); }
 function znSuggest(r,d,q){ if(!isZST(r)) return ''; const st=znStudyOf(d); if(!st||!st.sugg) return ''; const g=st.sugg[q.code]; if(!g) return '';
   const lab={full:'Z-NADA resolves this: suggested answer for ZST to confirm',partial:'Z-NADA resolves part of this: suggested answer for ZST to confirm',none:'Not on Z-NADA'}[g[0]];
-  return '<div class="zs"><div class="tag">'+lab+'</div>'+(g[1]?'<div>'+esc(znFill(g[1],r,d,st))+'</div>':'')+(g[2]?'<div class="still"><b>Still needed from ZST:</b> '+esc(g[2])+'</div>':'')+'</div>'; }
+  return '<div class="zs"><div class="tag">'+lab+'</div>'+(g[1]?'<div>'+esc(znFill(g[1],r,d,st))+'</div>':'')+(g[2]?'<div class="still"><b>Still needed from ZST:</b> '+esc(g[2])+'</div>':'')+(q.code==='C1'&&znProjOf(d)&&znProjOf(d).caveat?'<div class="zcav">⚠ '+esc(znProjOf(d).caveat)+'</div>':'')+'</div>'; }
 function znProjOf(d){ const z=ZN(); if(!z||!z.projected) return null; const ks=[d.title,d.identifier,String(d.identifier||'').split('/').pop()].map(x=>String(x||'').toLowerCase().replace(/\s*\(\d+\)$/,'').replace(/\.(sav|dta|xlsx|csv)$/,''));
   for(const k of ks){ if(z.projected[k]) return z.projected[k]; } return null; }
 function znProj(r,d,part){ if(!isZST(r)) return ''; const p=znProjOf(d); if(!p) return '';
-  const tip='Projected, not the actual score: '+(ZN().projected_note||'')+' Pack: '+p.pack+'. Still blocking: '+[].concat(p.bnm.map(c=>c+' not met'),p.bp.map(c=>c+' partial')).join(', ')+'.';
+  const tip='Projected, not the actual score: '+(ZN().projected_note||'')+' Pack: '+p.pack+'. Still blocking: '+[].concat(p.bnm.map(c=>c+' not met'),p.bp.map(c=>c+' partial')).join(', ')+'.'+(p.caveat?' '+p.caveat:'');
   return part==='det'?'<div class="zproj" title="'+esc(tip)+'">Projected if ZST accepts Z-NADA: <span class="pill '+cls(p.det)+'">'+esc(p.det)+'</span></div>'
-    :'<div class="zproj" title="'+esc(tip)+'">Projected '+p.score+'%<br><span class="muted">'+p.met+' met · '+p.partial+' partial · '+p.not_met+' not met</span></div>'; }
+    :'<div class="zproj" title="'+esc(tip)+'">Projected '+p.score+'%<br><span class="muted">'+p.met+' met · '+p.partial+' partial · '+p.not_met+' not met</span>'+(p.caveat?'<div class="zcav">⚠ C1 caveat: treat C1 as still open (hover for why)</div>':'')+'</div>'; }
 function znSummary(r,d){ if(!isZST(r)) return ''; const st=znStudyOf(d); if(!st||!st.sugg) return '';
   const gaps=d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met'); const c={full:[],partial:[],none:[]};
   gaps.forEach(q=>{ const g=st.sugg[q.code]; if(g) c[g[0]].push(q.code); });
-  return '<div class="zsum"><b>Z-NADA ('+esc(st.idno)+') against these '+gaps.length+' gaps:</b> resolves '+c.full.length+(c.full.length?' ('+c.full.join(', ')+')':'')+', partly resolves '+c.partial.length+', not covered '+c.none.length+(c.none.length?' ('+c.none.join(', ')+')':'')+'. Suggestions below are drafted by the assessor from ZamStats\' public metadata for ZST to confirm; they do not change the score.'+(znProjOf(d)?' <b>Projected if ZST accepts the Z-NADA metadata: '+znProjOf(d).score+'% ('+esc(znProjOf(d).det)+')</b>, still blocked by '+esc([].concat(znProjOf(d).bnm.map(c=>c+' not met'),znProjOf(d).bp.map(c=>c+' partial')).join(', '))+', which only ZST can supply.':'')+'</div>'; }
+  return '<div class="zsum"><b>Z-NADA ('+esc(st.idno)+') against these '+gaps.length+' gaps:</b> resolves '+c.full.length+(c.full.length?' ('+c.full.join(', ')+')':'')+', partly resolves '+c.partial.length+', not covered '+c.none.length+(c.none.length?' ('+c.none.join(', ')+')':'')+'. Suggestions below are drafted by the assessor from ZamStats\' public metadata for ZST to confirm; they do not change the score.'+(znProjOf(d)?' <b>Projected if ZST accepts the Z-NADA metadata: '+znProjOf(d).score+'% ('+esc(znProjOf(d).det)+')</b>, still blocked by '+esc([].concat(znProjOf(d).bnm.map(c=>c+' not met'),znProjOf(d).bp.map(c=>c+' partial')).join(', '))+', which only ZST can supply.'+(znProjOf(d).caveat?' <span class="zcav">⚠ '+esc(znProjOf(d).caveat)+'</span>':''):'')+'</div>'; }
 
 // ---- Data profile (scorer v1.4.0+): per-column statistics written at ingestion as <file>__PROFILE.json beside the scored results ----
 const profCache={};
@@ -374,7 +393,7 @@ function reportScope(){ const vis=visible().filter(r=>!r.error&&r.datasets&&r.da
 function fixItem(r,d,q,blocking){ const T=MDAScorer.TITLES[q.code]||q.code; const miss=(q.missing||[]).filter(x=>!/\(optional\)/.test(x)); const asks=[...new Set(q.asks||[])];
   let zs=''; try{ if(typeof isZST==='function'&&isZST(r)){ const st=znStudyOf(d); const g=st&&st.sugg&&st.sugg[q.code];
     if(g){ const lab={full:'Z-NADA already has this. Suggested answer for you to confirm',partial:'Z-NADA has part of this. Suggested answer for you to confirm',none:'Not on Z-NADA'}[g[0]]||'';
-      zs='<div class="zn"><b>'+esc(lab)+'</b>'+(g[1]?': '+esc(znFill(g[1],r,d,st)):'')+(g[2]?'<div><b>Still needed from you:</b> '+esc(g[2])+'</div>':'')+'</div>'; } } }catch(e){}
+      zs='<div class="zn"><b>'+esc(lab)+'</b>'+(g[1]?': '+esc(znFill(g[1],r,d,st)):'')+(g[2]?'<div><b>Still needed from you:</b> '+esc(g[2])+'</div>':'')+(q.code==='C1'&&znProjOf(d)&&znProjOf(d).caveat?'<div class="warn">'+esc(znProjOf(d).caveat)+'</div>':'')+'</div>'; } } }catch(e){}
   return '<tr'+(blocking?' class="blk"':'')+'><td class="code">'+q.code+'</td><td><b>'+esc(T)+'</b><div class="muted">'+esc(q.result)+(q.obligation?' · '+esc(q.obligation):'')+'</div></td>'
    +'<td>'+(miss.length?'<div><b>Missing:</b> '+esc(miss.join('; '))+'</div>':'')+(asks.length?'<div><b>Please provide:</b> '+esc(asks.join(' '))+'</div>':'')
    +(SEND_TEXT[q.code]?'<div class="muted">What a complete answer covers: '+esc(SEND_TEXT[q.code])+'</div>':'')+((q.notes||[]).filter(x=>!/^No metadata pack received/.test(x)).length?'<div class="muted">Note: '+esc(q.notes.filter(x=>!/^No metadata pack received/.test(x)).join(' '))+'</div>':'')+zs+'</td></tr>'; }
@@ -385,7 +404,7 @@ function datasetReport(r,d,n){ const s=d.summary; const blockCodes=new Set([].co
    +'<div class="kv"><span class="pill '+cls(s.determination)+'">'+esc(s.determination)+'</span> Score <b>'+s.score_pct+'%</b> · '+blk.length+' blocking item(s) · '+oth.length+' other gap(s) · source: '+esc(r.source_path||r.file)+'</div>';
   if(s.reasons) h+='<p class="muted">'+esc(s.reasons)+'</p>';
   if(r.layout==='sample_only') h+='<p class="warn">Only the data file was received for this dataset, without the MDA Metadata Pack. Completing the pack (02 Dataset Metadata) closes most of the items below.</p>';
-  try{ const pj=(typeof isZST==='function'&&isZST(r))?znProjOf(d):null; if(pj) h+='<p class="zn">If you accept the Z-NADA suggestions below, this dataset is projected to score <b>'+pj.score+'% ('+esc(pj.det)+')</b>. Still blocked by: '+esc([].concat(pj.bnm,(pj.bp||[]).map(c=>c+' partial')).join(', ')||'nothing')+'.</p>'; }catch(e){}
+  try{ const pj=(typeof isZST==='function'&&isZST(r))?znProjOf(d):null; if(pj) h+='<p class="zn">If you accept the Z-NADA suggestions below, this dataset is projected to score <b>'+pj.score+'% ('+esc(pj.det)+')</b>. Still blocked by: '+esc([].concat(pj.bnm,(pj.bp||[]).map(c=>c+' partial')).join(', ')||'nothing')+'.'+(pj.caveat?'</p><p class="warn"><b>'+esc(pj.caveat.split(':')[0])+':</b>'+esc(pj.caveat.slice(pj.caveat.indexOf(':')+1))+'</p>':'</p>'); }catch(e){}
   if(p&&p.truncated) h+='<p class="warn">⚠ The data file is cut short: '+Number(p.truncated.readable_rows).toLocaleString()+' of '+Number(p.truncated.declared_rows).toLocaleString()+' rows can be read. Please send a complete copy.</p>';
   if(sc&&sc.verdict!=='Accept for DQ assessment'){ const f=(sc.checks||[]).filter(c=>!c.ok&&!c.na&&c.mandatory!==false);
     h+='<div class="sample"><b>Representative sample (D12): '+esc(sc.verdict)+'.</b> '+esc(sc.provenance||'')+(sc.rows!=null?', '+sc.rows+' row(s)':'')

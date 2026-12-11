@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="4.2.0">
+<meta name="version" content="4.2.1">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-11T17:40:00+02:00">
+<meta name="build-time" content="2026-12-11T17:58:00+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A visual Golden Thread value realisation dashboard for a municipal fleet. Filters sit at the top; workspaces show indicator tiles, gauges, flows, heat maps and gate tracks; any tile drills into an entity page with value, execution and readiness panels and trace up, down and across navigation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -199,7 +199,7 @@ main{padding:4px max(2.5vw,12px) 40px;max-width:1500px;margin:0 auto}
 .pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}.pc{text-align:left;border:1px solid var(--line);background:var(--tile);border-radius:12px;padding:10px;cursor:pointer;display:flex;flex-direction:column;gap:3px}.pc:hover{border-color:var(--gold)}.pv{font-size:13px;font-weight:600}
 .vm{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(140px,1.6fr) 100px 130px;grid-template-areas:"n b v s" "p p p p";gap:6px 10px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:var(--tile);border-radius:10px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font-size:13px}.vm small{color:var(--mut)}.vm .pipe{grid-area:p;margin:0}
 @media(max-width:800px){.vm{grid-template-columns:minmax(0,1fr) 100px;grid-template-areas:"n n" "b v" "s s" "p p"}}
-.trend{width:100%;height:auto;max-height:260px}
+.trend{width:100%;height:auto;max-height:300px}
 .lens{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}.lens button{border:1px solid var(--line);background:var(--tile);border-radius:99px;padding:5px 11px;cursor:pointer;font-size:12.5px;min-height:34px}.lens button.on{background:var(--ink);color:var(--tile);border-color:var(--ink)}
 .capm{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}.capt{display:flex;flex-direction:column;gap:3px;text-align:left;border:0;border-radius:12px;padding:12px;cursor:pointer;background:color-mix(in srgb,var(--n) 18%,var(--tile))}.capt small{color:var(--mut)}
 .capt.G{background:var(--qg)}.capt.A{background:var(--qa)}.capt.R{background:var(--qr)}.capt.B{background:color-mix(in srgb,var(--b) 18%,var(--tile))}.capt .big{font-size:22px;margin-top:4px}
@@ -530,16 +530,25 @@ function d1(){const OK=OUTKS();
   const reg=gaps.length?`<div class="xt">${gaps.map(g=>{const [o,a]=actionFor(g.k);return`<button class="xr g3" data-sel="${esc(g.k)}"><span class="gapb"><b>${g.gap<1?g.gap.toFixed(1):Math.round(g.gap)}%</b><i style="width:${Math.min(100,g.gap*3)}%"></i></span><span>${esc(g.n.d.useCase+" · "+g.n.d.name)}</span><span>${esc(o||"Not assigned")}</span><span>${esc(a)}</span></button>`}).join("")}</div>`:missing("No outcome below target, or no outcome measured");
   return subNav("A")+SV("promise","Promise",card("Stakeholder promises","who was promised what · select a stakeholder to light its thread",`<div class="pcs">${stk}</div>`)+card("Outcome bullet charts","actual against target, per use case outcome",ob?bulKey+ob:missing("No outcome KPI in this view")))+
     SV("journey","Journey",card("Stakeholder journeys","journey steps that intersect the value stages",journeys()))+
-    SV("stream","Stream",card("Value Stream performance","One Metric That Matters against target, with the stage strip",vsm||missing("No value stream on this thread"))+card("Outcome trend","each outcome as % of its target, 100% = target met",trendSVG([...OK].filter(k=>IDX[k]&&ucOK(IDX[k].useCase)))))+
+    SV("stream","Stream",card("Value Stream performance","One Metric That Matters against target, with the stage strip",vsm||missing("No value stream on this thread"))+card("Outcome trend and forecast","each outcome as % of its target; dashed line = forecast to target",trendSVG([...OK].filter(k=>IDX[k]&&ucOK(IDX[k].useCase)))))+
     SV("stage","Stage",card("Value Stage performance","stage KPIs: where value is lost",stageStrip())+card("Value gap register","the three largest outcome shortfalls",reg))}
-function trendSVG(ks){const S=ks.map(k=>{const n=kpiNow(k);return{k,n,pts:n.o.filter(o=>typeof o.actual==="number").map(o=>({p:o.period,v:pctAtt(o.actual,n.T,n.d.direction)})).filter(x=>x.v!=null)}}).filter(s=>s.pts.length>1);if(!S.length)return missing("Needs at least two measured periods");
-  const per=[...new Set(S.flatMap(s=>s.pts.map(x=>x.p)))].sort(),W=640,H=200,m={l:40,r:110,t:10,b:24},vals=S.flatMap(s=>s.pts.map(x=>x.v)).concat([100]),mn=Math.floor(Math.min(...vals)/10)*10,mx=Math.ceil(Math.max(...vals)/10)*10;
+function addMonths(p,n){const [y,m]=p.split("-").map(Number),d=new Date(Date.UTC(y,m-1+n,1));return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")}
+function trendSVG(ks){const FH=6;const S=ks.map(k=>{const n=kpiNow(k);const pts=n.o.filter(o=>typeof o.actual==="number").map(o=>({p:o.period,a:o.actual,v:pctAtt(o.actual,n.T,n.d.direction)})).filter(x=>x.v!=null);
+    const last=pts.slice(-4),N=last.length;let slope=0,icpt=0;if(N>1){const xs=last.map((_,i)=>i),mx=xs.reduce((s,x)=>s+x,0)/N,my=last.reduce((s,x)=>s+x.v,0)/N;slope=xs.reduce((s,x,i)=>s+(x-mx)*(last[i].v-my),0)/xs.reduce((s,x)=>s+(x-mx)**2,0);icpt=my-slope*mx}
+    const lp=pts[pts.length-1],fc=[];let hit=null;if(lp&&lp.v<100&&slope>0){for(let i=1;i<=FH;i++){const v=icpt+slope*(N-1+i);fc.push({p:addMonths(lp.p,i),v:Math.min(v,115)});if(v>=100){hit=addMonths(lp.p,i);break}}}
+    return{k,n,pts,fc,hit,slope}}).filter(s=>s.pts.length>1);if(!S.length)return missing("Needs at least two measured periods");
+  const per=[...new Set(S.flatMap(s=>s.pts.map(x=>x.p).concat(s.fc.map(x=>x.p))))].sort(),W=760,H=230,m={l:44,r:300,t:12,b:26},vals=S.flatMap(s=>s.pts.map(x=>x.v).concat(s.fc.map(x=>x.v))).concat([100]),mn=Math.floor(Math.min(...vals)/10)*10,mx=Math.ceil(Math.max(...vals)/10)*10;
   const X=p=>m.l+per.indexOf(p)/(per.length-1||1)*(W-m.l-m.r),Y=v=>H-m.b-(v-mn)/(mx-mn||1)*(H-m.t-m.b);const C=["var(--c1)","var(--c2)","var(--gold)","var(--c3)"];let g="";
+  const lastActual=S.map(s=>s.pts[s.pts.length-1].p).sort().pop();g+=`<rect x="${X(lastActual)}" y="${m.t}" width="${Math.max(0,W-m.r-X(lastActual))}" height="${H-m.b-m.t}" fill="var(--bg)"/><text x="${X(lastActual)+6}" y="${m.t+11}" font-size="10" fill="var(--mut)">forecast →</text>`;
   for(let v=mn;v<=mx;v+=10)g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${m.l-6}" y="${Y(v)+3}" font-size="10" text-anchor="end" fill="var(--mut)">${v}%</text>`;
-  g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(100)}" y2="${Y(100)}" stroke="var(--ink)" stroke-dasharray="4 3"/>`;per.forEach(p=>g+=`<text x="${X(p)}" y="${H-6}" font-size="10" text-anchor="middle" fill="var(--mut)">${p}</text>`);
-  const ly=S.map((s,i)=>({i,y:Y(s.pts[s.pts.length-1].v)})).sort((a,b)=>a.y-b.y);for(let j=1;j<ly.length;j++)if(ly[j].y-ly[j-1].y<14)ly[j].y=ly[j-1].y+14;const LY={};ly.forEach(o=>LY[o.i]=o.y);
-  S.forEach((s,i)=>{const pts=s.pts.map(x=>`${X(x.p).toFixed(1)},${Y(x.v).toFixed(1)}`).join(" "),lst=s.pts[s.pts.length-1];g+=`<polyline points="${pts}" fill="none" stroke="${C[i%4]}" stroke-width="2.5"/><circle cx="${X(lst.p)}" cy="${Y(lst.v)}" r="4" fill="${C[i%4]}"/><text x="${X(lst.p)+8}" y="${LY[i]+4}" font-size="11" fill="${C[i%4]}" font-weight="700">${esc(s.n.d.useCase)} ${Math.round(lst.v)}%</text>`});
-  return`<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Outcome trend as percent of target">${g}</svg>`}
+  g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(100)}" y2="${Y(100)}" stroke="var(--ink)" stroke-dasharray="4 3"/><text x="${m.l+4}" y="${Y(100)-4}" font-size="10" fill="var(--ink)">target</text>`;per.forEach((p,i)=>{if(per.length<=10||i%2===0)g+=`<text x="${X(p)}" y="${H-8}" font-size="10" text-anchor="middle" fill="var(--mut)">${p}</text>`});
+  const ly=S.map((s,i)=>({i,y:Y(s.pts[s.pts.length-1].v)})).sort((a,b)=>a.y-b.y);for(let j=1;j<ly.length;j++)if(ly[j].y-ly[j-1].y<30)ly[j].y=ly[j-1].y+30;const LY={};ly.forEach(o=>LY[o.i]=o.y);
+  S.forEach((s,i)=>{const c=C[i%4],pts=s.pts.map(x=>`${X(x.p).toFixed(1)},${Y(x.v).toFixed(1)}`).join(" "),lst=s.pts[s.pts.length-1],met=s.n.st[0]==="G";
+    g+=`<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.5"/>`;if(s.fc.length)g+=`<polyline points="${[lst].concat(s.fc).map(x=>`${X(x.p).toFixed(1)},${Y(x.v).toFixed(1)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/>`;
+    g+=`<circle cx="${X(lst.p)}" cy="${Y(lst.v)}" r="4.5" fill="${c}"/>`;const lx=W-m.r+12,y0=LY[i];
+    const fcTxt=met?"target met":s.hit?"forecast: target by "+s.hit:s.slope>0?"forecast: not by "+addMonths(lst.p,FH):"trend flat or falling";
+    g+=`<line x1="${X(lst.p)+5}" y1="${Y(lst.v)}" x2="${lx-4}" y2="${y0}" stroke="${c}" stroke-opacity=".35"/><text x="${lx}" y="${y0-2}" font-size="11.5" fill="${c}" font-weight="700">${esc(s.n.d.useCase)} ${esc(fmt(s.n.a,s.n.d.unit))} vs ${esc(fmt(s.n.T,s.n.d.unit))}</text><text x="${lx}" y="${y0+12}" font-size="10.5" fill="var(--mut)">${(Math.floor(lst.v*10)/10).toLocaleString("en-ZA")}% of target · ${esc(fcTxt)}</text>`});
+  return`<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Outcome trend as percent of target, with forecast">${g}</svg><div class="lab">Solid = actual · dashed = forecast from the last four periods (straight-line trend) · % of target is never rounded up</div>`}
 
 /* ---- Dashboard 2: Business Performance ---- */
 const LENS=[["cur","Current maturity"],["req","Required maturity"],["gap","Maturity gap"],["data","Data enablement"],["ai","AI enablement"],["crit","Business criticality"],["pri","Investment priority"]];

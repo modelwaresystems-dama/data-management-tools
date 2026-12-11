@@ -4,9 +4,9 @@
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.3.3';
+const SCORER_VERSION='1.3.4';
 // Responses subfolder code -> institution name, used when a file does not name its institution.
-const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)'};
+const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)',ZDH:'Zambia Statistics Agency (ZamStats · ZST)'};
 function institutionFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); const code=(p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim(); return code?(ENTITY_NAMES[code.toUpperCase()]||code):''; }
 function codeFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); return (p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim().toUpperCase(); }
 // The Responses folder code is authoritative for known institutions, so stored names pick up name changes (e.g. ZST).
@@ -206,7 +206,8 @@ const AS=(function(){
    out.datasets.push(rollup({title:ds.title||s.name,identifier:ds.identifier,source_sheet:s.name,flags,requirements:reqs,
      priority:'', nomination:(ds.rows.D3||{}).response||'', catalog:{domain:sc['Business domain']||'',subject:sc['Subject area']||'',access:sc['Access route / distribution']||''}}));
   });
-  const has=p=>(Object.entries(out.mda_level).find(([k])=>k.toLowerCase().startsWith(p))||['',''])[1];
+  const TODO_VAL=/\bto be (completed|confirmed|provided|nominated|supplied)\b|\bcomplete before submission\b|\bnot identified\b|^\s*unsigned\b/i;
+  const has=p=>{const v=String((Object.entries(out.mda_level).find(([k])=>k.toLowerCase().startsWith(p))||['',''])[1]||'');return PLACEHOLDER.test(v)||TODO_VAL.test(v)?'':v;};
   out.mda_checks=[['Institution named',!!has('mda')],['Nominated representative named',!!has('nominated representative')],
    ['Authorised contact with email/phone',re(EMAIL+'|'+PHONE).test(has('authorised contact'))],['Submission date',!!has('submission date')],
    ['Restrictions summary',!!has('restrictions')],['Completeness declaration signed',!!has('signature')&&!!has('date signed')]].map(([c,ok])=>({check:c,ok}));

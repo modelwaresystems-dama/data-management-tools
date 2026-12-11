@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.4.0"
-__updated__ = "2026-12-09 11:30 SAST"
+__version__ = "1.4.1"
+__updated__ = "2026-12-11 06:10 SAST"
 
 import argparse
 import datetime as dt
@@ -583,9 +583,14 @@ def read_mda_pack(wb, include_examples=False):
     return mda
 
 
+TODO_VAL = re.compile(r"\bto be (completed|confirmed|provided|nominated|supplied)\b|\bcomplete before submission\b|\bnot identified\b|^\s*unsigned\b", I)
+
+
 def mda_level_checks_pack(t):
     def has(prefix):
-        return next((v for k, v in t.items() if k.lower().startswith(prefix)), "")
+        v = next((v for k, v in t.items() if k.lower().startswith(prefix)), "")
+        # A placeholder such as "To be completed by ..." or "TBC" is not an answer (v1.4.1)
+        return "" if (PLACEHOLDER.match(str(v)) or TODO_VAL.search(str(v))) else v
     checks = [
         ("Institution named", bool(has("mda"))),
         ("Nominated representative named", bool(has("nominated representative"))),
@@ -1905,6 +1910,7 @@ ENTITY_NAMES = {
     "ZRA": "Zambia Revenue Authority (ZRA)",
     "ZST": "Zambia Statistics Agency (ZamStats · ZST)",
     "PSPF": "Public Service Pensions Fund (PSPF)",
+    "ZDH": "Zambia Statistics Agency (ZamStats · ZST)",  # ZDHS 2024 response folder
 }
 
 

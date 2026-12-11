@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.0.0">
-<meta name="build-time" content="2026-12-11T11:20:00+02:00">
+<meta name="version" content="1.1.0">
+<meta name="build-time" content="2026-12-11T15:55:00+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A Golden Thread value realisation dashboard for a municipal fleet. Four workspaces trace stakeholders, value streams, capabilities, processes, decisions, AI use cases, data products and platform, with a benefits ledger, CPMAI gate cockpit, readiness scorecards, operating-model RACI and an assurance strip. Data loads from a private repository or a local JSON file.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -85,7 +85,7 @@ footer{font-size:12px;color:var(--mut);padding:16px max(3vw,14px);border-top:1px
   <div class="meta">
     <span class="seg" role="group" aria-label="Data set"><button id="mBase" class="on" aria-pressed="true">Dictionary values</button><button id="mDemo" aria-pressed="false">Demo set</button></span>
     <select id="ucSel" aria-label="Use case filter"><option value="">All modelled use cases</option><option>U04</option><option>U08</option><option>U09</option></select>
-    <button class="btn pri" id="loadBtn">Load data</button>
+    <button class="btn pri" id="loadBtn">GitHub connection</button>
   </div>
 </header>
 <div class="banner" id="banner">No value on this dashboard is measured CCT performance. Load the Golden Thread dataset from the private repository or a local file to begin.</div>
@@ -96,16 +96,16 @@ footer{font-size:12px;color:var(--mut);padding:16px max(3vw,14px);border-top:1px
 
 <dialog id="dlg">
   <form method="dialog" id="dlgForm">
-    <h2 style="margin-top:0">Load the Golden Thread dataset</h2>
-    <p style="font-size:14px">The data lives in the private repository; this page holds no data. Use a fine-grained token with <b>Contents: Read</b> on that repository only. It is stored in this browser's local storage until you press Forget.</p>
-    <label>Owner<input type="text" id="fOwner" value="modelwaresystems-dama" autocomplete="off"></label>
-    <label>Private repository<input type="text" id="fRepo" value="modelware_app_storage" autocomplete="off"></label>
-    <label>Path<input type="text" id="fPath" value="CCT_Fleet_Value_Dashboard/golden_thread.json" autocomplete="off"></label>
-    <label>Branch<input type="text" id="fBranch" value="main" autocomplete="off"></label>
-    <label>Token<input type="password" id="fTok" autocomplete="off" placeholder="github_pat_…"></label>
+    <h2 style="margin-top:0">GitHub connection (shared with the ACPP board)</h2>
+    <label>Owner / org<input type="text" id="fOwner" autocomplete="off"></label>
+    <label>Private repo<input type="text" id="fRepo" autocomplete="off"></label>
+    <label>Branch<input type="text" id="fBranch" autocomplete="off"></label>
+    <label>Database path<input type="text" id="fDir" autocomplete="off"></label>
+    <label>Fine-grained PAT (Contents: Read)<input type="password" id="fTok" autocomplete="off" placeholder="github_pat_…"></label>
+    <p style="font-size:13px">Stored in this browser only, under the same keys as the ACPP board, so connecting either app connects both. The database path is this app's own setting and does not change the ACPP board's. This app holds no data: everything loads from <code>golden_thread.json</code> in the database path.</p>
     <p id="dlgMsg" style="font-size:13px;min-height:20px"></p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn pri" id="ghGo" type="button">Load from repository</button>
+      <button class="btn pri" id="ghGo" type="button">Save &amp; connect</button>
       <label class="btn" style="margin:0;display:inline-flex;align-items:center">Open local JSON file<input type="file" id="fFile" accept=".json,application/json" hidden></label>
       <button class="btn" id="forget" type="button">Forget token</button>
       <button class="btn" value="cancel">Close</button>
@@ -121,7 +121,7 @@ const VERSION=(document.querySelector('meta[name="version"]')||{}).content||"0.0
 const BUILT=(document.querySelector('meta[name="build-time"]')||{}).content||"";
 $("ver").textContent="v"+VERSION;
 $("built").textContent="Built "+BUILT.replace("T"," ").slice(0,16);
-const TKEY="gt_gh_token",CKEY="gt_gh_cfg";
+const GK=k=>"acpp.gh."+k, DIRKEY="gt.gh.dir", DATAFILE="golden_thread.json";
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 
 let RAW=null,mode="baseline",ucF="",sel=null,tab="value";
@@ -272,17 +272,18 @@ function renderStrip(){if(!RAW){$("strip").innerHTML="";return}
   $("strip").innerHTML=UCS.filter(ucOK).map(u=>{const g=curGate(u);return`<div class="uc"><b>${ent(u)}</b><div class="dc">CPMAI: ${g?esc(g.gate+" "+g.decision):"not assessed"}</div><div class="st3">${[valueStatus(u),readiness(u),assurance(u)].map(stc).join("")}</div></div>`}).join("")}
 function renderTabs(){$("tabs").innerHTML=TABS.map(([id,l,qs])=>`<button class="tab${tab===id?" on":""}" data-tab="${id}" aria-current="${tab===id?"page":"false"}">${esc(l)}<small>${esc(qs)}</small></button>`).join("")}
 function render(){renderTabs();renderStrip();renderTrace();
-  if(!RAW){$("ws").innerHTML=`<div class="empty"><h2>No data loaded</h2><p>This page carries no data. The Golden Thread dataset lives in the private repository at <code>modelware_app_storage/CCT_Fleet_Value_Dashboard/golden_thread.json</code>.</p><p><button class="btn pri" id="load2">Load data</button></p><p class="dc">Or drop the JSON file anywhere on this page.</p></div>`;return}
+  if(!RAW){$("ws").innerHTML=`<div class="empty"><h2>No data loaded</h2><p>This page carries no data. The Golden Thread dataset lives in the private repository at <code>modelware_app_storage/CCT_Fleet_Value_Dashboard/database/golden_thread.json</code>. If you have connected the ACPP board in this browser, this page connects automatically.</p><p><button class="btn pri" id="load2">Load data</button></p><p class="dc">Or drop the JSON file anywhere on this page.</p></div>`;return}
   try{$("ws").innerHTML=({value:wsValue,business:wsBusiness,aidata:wsAIData,delivery:wsDelivery})[tab]()}catch(e){$("ws").innerHTML=`<div class="warn">Could not render this workspace: ${esc(e.message)}. The dataset may not match the expected schema.</div>`}}
 function setData(obj,src){if(!obj||!obj.baseline||!obj.schema||!obj.reference)throw new Error("Not a Golden Thread dataset");RAW=obj;build();
   $("dataChip").textContent=`Data ${obj.meta?.dataVersion||"?"} · generated ${String(obj.meta?.generated||"").replace("T"," ")} · ${src}`;
   $("banner").textContent=(obj.meta?.warning||"")+" Showing: "+(mode==="demo"?"demo set (DEMO-SYNTHETIC overlay on dictionary values).":"dictionary values.");
   $("foot").textContent=`Sources: ${(obj.meta?.sources||[]).join(" · ")}. Version ${VERSION}, built ${BUILT}.`;render()}
 function setMode(m){mode=m;$("mBase").classList.toggle("on",m==="baseline");$("mDemo").classList.toggle("on",m==="demo");$("mBase").setAttribute("aria-pressed",m==="baseline");$("mDemo").setAttribute("aria-pressed",m==="demo");if(RAW)setData(RAW,$("dataChip").textContent.split(" · ").pop());else render()}
-async function ghLoad(cfg,tok){const url=`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${cfg.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(cfg.branch)}`;
+async function ghLoad(cfg,tok){const path=(cfg.dir.replace(/\/+$/,"")+"/"+DATAFILE).split("/").filter(Boolean).map(encodeURIComponent).join("/");const url=`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}?ref=${encodeURIComponent(cfg.branch)}`;
   const r=await fetch(url,{headers:{Authorization:"Bearer "+tok,Accept:"application/vnd.github.raw","X-GitHub-Api-Version":"2022-11-28"},cache:"no-store"});
   if(!r.ok)throw new Error("HTTP "+r.status+(r.status===404?" (check owner, repo, path, branch and token scope)":r.status===401?" (token rejected)":""));return r.json()}
-function cfgNow(){return{owner:$("fOwner").value.trim(),repo:$("fRepo").value.trim(),path:$("fPath").value.trim(),branch:$("fBranch").value.trim()||"main"}}
+function cfgNow(){return{owner:$("fOwner").value.trim(),repo:$("fRepo").value.trim(),branch:$("fBranch").value.trim()||"main",dir:$("fDir").value.trim()||"CCT_Fleet_Value_Dashboard/database"}}
+function cfgStored(){return{owner:store.get(GK("owner"))||"modelwaresystems-dama",repo:store.get(GK("repo"))||"modelware_app_storage",branch:store.get(GK("branch"))||"main",dir:store.get(DIRKEY)||"CCT_Fleet_Value_Dashboard/database"}}
 
 document.addEventListener("click",e=>{const t=e.target.closest("[data-tab],[data-id],#load2");if(!t)return;
   if(t.id==="load2"){$("dlg").showModal();return}
@@ -291,17 +292,17 @@ document.addEventListener("click",e=>{const t=e.target.closest("[data-tab],[data
 $("mBase").onclick=()=>setMode("baseline");$("mDemo").onclick=()=>setMode("demo");
 $("ucSel").onchange=e=>{ucF=e.target.value;render()};
 $("loadBtn").onclick=()=>$("dlg").showModal();
-$("forget").onclick=()=>{store.del(TKEY);$("fTok").value="";$("dlgMsg").textContent="Token removed from this browser."};
-$("ghGo").onclick=async()=>{const cfg=cfgNow(),tok=$("fTok").value.trim()||store.get(TKEY);if(!tok){$("dlgMsg").textContent="Enter a token first.";return}
-  $("dlgMsg").textContent="Loading…";try{const d=await ghLoad(cfg,tok);store.set(TKEY,tok);store.set(CKEY,JSON.stringify(cfg));setData(d,"repo "+cfg.repo);$("dlg").close()}catch(err){$("dlgMsg").textContent="Load failed: "+err.message}};
+$("forget").onclick=()=>{store.del(GK("pat"));$("fTok").value="";$("dlgMsg").textContent="Token removed from this browser."};
+$("ghGo").onclick=async()=>{const cfg=cfgNow(),tok=$("fTok").value.trim()||store.get(GK("pat"));if(!tok){$("dlgMsg").textContent="Enter a token first.";return}
+  $("dlgMsg").textContent="Loading…";try{const d=await ghLoad(cfg,tok);store.set(GK("pat"),tok);store.set(GK("owner"),cfg.owner);store.set(GK("repo"),cfg.repo);store.set(GK("branch"),cfg.branch);store.set(DIRKEY,cfg.dir);setData(d,"repo "+cfg.repo);$("dlg").close()}catch(err){$("dlgMsg").textContent="Load failed: "+err.message}};
 function readFile(f){const fr=new FileReader();fr.onload=()=>{try{setData(JSON.parse(fr.result),"file "+f.name);$("dlg").open&&$("dlg").close()}catch(err){$("dlgMsg").textContent="Could not read file: "+err.message;if(!$("dlg").open)$("dlg").showModal()}};fr.readAsText(f)}
 $("fFile").onchange=e=>{const f=e.target.files[0];if(f)readFile(f)};
 document.addEventListener("dragover",e=>e.preventDefault());document.addEventListener("drop",e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)readFile(f)});
 addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h)){tab=h;render()}});
 {const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h))tab=h;}
-try{const c=JSON.parse(store.get(CKEY)||"null");if(c){$("fOwner").value=c.owner;$("fRepo").value=c.repo;$("fPath").value=c.path;$("fBranch").value=c.branch}}catch(e){}
+{const c=cfgStored();$("fOwner").value=c.owner;$("fRepo").value=c.repo;$("fBranch").value=c.branch;$("fDir").value=c.dir;if(store.get(GK("pat")))$("fTok").placeholder="Saved token in use (shared with ACPP)";}
 render();
-const tok=store.get(TKEY);if(tok){$("dataChip").textContent="Loading from repository…";ghLoad(cfgNow(),tok).then(d=>setData(d,"repo "+cfgNow().repo)).catch(err=>{$("dataChip").textContent="Repository load failed: "+err.message})}
+const tok=store.get(GK("pat"));if(tok){$("dataChip").textContent="Loading from repository…";ghLoad(cfgNow(),tok).then(d=>setData(d,"repo "+cfgNow().repo)).catch(err=>{$("dataChip").textContent="Repository load failed: "+err.message})}
 }
 </script>
 </body>

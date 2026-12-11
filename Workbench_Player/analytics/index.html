@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.65.0">
+<meta name="version" content="1.65.1">
 <!-- build timestamp derives from document.lastModified (deploy time); no manual date to go stale -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta name="mw-asset" content="true">
@@ -2363,7 +2363,14 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       var courseid=mapCourseId(entry); if(!courseid){ return ''; }
       var enrol=await fetchJSON(MOODLE+"?fn=enroll&courseid="+encodeURIComponent(courseid));
       (enrol||[]).forEach(function(u){ var nm=u.fullname||(((u.firstname||'')+' '+(u.lastname||'')).trim()); if(nm&&u.email){ state.certEmails[CORE.nameKey(nm)]=u.email; } });
-      return state.certEmails[key]||'';
+      if(state.certEmails[key]) return state.certEmails[key];
+      // The cert name can differ from Moodle's spelling (cert "Tshireletso", Moodle "Tshereletso"):
+      // try the repo alias map (analytics/name-aliases.json), then a spacing/punctuation-insensitive match.
+      if(state.nameAliases==null){ try{ await loadNameAliases(); }catch(e){} }
+      var ak=attAlias(key); if(ak!==key && state.certEmails[ak]) return state.certEmails[ak];
+      var sk=attStrip(ak), hit='';
+      Object.keys(state.certEmails).forEach(function(k){ if(!hit && state.certEmails[k] && attStrip(k)===sk) hit=state.certEmails[k]; });
+      return hit;
     }catch(e){ return ''; }
   }
   function certPdfUrl(c){
@@ -2411,26 +2418,47 @@ if (typeof module!=="undefined" && module.exports) module.exports = CORE;
       return "fail";
     }catch(e){ setStatus("Could not reach the send service — try again.", true); return "fail"; }
   }
+  // Shows the outcome next to the button itself: the top status banner is off-screen while you work
+  // down the Certificates list, so failures there looked like "nothing happens".
+  function certRowMsg(token, who, html, kind){
+    var b=null; try{ b=document.querySelector('.cert-mail[data-token="'+String(token||"").replace(/[^0-9a-zA-Z]/g,"")+'"][data-who="'+(who==='ld'?'ld':'student')+'"]'); }catch(e){}
+    if(!b||!b.parentNode) return;
+    var td=b.parentNode, m=td.querySelector('.cert-rowmsg');
+    if(!m){ m=document.createElement('div'); m.className='cert-rowmsg'; m.style.cssText='font-size:12px;margin-top:5px;white-space:normal;max-width:360px;line-height:1.35'; td.appendChild(m); }
+    m.style.color= kind==='err'?'var(--bad,#c0392b)' : kind==='ok'?'var(--good,#1e8a5a)' : 'var(--muted)';
+    m.innerHTML=html||''; m.style.display=html?'':'none';
+  }
   async function certMailto(token, who){
-    if(!token) return;
+    try{ return await certMailtoInner(token, who); }
+    catch(e){
+      var msg='&#9888; Email failed: '+esc((e&&e.message)||String(e))+'. Nothing was sent.';
+      setStatus(msg, true); certRowMsg(token, who, msg, 'err');
+    }
+  }
+  async function certMailtoInner(token, who){
+    function fail(html){ var m='&#9888; '+html; setStatus(m, true); certRowMsg(token, who, m, 'err'); }
+    if(!token){ fail('This certificate has no token in certificates.json, so it can&rsquo;t be emailed. Nothing was sent.'); return; }
     var _mc=state.certs||[], c=null, _ci;
     for(_ci=0;_ci<_mc.length;_ci++){ if(_mc[_ci].token===token){ c=_mc[_ci]; break; } }
-    if(!c) return;
+    if(!c){ fail('Certificate not found in the loaded list &mdash; press &#8635; Refresh and try again. Nothing was sent.'); return; }
+    certRowMsg(token, who, '', '');
     var to=(who==='ld'?((c.sendTo==='custom'&&c.ldEmailOverride)?c.ldEmailOverride:(c.ldEmail||'')):(c.studentEmail||''));
     if(who==='ld' && !to){ setStatus('Looking up the L&D address for '+esc(c.company||'the sponsor')+'…', true); to=await resolveSponsorFor(c.company, c.cohort); setStatus('', false); }
-    if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); }
+    if(who!=='ld' && !to){ setStatus('Looking up '+esc(c.student||'')+'’s email in Moodle…', true); certRowMsg(token, who, 'Looking up the email in Moodle…', ''); to=await resolveMoodleEmail(c.cohort, c.student); setStatus('', false); certRowMsg(token, who, '', ''); }
+    if(!to){ fail(who==='ld'
+      ? 'No L&amp;D email for '+esc(c.company||'this company')+'. Add it under <b>Contacts &#9993;</b> (or choose <b>Custom L&amp;D</b>). Nothing was sent.'
+      : 'No email found for <b>'+esc(c.student||'')+'</b> in the Moodle enrolment for '+esc(c.cohort||'')+'. If Moodle spells the name differently, add it to analytics/name-aliases.json. Nothing was sent.'); return; }
     var course=c.course||'your course';
     var ccArr=await getCcList();
     if(SEND_API && c.token){
-      if(!to){ setStatus("No email address found — add it first.", true); return; }
-      if(!ghCfg().token){ setStatus("Add your repo token in the Moodle ⚙ dialog to send directly and flag it.", true); return; }
+      if(!ghCfg().token){ fail("Add your repo token in the Moodle ⚙ dialog to send directly and flag it. Nothing was sent."); return; }
       var _ctx={ student:c.student||'', course:course, level:c.level||'', company:c.company||'', trainer:c.trainer||'Howard Diesel' };
       var _tk=(who==='ld')?'ld':'student';
       var _subject=tplSubject(_tk,_ctx), _bodyHtml=tplBodyHtml(_tk,_ctx,{ link:certLinkHtml(c), intro:certIntroHtml(), figures:certFiguresHtml(c, who==='ld'?'ld':'student') });
       var _sent=await certSend(c, to, who, ccArr, _subject, _bodyHtml);
-      if(_sent===true){ await recordCertEmailed(c, who); return; }
+      if(_sent===true){ certRowMsg(token, who, '&#10003; Emailed '+esc(to)+'.', 'ok'); await recordCertEmailed(c, who); return; }
       if(_sent==="cancel") return;
-      if(_sent==="fail") return;
+      if(_sent==="fail"){ var _st=document.getElementById("status"); certRowMsg(token, who, (_st&&_st.innerHTML)||'&#9888; The send failed. Nothing was sent.', 'err'); return; }
     }
     var certUrl=certPdfUrl(c)||'';
     var link=(certUrl?('\n\nDownload the certificate here:\n'+certUrl):'');

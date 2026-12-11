@@ -105,3 +105,7 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 - The ZDH folder (the ZDHS 2024 metadata pack from ZamStats) now gets the Z-NADA panel, the suggested answer under each gap, the projected score and the Z-NADA suggestions in the Fix-list report, like ZST.
 - A metadata pack is matched to its Z-NADA study by IDNo (e.g. ZMB-ZSA-ZDHS-2024-V1.0). When the pack covers the whole study rather than one file, the suggestions list all its recode files.
 - Projection for the ZDH pack: 75.0% Not ready (pack with the Z-NADA suggestions added, scorer 1.4.1). Still blocked by D12 and C2, with D4, D5 and M4 partial. The scorer credits C1, but Z-NADA has no DPC registration, DPIA or DPO, so treat C1 as still open.
+
+## Scorer page 1.14.0 (2026-12-11)
+
+- Each dataset row has a "📄 Dataset report" button. One click opens the fix-list report for that dataset only, titled with the dataset name, whatever is ticked. Print it to PDF, or download it as Word (.doc) or HTML. It includes the Z-NADA suggestions and projection for ZST and ZDH.

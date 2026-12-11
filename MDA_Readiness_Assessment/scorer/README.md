@@ -99,3 +99,9 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 
 - MDA-level checks no longer accept a placeholder as an answer: "To be completed by ...", "complete before submission", "not identified", "Unsigned ..." and TBC-style values now fail the check (seen in the ZDHS 2024 pack, where "Nominated representative" held a to-do note).
 - ZDH folder code added to ENTITY_NAMES (ZDHS 2024 response, Zambia Statistics Agency).
+
+## Scorer page 1.13.0 / znada_supplement 1.3.0 (2026-12-11)
+
+- The ZDH folder (the ZDHS 2024 metadata pack from ZamStats) now gets the Z-NADA panel, the suggested answer under each gap, the projected score and the Z-NADA suggestions in the Fix-list report, like ZST.
+- A metadata pack is matched to its Z-NADA study by IDNo (e.g. ZMB-ZSA-ZDHS-2024-V1.0). When the pack covers the whole study rather than one file, the suggestions list all its recode files.
+- Projection for the ZDH pack: 75.0% Not ready (pack with the Z-NADA suggestions added, scorer 1.4.1). Still blocked by D12 and C2, with D4, D5 and M4 partial. The scorer credits C1, but Z-NADA has no DPC registration, DPIA or DPO, so treat C1 as still open.

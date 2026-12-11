@@ -1,8 +1,8 @@
-/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.2.0 (adds suggested answers per requirement; 1.2.0 adds projected scores from the suggested packs), read 2026-12-09 from nada.zamstats.gov.zm.
+/* Z-NADA metadata supplement for ZST (Zambia Statistics Agency) v1.3.0 (1.3.0 adds the projection for the ZDH ZDHS 2024 pack; adds suggested answers per requirement; 1.2.0 adds projected scores from the suggested packs), read 2026-12-09 from nada.zamstats.gov.zm.
    Metadata ZamStats publishes on Z-NADA for the studies behind its submitted files, shown on the Scorer page as evidence not in the submission.
    Long texts are trimmed; follow each study link for the full DDI. Built by Claude for Modelware Systems. */
 window.ZNADA_SUPPLEMENT={
-"version": "1.2.0",
+"version": "1.3.0",
 "read": "2026-12-09",
 "source": "Z-NADA (nada.zamstats.gov.zm), DDI Codebook 1.2.2 exports",
 "org": "ZST",
@@ -2278,6 +2278,7 @@ window.ZNADA_SUPPLEMENT={
 "zm_eei_employment.rev": "33"
 },
 "projected": {
+"zmb-zsa-zdhs-2024-v1.0": {"score": 75.0, "det": "Not ready", "met": 16, "partial": 7, "not_met": 3, "bnm": ["D12", "C2"], "bp": ["D4", "D5", "M4"], "pack": "ZDHS_2024_Metadata_Pack_JM.xlsx with the Z-NADA suggestions added (C1 is credited by the scorer but Z-NADA has no DPC registration, DPIA or DPO, so treat C1 as still open)", "scored": "2026-12-11 06:20 SAST", "scorer": "1.4.1"},
 "zm_eei_decent_work_rrrrr.rev": {
 "score": 67.9,
 "det": "Not ready",

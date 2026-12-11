@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="3.1.0">
+<meta name="version" content="3.1.1">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-11T16:45:00+02:00">
+<meta name="build-time" content="2026-12-11T16:58:00+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A visual Golden Thread value realisation dashboard for a municipal fleet. Filters sit at the top; workspaces show indicator tiles, gauges, flows, heat maps and gate tracks; any tile drills into an entity page with value, execution and readiness panels and trace up, down and across navigation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -224,7 +224,7 @@ const zar=v=>v==null?'<span class="nil"></span>':"R "+Math.round(v).toLocaleStri
 const ucOK=u=>!ucF||u===ucF||u==="All";
 const stc=s=>s[0]==="N"?`<span class="s N" title="${esc(s[1]||"Not measured")}">${esc(/:/.test(s[1])?s[1].split(":")[0]:"")}</span>`:`<span class="s ${s[0]}">${esc(s[1])}</span>`;
 function build(){
-  ENT={};IDX={};
+  ENT={};IDX={};TS=null;
   const merge=(src)=>{for(const [k,arr] of Object.entries(src.entities||{})){ENT[k]=ENT[k]||[];for(const r of arr){const i=ENT[k].findIndex(x=>x.id===r.id);if(i>=0)ENT[k][i]=Object.assign({},ENT[k][i],r);else ENT[k].push(Object.assign({},r))}}};
   merge(RAW.baseline);if(mode==="demo")merge(RAW.demo);
   for(const [k,arr] of Object.entries(ENT))for(const r of arr)IDX[r.id]=Object.assign(r,{_type:k});
@@ -255,6 +255,10 @@ function nbrs(id){const out=[];for(const l of LINKS){if(l.source===id)out.push([
 function walk(id,dir){const lv=x=>LEVEL[IDX[x]?._type]??null;const seen=new Set([id]),res=[];let front=[id];
   while(front.length){const nx=[];for(const f of front){const L0=lv(f);for(const [n] of nbrs(f)){if(seen.has(n))continue;const L1=lv(n);if(L0==null||L1==null)continue;if(dir==="up"?L1<L0:L1>L0){seen.add(n);res.push(n);nx.push(n)}}}front=nx}
   return res.sort((a,b)=>lv(a)-lv(b))}
+
+/* use-case filter: only elements on the selected use case's Golden Thread */
+let TS=null;
+function inT(id){const k=ucF||"ALL";if(!TS||TS.k!==k){const s=new Set();for(const u of (ucF?[ucF]:UCS)){s.add(u);walk(u,"up").forEach(x=>s.add(x));walk(u,"down").forEach(x=>s.add(x))}TS={k,s}}return TS.s.has(id)}
 async function ghLoad(cfg,tok){const path=(cfg.dir.replace(/\/+$/,"")+"/"+DATAFILE).split("/").filter(Boolean).map(encodeURIComponent).join("/");const url=`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}?ref=${encodeURIComponent(cfg.branch)}`;
   const r=await fetch(url,{headers:{Authorization:"Bearer "+tok,Accept:"application/vnd.github.raw","X-GitHub-Api-Version":"2022-11-28"},cache:"no-store"});
   if(!r.ok)throw new Error("HTTP "+r.status+(r.status===404?" (check owner, repo, path, branch and token scope)":r.status===401?" (token rejected)":""));return r.json()}
@@ -299,12 +303,12 @@ function relUC(id){const r=IDX[id];if(!r)return[];if(r._type==="AIUseCase")retur
 function wsA(){
   const keep=id=>{const u=relUC(id);return !ucF||u.includes(ucF)};
   const cols=[["Stakeholder","Stakeholders"],["ValueProposition","Value propositions"],["BusinessOutcome","Outcomes"],["ValueStream","Value streams"]].map(([t,l])=>`<div class="col"><div class="lab">${l}</div>${E(t).filter(r=>t!=="ValueStream"||LINKS.some(x=>x.target===r.id&&x.verb==="realized through")).filter(r=>keep(r.id)).map(r=>node(r.id)).join("")}</div>`).join("");
-  const vs=E("ValueStream").map(s=>{const st=E("ValueStage").filter(x=>x.valueStream===s.id).sort((a,b)=>a.sequence-b.sequence);const S=statusOf(s.id);
-    return`<button class="tile ${L(S)}" data-id="${esc(s.id)}"><div class="lab">${esc(s.id)}</div><div class="mid">${esc(s.name)}</div><div class="lab" style="margin-top:4px">OMTM · ${esc(s.omtm)}</div>${st.length?`<div class="pipe">${st.map(x=>`<span class="${L(statusOf(x.id))}" title="${esc(x.name)}">${esc(x.name)}</span>`).join("")}</div>`:`<div class="pipe"><span style="opacity:.35"></span></div>`}${s.id==="VS-08"?`<div class="lab" style="margin-top:6px">OMTM awaiting approval</div>`:""}</button>`}).join("");
+  const vs=E("ValueStream").filter(s=>inT(s.id)).map(s=>{const st=E("ValueStage").filter(x=>x.valueStream===s.id).sort((a,b)=>a.sequence-b.sequence);const S=statusOf(s.id);
+    return`<button class="tile ${L(S)}" data-id="${esc(s.id)}"><div class="lab">${esc(s.id)}</div><div class="mid">${esc(s.name)}</div><div class="lab" style="margin-top:4px">OMTM · ${esc(s.omtm)}</div>${st.length?`<div class="pipe">${st.map(x=>`<span class="${L(statusOf(x.id))}" title="${esc(x.name)}"${inT(x.id)?"":' style="opacity:.25"'}>${esc(x.name)}</span>`).join("")}</div>`:`<div class="pipe"><span style="opacity:.35"></span></div>`}${s.id==="VS-08"?`<div class="lab" style="margin-top:6px">OMTM awaiting approval</div>`:""}</button>`}).join("");
   const OUTK=new Set(UCS.filter(ucOK).flatMap(outcomeKPIs));
   const kd=E("KPIDefinition").filter(k=>ucOK(k.useCase));
   const jr=E("StakeholderJourney").filter(j=>keep(j.id)).map(j=>`<button class="tile ${L(statusOf(j.id))}" data-id="${esc(j.id)}"><div class="lab">${esc(j.persona||"")}</div><div class="mid" style="font-size:15px">${esc(j.name)}</div><div class="pipe">${E("JourneyStep").filter(s=>s.journey===j.id).sort((a,b)=>a.sequence-b.sequence).map(s=>`<span>${esc(s.name)}</span>`).join("")}</div></button>`).join("");
-  return sec("Value streams","stage pipeline coloured by stage outcome")+`<div class="grid w">${vs}</div>`+sec("Journeys")+`<div class="grid w">${jr}</div>`}
+  return sec("Value streams","stage pipeline coloured by stage outcome")+`<div class="grid w">${vs}</div>`+(jr?sec("Journeys")+`<div class="grid w">${jr}</div>`:"")}
 function drawFlow(){const f=$("flow"),svg=$("flowSvg");if(!f||!svg)return;const fr=f.getBoundingClientRect();svg.setAttribute("viewBox",`0 0 ${fr.width} ${fr.height}`);
   const pos=id=>{const e=f.querySelector(`.node[data-id="${CSS.escape(id)}"]`);if(!e)return null;const r=e.getBoundingClientRect();return{l:r.left-fr.left,r:r.right-fr.left,y:r.top-fr.top+r.height/2}};
   let p="";for(const l of LINKS){if(!["receives","contributes to","realized through"].includes(l.verb))continue;const a=pos(l.source),b=pos(l.target);if(!a||!b)continue;const mx=(a.r+b.l)/2;
@@ -314,7 +318,7 @@ function drawFlow(){const f=$("flow"),svg=$("flowSvg");if(!f||!svg)return;const 
 function wsB(){
   const H=["Maturity gap","Criticality","Data readiness","AI enablement","Process KPIs"];
   const cl=(v,g,a)=>v==null?"":(v>=g?"G":v>=a?"A":"R");
-  const caps=E("BusinessCapability").filter(c=>!ucF||relUC(c.id).includes(ucF));
+  const caps=E("BusinessCapability").filter(c=>inT(c.id));
   const heat=`<div class="heat" style="grid-template-columns:minmax(120px,1.4fr) repeat(${H.length},minmax(0,1fr))"><div></div>${H.map(h=>`<div class="hd">${h}</div>`).join("")}${caps.map(c=>{const gap=c.currentMaturity==null?null:c.requiredMaturity-c.currentMaturity;
     const pk=LINKS.filter(l=>l.verb==="uses"&&l.target===c.id).map(l=>l.source).flatMap(p=>LINKS.filter(l=>l.verb==="measures"&&l.target===p).map(l=>kpiStatus(l.source))).filter(s=>s[0]!=="N");
     const ps=pk.length?worst(pk):["N",""];
@@ -323,7 +327,7 @@ function wsB(){
   const dec=E("BusinessDecision").map(d=>{const u=LINKS.filter(l=>l.target===d.id&&l.verb==="supports").map(l=>l.source)[0];if(!ucOK(u))return"";
     const ks=E("KPIDefinition").filter(k=>k.useCase===u).map(k=>k.id);
     return`<div>${node(d.id,"supported by "+u)}</div>`+Object.entries(DIM).map(([dim,list])=>{let s=ks.filter(k=>list.includes(k)).map(kpiStatus).filter(x=>x[0]!=="N");if(dim==="Responsibly")s=s.concat([assurance(u)]).filter(x=>x[0]!=="N");const w=s.length?worst(s):["N",""];return`<div class="h ${w[0]}" title="${esc(dim)}">${esc(w[0]==="N"?"":w[1].replace(/^Assurance: /,""))}</div>`}).join("")}).join("");
-  const proc=E("BusinessProcess").filter(p=>!ucF||relUC(p.id).includes(ucF)).map(p=>{const ks=LINKS.filter(l=>l.target===p.id&&l.verb==="measures").map(l=>l.source);const S=statusOf(p.id);
+  const proc=E("BusinessProcess").filter(p=>inT(p.id)).map(p=>{const ks=LINKS.filter(l=>l.target===p.id&&l.verb==="measures").map(l=>l.source);const S=statusOf(p.id);
     return`<button class="tile ${L(S)}" data-id="${esc(p.id)}"><div class="lab">${esc(p.id)}</div><div class="mid" style="font-size:16px">${esc(p.name)}</div><div class="st3" style="margin-top:8px">${ks.map(k=>`<span class="s ${L(kpiStatus(k))}" title="${esc(nm(k))}">${esc(/time|Median/i.test(nm(k))?"Efficiency":"Effectiveness")} · ${esc(k)}</span>`).join("")||'<span class="nil"></span>'}</div></button>`}).join("");
   const ben=E("BenefitCommitment").filter(b=>ucOK(b.useCase)).map(b=>{const dec=LINKS.filter(l=>l.source===b.useCase&&l.verb==="supports").map(l=>l.target);const stk=[...new Set(dec.flatMap(d=>walk(d,"up")).filter(x=>IDX[x]?._type==="Stakeholder"))];
     return`<div class="tile"><div class="row" style="justify-content:space-between"><b>${esc(b.name)}</b><span class="chip">${esc(b.status)}</span></div><div class="lab">${esc(b.category)} · ${esc(b.contribution)}</div><div style="margin-top:6px">${dec.map(d=>node(d)).join("")}</div><div class="lab" style="margin:2px 0 0 4px">benefits ↓</div><div>${stk.map(s=>node(s)).join("")||'<span class="lab">No stakeholder linked</span>'}</div></div>`}).join("");
@@ -343,17 +347,17 @@ function wsC(){
   const money=`<div class="tile"><div class="lab">Claimable (verified × attributed)</div><div class="big">${zar(tot)}</div><div class="lab">of ${zar(gross)} gross observed</div><div class="bars"><div class="tr"><i style="width:${gross?Math.min(100,tot/gross*100):0}%"></i></div></div></div>`;
   const roi=UCS.filter(ucOK).map(u=>{const c=cost(u),b=claim(u),r=c?Math.round((b-c)/c*100):null;return`<button class="tile ${r==null?"N":r>=0?"G":"R"}" data-id="${u}"><div class="lab">${u} · financial ROI</div><div class="big">${r==null?'<span class="nil"></span>':r+"%"}</div><div class="lab">${zar(b)} verified vs ${zar(c||null)} cost</div></button>`}).join("");
   const mode=UCS.filter(ucOK).map(u=>{const g=curGate(u),m=E("AIModel").find(x=>x.useCase===u),comp=g&&g.gate>="G6";return`<button class="tile ${comp?"G":"A"}" data-id="${u}"><div class="lab">${u} · AI muscles</div><div class="mid">${comp?"Competition":"Training"}</div><div class="lab">${comp?"delivering operational value":"building capability"}${m?" · model "+esc(m.version)+" "+esc(m.deployment):""}</div></button>`}).join("");
-  const dp=E("DataProduct").filter(p=>!ucF||relUC(p.id).includes(ucF)).map(p=>{const cons=LINKS.filter(l=>l.target===p.id&&l.verb==="consumes").length;const S=statusOf(p.id);
+  const dp=E("DataProduct").filter(p=>inT(p.id)).map(p=>{const cons=LINKS.filter(l=>l.target===p.id&&l.verb==="consumes").length;const S=statusOf(p.id);
     return`<button class="tile ${L(S)}" data-id="${esc(p.id)}"><div class="lab">${esc(p.id)} · data product</div><div class="mid">${esc(p.name)}</div><div class="row" style="margin-top:6px;gap:16px"><div><div class="big">${fmt(p.qualityScore)}</div><div class="lab">quality</div></div><div><div class="big">${fmt(p.availability,p.availability!=null?"%":"")}</div><div class="lab">availability</div></div><div><div class="big">${cons}</div><div class="lab">consumers</div></div></div></button>`}).join("");
-  const plt=E("PlatformService").map(p=>`<button class="tile ${L(statusOf(p.id))}" data-id="${esc(p.id)}"><div class="lab">${esc(p.id)} · platform</div><div class="mid" style="font-size:15px">${esc(p.name)}</div><div class="row" style="gap:16px;margin-top:6px"><div><div class="big">${fmt(p.availability,p.availability!=null?"%":"")}</div><div class="lab">availability</div></div><div><div class="big">${fmt(p.incidents)}</div><div class="lab">incidents</div></div></div></button>`).join("");
-  const din=E("DataInitiative").map(d=>`<button class="tile N" data-id="${esc(d.id)}"><div class="lab">${esc(d.id)} · data initiative</div><div class="mid" style="font-size:15px">${esc(d.name)}</div><div style="margin-top:6px">${LINKS.filter(l=>l.source===d.id).map(l=>node(l.target,"enables")).join("")}</div></button>`).join("");
+  const plt=E("PlatformService").filter(p=>inT(p.id)).map(p=>`<button class="tile ${L(statusOf(p.id))}" data-id="${esc(p.id)}"><div class="lab">${esc(p.id)} · platform</div><div class="mid" style="font-size:15px">${esc(p.name)}</div><div class="row" style="gap:16px;margin-top:6px"><div><div class="big">${fmt(p.availability,p.availability!=null?"%":"")}</div><div class="lab">availability</div></div><div><div class="big">${fmt(p.incidents)}</div><div class="lab">incidents</div></div></div></button>`).join("");
+  const din=E("DataInitiative").filter(d=>inT(d.id)).map(d=>`<button class="tile N" data-id="${esc(d.id)}"><div class="lab">${esc(d.id)} · data initiative</div><div class="mid" style="font-size:15px">${esc(d.name)}</div><div style="margin-top:6px">${LINKS.filter(l=>l.source===d.id).map(l=>node(l.target,"enables")).join("")}</div></button>`).join("");
   return sec("AI portfolio")+sc+sec("Benefits and return")+`<div class="grid">${fun}${money}${roi}</div>`+sec("AI muscles","training vs competition")+`<div class="grid">${mode}</div>`+sec("Data products")+`<div class="grid w">${dp}</div>`+sec("Data initiatives and platform")+`<div class="grid w">${din}${plt}</div>`}
 function drawScatter(){const box=$("scatter"),s=$("scSvg");if(!box||!s)return;const W=box.clientWidth,H=box.clientHeight,m={l:34,r:12,t:10,b:28};
   const x=v=>m.l+(v-20)/(80)*(W-m.l-m.r),y=v=>H-m.b-(v-60)/(40)*(H-m.t-m.b);let g="";
   for(const t of [20,40,60,80,100])g+=`<line x1="${x(t)}" x2="${x(t)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--line)"/><text x="${x(t)}" y="${H-10}" font-size="10" text-anchor="middle" fill="var(--mut)">${t}</text>`;
   for(const t of [60,70,80,90,100])g+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l-6}" y="${y(t)+3}" font-size="10" text-anchor="end" fill="var(--mut)">${t}</text>`;
   g+=`<text x="${W-m.r}" y="${H-m.b-6}" font-size="11" text-anchor="end" fill="var(--mut)">readiness →</text><text x="${m.l+4}" y="${m.t+10}" font-size="11" fill="var(--mut)">↑ value</text>`;
-  for(const u of E("AIUseCase")){const X=x(u.portfolioReadiness),Y=y(u.portfolioValue),on=u.modelled;g+=`<g data-id="${esc(u.id)}" style="cursor:pointer"><circle cx="${X}" cy="${Y}" r="${on?10:6}" fill="${on?"var(--gold)":"var(--n)"}" fill-opacity="${on?1:.55}" stroke="var(--tile)" stroke-width="2"/><text x="${X+(on?13:9)}" y="${Y+4}" font-size="${on?12:10}" font-weight="${on?700:400}" fill="var(--ink)">${esc(u.id)}</text></g>`}
+  for(const u of E("AIUseCase").filter(u=>!ucF||u.id===ucF)){const X=x(u.portfolioReadiness),Y=y(u.portfolioValue),on=u.modelled;g+=`<g data-id="${esc(u.id)}" style="cursor:pointer"><circle cx="${X}" cy="${Y}" r="${on?10:6}" fill="${on?"var(--gold)":"var(--n)"}" fill-opacity="${on?1:.55}" stroke="var(--tile)" stroke-width="2"/><text x="${X+(on?13:9)}" y="${Y+4}" font-size="${on?12:10}" font-weight="${on?700:400}" fill="var(--ink)">${esc(u.id)}</text></g>`}
   s.innerHTML=g}
 
 /* ---------- workspace D: Delivery & Assurance ---------- */
@@ -479,7 +483,7 @@ function signals(){const S=[],OUTK=new Set(UCS.filter(ucOK).flatMap(outcomeKPIs)
   for(const d of E("KPIDefinition").filter(k=>ucOK(k.useCase))){const k=d.id,o=kpiObs(k),t=kpiTgt(k),last=o[o.length-1],base=t&&t.baseline!=null?t.baseline:(o.length>1?o[0].actual:null);
     const ch=last&&base!=null&&typeof last.actual==="number"?last.actual-base:null,good=ch==null?null:(d.direction==="Lower"?ch<0:ch>0);const [ws,q]=OUTK.has(k)?["A",1]:kpiWs(k);
     S.push({key:"k:"+k,id:k,ws,q,st:kpiStatus(k),lab:d.name,uc:d.useCase,val:last?fmt(last.actual,d.unit):null,tgt:t&&t.target!=null?fmt(t.target,d.unit):null,ch:ch==null?null:(ch>0?"▲ ":"▼ ")+fmt(Math.abs(ch)),good,spark:k,tag:OUTK.has(k)?"outcome":null})}
-  for(const c of E("BusinessCapability").filter(c=>!ucF||relUC(c.id).includes(ucF))){const s=statusOf(c.id);S.push({key:"c:"+c.id,id:c.id,ws:"B",q:4,st:s,lab:c.name,uc:relUC(c.id).join(" "),val:c.currentMaturity==null?null:c.currentMaturity+" / "+c.requiredMaturity,tgt:null,unit:"maturity"})}
+  for(const c of E("BusinessCapability").filter(c=>inT(c.id))){const s=statusOf(c.id);S.push({key:"c:"+c.id,id:c.id,ws:"B",q:4,st:s,lab:c.name,uc:relUC(c.id).join(" "),val:c.currentMaturity==null?null:c.currentMaturity+" / "+c.requiredMaturity,tgt:null,unit:"maturity"})}
   for(const u of UCS.filter(ucOK)){
     const g=curGate(u),dm={"Go":"G","Conditional Go":"A","Iterate":"A","Park":"R","Stop":"R"};S.push({key:"g:"+u,id:u,ws:"D",q:3,st:g?[dm[g.decision]||"N",g.decision]:["N",""],lab:"CPMAI gate",uc:u,val:g?g.gate:null,unit:g?g.decision:""});
     const rs=E("ReadinessAssessment").filter(r=>r.useCase===u&&r.kind==="scorecard"),p=scorePct(rs.length?rs:E("ReadinessAssessment").filter(r=>r.useCase===u));S.push({key:"r:"+u,id:u,ws:"D",q:3,st:band(p),lab:"Readiness",uc:u,val:p==null?null:p+"%",unit:p==null?"":band(p)[1]});
@@ -490,8 +494,8 @@ function signals(){const S=[],OUTK=new Set(UCS.filter(ucOK).flatMap(outcomeKPIs)
     if(keys.length)S.push({key:"a:"+u,id:u,ws:"E",q:4,st:ok===keys.length?["G",""]:["R",""],lab:"Single accountable per gate",uc:u,val:ok+" / "+keys.length,unit:"gates"})}
   for(const c of E("Control").filter(c=>ucOK(c.useCase)))S.push({key:"x:"+c.id,id:c.id,ws:"D",q:5,st:statusOf(c.id),lab:c.requirement,uc:c.useCase,val:statusOf(c.id)[0]==="N"?null:statusOf(c.id)[1],unit:"control "+c.id});
   for(const r of E("Risk").filter(r=>ucOK(r.useCase))){const sc=(["Low","Medium","High"].indexOf(r.likelihood)+1)*(["Low","Medium","High"].indexOf(r.impact)+1);S.push({key:"k2:"+r.id,id:r.id,ws:"D",q:5,st:[sc>=6?"R":sc>=3?"A":"G",""],lab:r.name,uc:r.useCase,val:r.likelihood[0]+"×"+r.impact[0],unit:"likelihood × impact"})}
-  for(const p of E("DataProduct").filter(p=>!ucF||relUC(p.id).includes(ucF)))S.push({key:"d:"+p.id,id:p.id,ws:"C",q:5,st:statusOf(p.id),lab:p.name,uc:relUC(p.id).join(" "),val:p.qualityScore==null?null:fmt(p.qualityScore),unit:"data quality"});
-  for(const p of E("PlatformService"))S.push({key:"p:"+p.id,id:p.id,ws:"C",q:5,st:statusOf(p.id),lab:p.name,uc:"",val:p.availability==null?null:fmt(p.availability,"%"),unit:"availability"});
+  for(const p of E("DataProduct").filter(p=>inT(p.id)))S.push({key:"d:"+p.id,id:p.id,ws:"C",q:5,st:statusOf(p.id),lab:p.name,uc:relUC(p.id).join(" "),val:p.qualityScore==null?null:fmt(p.qualityScore),unit:"data quality"});
+  for(const p of E("PlatformService").filter(p=>inT(p.id)))S.push({key:"p:"+p.id,id:p.id,ws:"C",q:5,st:statusOf(p.id),lab:p.name,uc:"",val:p.availability==null?null:fmt(p.availability,"%"),unit:"availability"});
   SIG={};S.forEach(s=>SIG[s.key]=s);return S}
 const SO={R:0,A:1,G:2,N:3};
 function sigTile(s){const c=s.st[0];return`<button class="sg ${c}${view.sel===s.key?" on":""}" data-sel="${esc(s.key)}" title="${esc(s.uc+" · "+s.lab)}"><div class="sgl">${s.uc?`<b>${esc(s.uc)}</b> `:""}${esc(s.lab)}${s.tag?` <i>${s.tag}</i>`:""}</div>
@@ -499,9 +503,9 @@ function sigTile(s){const c=s.st[0];return`<button class="sg ${c}${view.sel===s.
   <div class="sgf">${s.tgt?`<span class="tg">target <b>${s.tgt}</b></span>`:`<span class="tg">${esc(s.unit||"")}</span>`}${s.spark?sparkSVG(s.spark,120,26):""}</div></button>`}
 function qBoard(S){return`<div class="qb">${QS.map(([q,l,ws])=>{const x=S.filter(s=>s.q===q),n=c=>x.filter(s=>s.st[0]===c).length,tot=x.length||1,w=worst(x.map(s=>s.st));
   return`<button class="qt ${w[0]}${view.ws===ws&&!view.id?" on":""}" data-ws="${ws}"><span class="qn">Q${q}</span><span class="ql">${l}</span><span class="qc"><b class="R">${n("R")}</b><b class="A">${n("A")}</b><b class="G">${n("G")}</b></span><span class="qbar">${["R","A","G","N"].map(c=>n(c)?`<i class="${c}" style="flex:${n(c)}"></i>`:"").join("")}</span></button>`}).join("")}</div>`}
-function board(ws){const S=signals().filter(s=>s.ws===ws);const prob=S.filter(s=>s.st[0]==="R"||s.st[0]==="A").sort((a,b)=>SO[a.st[0]]-SO[b.st[0]]),gain=S.filter(s=>s.st[0]==="G"||s.good).sort((a,b)=>SO[b.st[0]]-SO[a.st[0]]),un=S.filter(s=>s.st[0]==="N");
+function board(ws){const S=signals().filter(s=>s.ws===ws);const prob=S.filter(s=>s.st[0]==="R"||s.st[0]==="A").sort((a,b)=>SO[a.st[0]]-SO[b.st[0]]),gain=S.filter(s=>s.st[0]==="G"||(s.st[0]==="N"&&s.good)).sort((a,b)=>SO[b.st[0]]-SO[a.st[0]]),un=S.filter(s=>s.st[0]==="N");
   const lane=(t,c,arr)=>`<div class="lane ${c}"><div class="lh"><span class="cnt">${arr.length}</span>${t}</div><div class="sgs">${arr.map(sigTile).join("")||'<div class="zero"></div>'}</div></div>`;
-  return`<div class="bd">${lane("Problems","R",prob)}${lane("Gains · on target or improving","G",gain)}</div>${un.length?`<div class="unm" title="Indicators with no measurement in this data set"><span class="lab">${un.length} not measured</span>${un.map(s=>`<button class="ud" data-sel="${esc(s.key)}" title="${esc((s.uc?s.uc+" · ":"")+s.lab)}"></button>`).join("")}</div>`:""}`}
+  return`<div class="bd">${lane("Problems","R",prob)}${lane("Gains","G",gain)}</div>${un.length?`<div class="unm" title="Indicators with no measurement in this data set"><span class="lab">${un.length} not measured</span>${un.map(s=>`<button class="ud" data-sel="${esc(s.key)}" title="${esc((s.uc?s.uc+" · ":"")+s.lab)}"></button>`).join("")}</div>`:""}`}
 function selHead(){const s=SIG[view.sel];if(!s)return"";return`<div class="gsel ${s.st[0]}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><div class="lab">${esc(s.uc||"")} · ${esc(s.lab)}</div><div class="big">${s.val??'<span class="nil"></span>'}${s.ch?` <span class="dl ${s.good?"up":"dn"}" style="font-size:14px">${s.ch}</span>`:""}</div></div><button class="x" data-clear="1" aria-label="Clear selection">×</button></div><button class="btn pri" data-id="${esc(s.id)}" style="margin-top:8px;width:100%">Drill into ${esc(s.id)} ›</button></div>`}
 document.addEventListener("click",e=>{const t=e.target.closest("[data-ws],[data-id],[data-sel],[data-clear],[data-trace],[data-back],#load2");if(!t)return;
   if(t.dataset.clear){view.sel=null;render();return}

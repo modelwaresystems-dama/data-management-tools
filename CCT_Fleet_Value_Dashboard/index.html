@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="4.3.1">
+<meta name="version" content="4.3.2">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-13T16:45:00+02:00">
+<meta name="build-time" content="2026-12-13T17:15:00+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A visual Golden Thread value realisation dashboard for a municipal fleet. Filters sit at the top; workspaces show indicator tiles, gauges, flows, heat maps and gate tracks; any tile drills into an entity page with value, execution and readiness panels and trace up, down and across navigation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -746,7 +746,33 @@ function stratUCs(id){const r=IDX[id];if(!r)return[];let u=r.useCases||[];
   if(r._type==="CriticalDataElement"&&r.dataProduct)u=LINKS.filter(l=>l.verb==="consumes"&&l.target===r.dataProduct).map(l=>l.source);
   return[...new Set(u)].filter(x=>UCS.includes(x))}
 function stratHi(id){const s=new Set([id]);for(const u of stratUCs(id)){s.add(u);traceUp(u).forEach(x=>s.add(x));traceDown(u).forEach(x=>s.add(x))}return s}
-const sOK=id=>!ucF||stratUCs(id).includes(ucF);
+/* v4.3.2 focus: selecting a strategy element (or a use case) keeps only the strategy elements on its thread */
+let _sf={k:undefined,s:null,r:null};
+function sFocus(){const sel=view.sel;if(_sf.k===sel&&_sf.r===RAW)return _sf.s;_sf.k=sel;_sf.r=RAW;_sf.s=null;const r=sel&&IDX[sel];if(!r)return null;const t=r._type,isP=t==="Initiative"&&r.type==="Strategic roadmap project";
+  if(!STRAT_T.has(t)&&!isP&&t!=="AIUseCase")return null;if(t==="StrategyReview")return null;
+  const BS=new Set(),ints=(a,S)=>(a||[]).some(x=>S.has(x)),objOf=x=>{const o=IDX[x];return o?o._type:""};
+  let U=new Set(t==="AIUseCase"?[sel]:stratUCs(sel));
+  const addBS=o=>{const q=IDX[o];if(!q)return;if(q._type==="BusinessStrategicObjective")BS.add(o);else(q.bsObjectives||[]).forEach(b=>BS.add(b))};
+  if(t==="BusinessStrategicObjective")BS.add(sel);
+  else if(["StrategicOutcome","StrategicProgramme","AIStrategicObjective"].includes(t)||isP)(r.bsObjectives||[]).forEach(b=>BS.add(b));
+  else if(t==="StrategyKPI"||t==="StrategyControl"||t==="CriticalDataElement")addBS(r.objective);
+  else if(t==="StrategicTension")[r.leftKPI,r.rightKPI].forEach(k=>IDX[k]&&addBS(IDX[k].objective));
+  else if(t==="FundingDecision")addBS(r.project);
+  if(!BS.size)E("BusinessStrategicObjective").forEach(b=>{if(ints(b.useCases,U))BS.add(b.id)});
+  if(["BusinessStrategicObjective","StrategicOutcome","StrategicProgramme"].includes(t))U=new Set([...BS].flatMap(b=>IDX[b].useCases||[]));
+  const S=new Set([sel]);BS.forEach(b=>S.add(b));
+  E("StrategicOutcome").forEach(o=>{if(ints(o.bsObjectives,BS))S.add(o.id)});
+  E("StrategicProgramme").forEach(p=>{if(ints(p.bsObjectives,BS))S.add(p.id)});
+  E("Initiative").forEach(p=>{if(p.type==="Strategic roadmap project"&&ints(p.bsObjectives,BS))S.add(p.id)});
+  ["AIStrategicObjective","DataStrategyObjective","DataManagementObjective"].forEach(T=>E(T).forEach(o=>{if(ints(o.useCases,U)&&(T!=="AIStrategicObjective"||ints(o.bsObjectives,BS)))S.add(o.id)}));
+  if(t==="StrategyKPI"||t==="StrategyControl"||t==="CriticalDataElement")S.add(r.objective);
+  E("StrategyKPI").forEach(k=>{if(S.has(k.objective)&&(objOf(k.objective)!=="StrategyGovernanceArea"||ints(k.useCases,U)))S.add(k.id)});
+  E("StrategyGovernanceArea").forEach(g=>{if(E("StrategyKPI").some(k=>k.objective===g.id&&S.has(k.id)))S.add(g.id)});
+  E("StrategyControl").forEach(c=>{if(S.has(c.objective))S.add(c.id)});
+  E("CriticalDataElement").forEach(c=>{if(S.has(c.objective)&&(!c.dataProduct||LINKS.some(l=>l.target===c.dataProduct&&U.has(l.source))))S.add(c.id)});
+  E("StrategicTension").forEach(x=>{if(S.has(x.leftKPI)||S.has(x.rightKPI))S.add(x.id)});
+  _sf.u=U;return _sf.s=S}
+const sOK=id=>(!ucF||stratUCs(id).includes(ucF))&&(view.ws!=="S"||view.id||!sFocus()||sFocus().has(id));
 function skBullet(k){const r=IDX[k],a=skVal(k),T=r.target,C=r.critical,W=240,H=22;if(T==null||C==null)return bulletRaw(a,T,"Higher",10,null);const b=r.baseline;
   const hi=skHi(r),vals=[a,T,C,b].filter(v=>v!=null),mx=Math.max(...vals)*1.15||1,mn=Math.min(0,...vals),x=v=>Math.max(0,Math.min(W,(v-mn)/(mx-mn)*W)).toFixed(1);
   const bands=(hi?[[mn,C,"r"],[C,T,"a"],[T,mx,"g"]]:[[mn,T,"g"],[T,C,"a"],[C,mx,"r"]]).map(([s,e,c])=>`<rect x="${x(s)}" y="3" width="${Math.max(0,x(e)-x(s))}" height="16" fill="var(--q${c})"/>`).join("");
@@ -754,7 +780,8 @@ function skBullet(k){const r=IDX[k],a=skVal(k),T=r.target,C=r.critical,W=240,H=2
 const unitOf=r=>{const u=r.unit||"";return u==="%"?"%":u.startsWith("%")?" "+u:u?" "+u:""};
 const fv=(v,r)=>v==null?"—":(Math.round(v*100)/100).toLocaleString("en-ZA")+unitOf(r);
 function skRow(k){const r=IDX[k],a=skVal(k);return`<button class="br sk${view.sel===k?" on":""}" data-sel="${esc(k)}"><span class="bn"><b class="lvl">L${r.level}</b> ${esc(r.name)}</span>${skBullet(k)}<span class="bv"><b>${fv(a,r)}</b><small>target ${fv(r.target,r)}</small></span></button>`}
-const ucChips=ids=>ids.length?`<div class="ucc">${ids.map(u=>`<button class="pill" data-sel="${esc(u)}" title="${esc(nm(u))}"><span class="s ${L(statusOf(u))}" style="padding:0 5px;background:none">${esc(u)}</span></button>`).join("")}</div>`:"";
+const ucChips=ids0=>{const f=view.ws==="S"&&!view.id&&sFocus()?_sf.u:null,ids=f?ids0.filter(u=>f.has(u)):ids0;return ucChipsRaw(ids)};
+const ucChipsRaw=ids=>ids.length?`<div class="ucc">${ids.map(u=>`<button class="pill" data-sel="${esc(u)}" title="${esc(nm(u))}"><span class="s ${L(statusOf(u))}" style="padding:0 5px;background:none">${esc(u)}</span></button>`).join("")}</div>`:"";
 const zarS=v=>v==null?"—":"R"+(v>=1e6?(v/1e6).toFixed(1)+"m":Math.round(v/1e3)+"k");
 const latestQ=()=>{const q=RAW.reference.quarters||[];return q[q.length-1]};
 
@@ -774,7 +801,7 @@ function svCascade(){const band=(t,label,q)=>{const os=E(t).filter(o=>sOK(o.id))
     `<div class="two" style="margin-top:12px">${card("Strategy governance controls",sc.length+" controls",`<div class="row" style="gap:6px;margin-bottom:8px">${Object.entries(cnt).map(([k,v])=>`<span class="s ${({Passed:"G",Failed:"R",Pending:"B","Not applicable":"N"})[k]||"A"}">${v} ${esc(k)}</span>`).join("")}</div>${bad.slice(0,10).map(c=>`<button class="xr g3" data-sel="${esc(c.id)}">${stc(sStatus(c.id))}<span><b>${esc(c.id)}</b> ${esc(c.name)}</span><span class="lab">${esc(c.accountableRole||"")}</span></button>`).join("")}`)}
     ${card("Critical data elements (DM03)",cde.length+" CDEs · 2 quality rules each",`<div class="grid">${cde.map(c=>`<button class="tile ${L(sStatus(c.id))}" data-sel="${esc(c.id)}"><div class="lab">${esc(c.id)} · ${esc(nm(c.dataProduct))}</div><b>${esc(c.name)}</b><div>${E("DataQualityRule").filter(q=>q.cde===c.id).map(q=>`<span class="lab">${esc(q.dimension)} ${stc(sStatus(q.id))}</span>`).join(" ")}</div></button>`).join("")}</div>`)}</div>`)}
 
-function svFunding(){const q=RAW.reference.quarters||[],P=E("Initiative").filter(p=>p.type==="Strategic roadmap project"&&(!ucF||(p.useCases||[]).includes(ucF))).sort((a,b)=>a.currentRank-b.currentRank);
+function svFunding(){const q=RAW.reference.quarters||[],P=E("Initiative").filter(p=>p.type==="Strategic roadmap project"&&(!ucF||(p.useCases||[]).includes(ucF))&&(view.ws!=="S"||!sFocus()||sFocus().has(p.id))).sort((a,b)=>a.currentRank-b.currentRank);
   const progs=E("StrategicProgramme"),fd=E("FundingDecision"),W=640,H=180,mx=Math.max(1,...q.map(x=>fd.filter(f=>f.review==="REV-"+x).reduce((s,f)=>s+f.fundingZAR,0)));
   const bars=q.map((x,i)=>{let y=H-20;return progs.map((p,j)=>{const v=fd.filter(f=>f.review==="REV-"+x&&f.programme===p.id).reduce((s,f)=>s+f.fundingZAR,0),h=v/mx*(H-40);y-=h;return`<rect x="${40+i*(W-60)/q.length}" y="${y.toFixed(1)}" width="${((W-60)/q.length-10).toFixed(1)}" height="${h.toFixed(1)}" fill="var(--p${j+1})"><title>${esc(p.id+" "+p.name+" · "+x+" · "+zarS(v))}</title></rect>`}).join("")+`<text x="${40+i*(W-60)/q.length+((W-60)/q.length-10)/2}" y="${H-5}" text-anchor="middle" class="ax">${esc(x)}</text>`}).join("");
   const leg=`<div class="row" style="gap:10px;flex-wrap:wrap">${progs.map((p,j)=>`<span class="lab"><i class="sw2" style="background:var(--p${j+1})"></i>${esc(p.id)} ${esc(p.name)}</span>`).join("")}</div>`;

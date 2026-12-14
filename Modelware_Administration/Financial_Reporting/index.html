@@ -574,6 +574,7 @@ function readEditor(){
   NOTES.events=Array.prototype.map.call($("rPipe").querySelectorAll(".prow"),function(r){ var o={}; ["title","date","kind","amount","sage","note"].forEach(function(f){ o[f]=r.querySelector('[data-f='+f+']').value; }); return o; });
   NOTES.takeaways=Array.prototype.map.call($("rTk").querySelectorAll(".tkrow"),function(r){ return {n:r.querySelector('[data-f=n]').value, t:r.querySelector('[data-f=t]').value}; });
 }
+var EVENT_TAX=0;
 function eventsSlide(foot){
   var ev=(NOTES.events||[]).filter(function(e){ return (e.title||"").trim() || +e.amount; });
   if(!ev.length) return "";
@@ -582,8 +583,18 @@ function eventsSlide(foot){
   var A=agg(sel()), inS=ev.filter(function(e){ return e.sage!=="out"; }).reduce(function(a,e){ return a+sv(e); },0), outS=ev.filter(function(e){ return e.sage==="out"; }).reduce(function(a,e){ return a+sv(e); },0);
   var body='<div class="cards3" style="flex-wrap:wrap">'+ev.map(function(e){ var c=e.kind==="cost";
     return '<div class="uc'+(c?"":" exp")+'" style="min-width:220px"><div class="utag"'+(c?'':' style="color:#0f9c5a"')+'>'+(c?"Once-off cost":"Once-off income")+(e.date?" · "+esc(mlab(e.date)):"")+'</div><div class="uusd"'+(c?' style="color:var(--expense)"':'')+'>'+rand(sv(e))+'</div><div class="uzar">'+esc(e.title||"")+'</div><div class="udesc">'+(e.sage==="out"?"Not yet in SAGE":"Already in SAGE")+(e.note?" · "+esc(e.note):"")+'</div></div>'; }).join("")+'</div>';
-  if(inS) body+='<div class="impact"><span class="big"'+(inS>0?' style="color:var(--bad)"':'')+'>'+mShort(A.pbt)+' → '+mShort(A.pbt-inS)+'</span><span>Profit before tax without the once-offs already in SAGE ('+rand(inS)+'): '+pct(A.pbt-inS,A.inc-Math.max(inS,0))+' of income. Shown for comparison only.</span></div>';
-  if(outS) body+='<div class="impact" style="background:rgba(23,178,106,.12);border-color:rgba(23,178,106,.35)"><span class="big"'+(outS<0?' style="color:var(--bad)"':'')+'>'+mShort(A.pbt)+' → '+mShort(A.pbt+outS)+'</span><span>Adding the once-offs not yet in SAGE ('+rand(outS)+') would take profit before tax to '+pct(A.pbt+outS,A.inc+Math.max(outS,0))+' of income.</span></div>';
+  // Tax treatment of events: EVENT_TAX = 0 means after-tax moves by the full event amount (tax stays as SAGE booked it).
+  var cols=[{h:"As booked in SAGE",d:0,i:0}];
+  if(inS) cols.push({h:"Without once-offs already in SAGE",d:-inS,i:-Math.max(inS,0)});
+  if(outS) cols.push({h:"Plus once-offs not yet in SAGE",d:outS,i:Math.max(outS,0)});
+  if(inS&&outS) cols.push({h:"Both adjustments",d:outS-inS,i:Math.max(outS,0)-Math.max(inS,0)});
+  function cell(v,inc){ return '<td style="text-align:right;padding:8px 12px;font-weight:600'+(v<0?';color:var(--bad)':'')+'">'+rand(v)+'<div style="font-size:.8em;font-weight:400;color:var(--muted)">'+pct(v,inc)+' of income</div></td>'; }
+  if(cols.length>1){
+    body+='<table style="width:100%;border-collapse:collapse;margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:12px;font-size:clamp(12px,1.2vw,16px)"><tr style="background:var(--bg2)"><th style="text-align:left;padding:8px 12px"></th>'+cols.map(function(c){ return '<th style="text-align:right;padding:8px 12px">'+c.h+'</th>'; }).join("")+'</tr>'+
+      '<tr><td style="text-align:left;padding:8px 12px;font-weight:600">Profit before tax</td>'+cols.map(function(c){ return cell(A.pbt+c.d,A.inc+c.i); }).join("")+'</tr>'+
+      '<tr style="border-top:1px solid var(--line)"><td style="text-align:left;padding:8px 12px;font-weight:600">Profit after tax</td>'+cols.map(function(c){ return cell(A.pat+c.d*(1-EVENT_TAX),A.inc+c.i); }).join("")+'</tr></table>';
+    body+='<p class="rnote">'+(EVENT_TAX?'After tax, each event is reduced by '+Math.round(EVENT_TAX*100)+'% estimated company tax.':'After tax, events move profit by their full amount; tax stays as SAGE booked it.')+' Comparison only.</p>';
+  }
   body+='<p class="rnote">Typed in the review, not from SAGE. The report itself stays as booked.</p>';
   return slide("once","Once-off events","Things that won't repeat",body,foot);
 }

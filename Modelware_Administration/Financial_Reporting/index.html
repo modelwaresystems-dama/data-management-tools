@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="version" content="1.1.0">
-<meta name="released" content="2026-12-14 15:30 SAST">
+<meta name="released" content="2026-12-14 15:00 SAST">
 <meta name="mw-asset" content="true">
 <title>MW Financial Report (SAGE)</title>
 <style>
@@ -101,7 +101,7 @@
   #rEdit textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:6px;padding:6px;min-height:64px}
   #rEdit input{width:100%}
   #rEdit .tkrow{border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px}
-  #rEdit .prow{display:grid;grid-template-columns:1fr 90px 110px 28px;gap:6px;margin-bottom:6px}
+  #rEdit .prow{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)} #rEdit .prow .w{grid-column:1/3} #rEdit .prow .del{grid-column:1/3;justify-self:end}
   .slide .tk{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
   .slide .tkc{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:14px 16px}
   .slide .tkc .n{font-family:"Space Grotesk",Inter,sans-serif;font-size:clamp(15px,1.7vw,22px);font-weight:700;color:#B9A8FF}
@@ -226,7 +226,7 @@
     <label>Bars by <select id="rGroup"><option value="month">Month</option><option value="quarter">Quarter</option></select></label>
     <span class="sp" id="rCount"></span>
     <button id="rPrev" title="Previous (←)">◀</button><button id="rNext" title="Next (→)">▶</button>
-    <button id="rEditBtn" title="Edit the pipeline and takeaways">Edit notes</button>
+    <button id="rEditBtn" title="Edit once-off events and takeaways">Edit notes</button>
     <button id="rPrint" title="Print every section, one per page, or save as PDF">Print / PDF</button>
     <button id="rExit" title="Close (Esc)">Close</button>
   </div>
@@ -234,10 +234,10 @@
   <div id="rEdit" class="hidden">
     <div class="row"><b style="flex:1">Review notes</b><button id="rEditClose">Done</button></div>
     <p class="note" id="rNoteStatus">Not in SAGE. Saved to the private repo with this review (financial_reporting/reviews/).</p>
-    <h3>USD pipeline</h3>
-    <label class="f">Rate (ZAR per USD) and date<input id="rRate" placeholder="e.g. 16.06 · spot 8 Dec 2026"></label>
+    <h3>Once-off events</h3>
+    <p class="note">Optional. Add an event only when something unusual should be called out; the section appears only when there is one.</p>
     <div id="rPipe" style="margin-top:8px"></div>
-    <button id="rPipeAdd">Add a receipt</button>
+    <button id="rPipeAdd">Add a once-off event</button>
     <h3>Takeaways</h3>
     <p class="note">Drafted from the figures. Edit freely; your text is kept once saved.</p>
     <div id="rTk"></div>
@@ -529,7 +529,7 @@ function renderNotes(){
 
 
 
-// ---------- review notes: USD pipeline (typed) + takeaways (drafted, then edited) ----------
+// ---------- review notes: once-off events (typed, optional) + takeaways (drafted, then edited) ----------
 var NOTES=null;
 function notesPath(){ return "financial_reporting/reviews/"+F.from+"_to_"+F.to+"_"+F.entity+".json"; }
 function draftTakeaways(){
@@ -554,32 +554,38 @@ function draftTakeaways(){
   return out.slice(0,4);
 }
 async function loadNotes(){
-  NOTES={schema:"mw-fin-review-notes/1", period:{from:F.from,to:F.to,entity:F.entity}, rate:"", pipeline:[], takeaways:draftTakeaways(), drafted:true};
-  if(REPO.token){ try{ var d=await ghGetJson(notesPath()); if(d && d.schema==="mw-fin-review-notes/1"){ NOTES=d; NOTES.drafted=false; } }catch(e){} }
+  NOTES={schema:"mw-fin-review-notes/1", period:{from:F.from,to:F.to,entity:F.entity}, events:[], takeaways:draftTakeaways(), drafted:true};
+  if(REPO.token){ try{ var d=await ghGetJson(notesPath()); if(d && d.schema==="mw-fin-review-notes/1"){ NOTES=d; NOTES.events=NOTES.events||[]; NOTES.drafted=false; } }catch(e){} }
   fillEditor(); buildReview();
 }
 function fillEditor(){
-  $("rRate").value=NOTES.rate||"";
-  $("rPipe").innerHTML=NOTES.pipeline.map(function(p,i){ return '<div class="prow" data-i="'+i+'"><input data-f="item" placeholder="What / who" value="'+esc(p.item)+'"><input data-f="usd" type="number" step="0.01" placeholder="USD" value="'+esc(p.usd)+'"><select data-f="status"><option value="received"'+(p.status==="received"?" selected":"")+'>Received</option><option value="due"'+(p.status==="due"?" selected":"")+'>Due</option><option value="expected"'+(p.status==="expected"?" selected":"")+'>Expected</option></select><button data-del="'+i+'" title="Remove">✕</button></div>'; }).join("") || '<p class="note">No receipts listed.</p>';
+  function opt(v,cur,lab){ return '<option value="'+v+'"'+(v===cur?" selected":"")+'>'+lab+'</option>'; }
+  $("rPipe").innerHTML=(NOTES.events||[]).map(function(p,i){ return '<div class="prow" data-i="'+i+'">'+
+    '<input class="w" data-f="title" placeholder="Event, e.g. once-off consulting fee" value="'+esc(p.title)+'">'+
+    '<input data-f="date" type="month" value="'+esc(p.date)+'" title="Month">'+
+    '<select data-f="kind">'+opt("income",p.kind,"Income")+opt("cost",p.kind,"Cost")+'</select>'+
+    '<input data-f="amount" type="number" step="0.01" placeholder="Amount in rand" value="'+esc(p.amount)+'">'+
+    '<select data-f="sage">'+opt("in",p.sage,"Already in SAGE")+opt("out",p.sage,"Not yet in SAGE")+'</select>'+
+    '<input class="w" data-f="note" placeholder="Note (optional), e.g. USD 12,000 at 16.06" value="'+esc(p.note)+'">'+
+    '<button class="del" data-del="'+i+'" title="Remove">✕ Remove</button></div>'; }).join("") || '<p class="note">No once-off events.</p>';
   $("rTk").innerHTML=NOTES.takeaways.map(function(t,i){ return '<div class="tkrow" data-i="'+i+'"><input data-f="n" value="'+esc(t.n)+'"><textarea data-f="t">'+esc(t.t)+'</textarea></div>'; }).join("");
 }
 function readEditor(){
-  NOTES.rate=$("rRate").value.trim();
-  NOTES.pipeline=Array.prototype.map.call($("rPipe").querySelectorAll(".prow"),function(r){ return {item:r.querySelector('[data-f=item]').value, usd:r.querySelector('[data-f=usd]').value, status:r.querySelector('[data-f=status]').value}; });
+  NOTES.events=Array.prototype.map.call($("rPipe").querySelectorAll(".prow"),function(r){ var o={}; ["title","date","kind","amount","sage","note"].forEach(function(f){ o[f]=r.querySelector('[data-f='+f+']').value; }); return o; });
   NOTES.takeaways=Array.prototype.map.call($("rTk").querySelectorAll(".tkrow"),function(r){ return {n:r.querySelector('[data-f=n]').value, t:r.querySelector('[data-f=t]').value}; });
 }
-function rateNum(){ var m=String(NOTES.rate||"").match(/[\d]+(?:[.,]\d+)?/); return m?parseFloat(m[0].replace(",",".")):0; }
-function pipelineSlide(foot){
-  var r=rateNum(), groups={received:[],due:[],expected:[]};
-  (NOTES.pipeline||[]).forEach(function(p){ if(groups[p.status]) groups[p.status].push(p); });
-  var tag={received:"Received · not yet in SAGE",due:"Due",expected:"Expected · timing unknown"};
-  function card(k){ var usd=groups[k].reduce(function(a,p){ return a+(+p.usd||0); },0);
-    return '<div class="uc'+(k==="expected"?" exp":"")+'"><div class="utag"'+(k==="expected"?' style="color:#0f9c5a"':'')+'>'+tag[k]+'</div><div class="uusd">$'+num(usd)+'</div><div class="uzar">'+(r?rand(usd*r):"set a rate")+'</div><div class="udesc">'+(groups[k].map(function(p){ return esc(p.item||"")+(p.usd?" ($"+num(+p.usd)+")":""); }).join("; ")||"None listed")+'</div></div>'; }
-  var add=(groups.received.concat(groups.due)).reduce(function(a,p){ return a+(+p.usd||0); },0)*r, A=agg(sel());
-  var body='<div class="cards3">'+card("received")+card("due")+card("expected")+'</div>';
-  if(r && add) body+='<div class="impact" style="background:rgba(23,178,106,.12);border-color:rgba(23,178,106,.35)"><span class="big">'+mShort(A.pbt)+' → '+mShort(A.pbt+add)+'</span><span>Counting received and due receipts ('+rand(add)+') would lift profit before tax to '+pct(A.pbt+add,A.inc+add)+' of income. Not in SAGE yet; the report itself stays as booked.</span></div>';
-  body+='<p class="rnote">'+(r?"Converted at "+esc(NOTES.rate)+".":"Add a rate in Edit notes to show rands.")+' Typed in the review, not from SAGE.</p>';
-  return slide("pipe","US-dollar receipts","Expected receipts not yet in SAGE",body,foot);
+function eventsSlide(foot){
+  var ev=(NOTES.events||[]).filter(function(e){ return (e.title||"").trim() || +e.amount; });
+  if(!ev.length) return "";
+  function sv(e){ return (e.kind==="cost"?-1:1)*Math.abs(+e.amount||0); }
+  function mlab(m){ return m ? MN[+m.slice(5,7)-1]+" "+m.slice(0,4) : ""; }
+  var A=agg(sel()), inS=ev.filter(function(e){ return e.sage!=="out"; }).reduce(function(a,e){ return a+sv(e); },0), outS=ev.filter(function(e){ return e.sage==="out"; }).reduce(function(a,e){ return a+sv(e); },0);
+  var body='<div class="cards3" style="flex-wrap:wrap">'+ev.map(function(e){ var c=e.kind==="cost";
+    return '<div class="uc'+(c?"":" exp")+'" style="min-width:220px"><div class="utag"'+(c?'':' style="color:#0f9c5a"')+'>'+(c?"Once-off cost":"Once-off income")+(e.date?" · "+esc(mlab(e.date)):"")+'</div><div class="uusd"'+(c?' style="color:var(--expense)"':'')+'>'+rand(sv(e))+'</div><div class="uzar">'+esc(e.title||"")+'</div><div class="udesc">'+(e.sage==="out"?"Not yet in SAGE":"Already in SAGE")+(e.note?" · "+esc(e.note):"")+'</div></div>'; }).join("")+'</div>';
+  if(inS) body+='<div class="impact"><span class="big"'+(inS>0?' style="color:var(--bad)"':'')+'>'+mShort(A.pbt)+' → '+mShort(A.pbt-inS)+'</span><span>Profit before tax without the once-offs already in SAGE ('+rand(inS)+'): '+pct(A.pbt-inS,A.inc-Math.max(inS,0))+' of income. Shown for comparison only.</span></div>';
+  if(outS) body+='<div class="impact" style="background:rgba(23,178,106,.12);border-color:rgba(23,178,106,.35)"><span class="big"'+(outS<0?' style="color:var(--bad)"':'')+'>'+mShort(A.pbt)+' → '+mShort(A.pbt+outS)+'</span><span>Adding the once-offs not yet in SAGE ('+rand(outS)+') would take profit before tax to '+pct(A.pbt+outS,A.inc+Math.max(outS,0))+' of income.</span></div>';
+  body+='<p class="rnote">Typed in the review, not from SAGE. The report itself stays as booked.</p>';
+  return slide("once","Once-off events","Things that won't repeat",body,foot);
 }
 function takeawaysSlide(){
   var t=NOTES.takeaways||[];
@@ -589,8 +595,8 @@ $("rEditBtn").addEventListener("click", function(){ $("rEdit").classList.toggle(
 $("rEditClose").addEventListener("click", function(){ readEditor(); buildReview(); $("rEdit").classList.add("hidden"); });
 $("rEdit").addEventListener("input", function(){ readEditor(); NOTES.drafted=false; buildReview(); });
 $("rEdit").addEventListener("change", function(){ readEditor(); buildReview(); });
-$("rPipe").addEventListener("click", function(e){ var b=e.target.closest("[data-del]"); if(!b) return; readEditor(); NOTES.pipeline.splice(+b.dataset.del,1); fillEditor(); buildReview(); });
-$("rPipeAdd").addEventListener("click", function(){ readEditor(); NOTES.pipeline.push({item:"",usd:"",status:"received"}); fillEditor(); });
+$("rPipe").addEventListener("click", function(e){ var b=e.target.closest("[data-del]"); if(!b) return; readEditor(); NOTES.events.splice(+b.dataset.del,1); fillEditor(); buildReview(); });
+$("rPipeAdd").addEventListener("click", function(){ readEditor(); NOTES.events.push({title:"",date:(F.to||""),kind:"income",amount:"",sage:"in",note:""}); fillEditor(); });
 $("rRedraft").addEventListener("click", function(){ readEditor(); NOTES.takeaways=draftTakeaways(); NOTES.drafted=true; fillEditor(); buildReview(); });
 function b64utf8(x){ return btoa(unescape(encodeURIComponent(x))); }
 $("rSave").addEventListener("click", async function(){
@@ -720,7 +726,7 @@ function buildReview(){
   var R=L.filter(function(l){ return l.c==="REV"; }), rb=sumBy(R,function(l){ return l.s; });
   var rr=Object.keys(rb).map(function(k){ return {k:k,v:rb[k]}; }).sort(function(a,b){ return b.v-a.v; }).slice(0,8);
   S.push(slide("product","What we sold","Revenue by product",'<div class="chart">'+rbars(rr,A.rev,"#2f5fd0")+'</div><p class="rnote">From the product rules on invoice descriptions. DMC and Specialist courses are split Public / Private.</p>',foot));
-  if(NOTES){ S.push(pipelineSlide(foot)); S.push(takeawaysSlide()); }
+  if(NOTES){ var es=eventsSlide(foot); if(es) S.push(es); S.push(takeawaysSlide()); }
   $("slides").innerHTML=S.join("");
   RV.n=S.length; if(RV.i>=RV.n) RV.i=RV.n-1; showSlide();
   $("rPeriod").textContent=ent+" · "+per;

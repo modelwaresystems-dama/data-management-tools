@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.0">
-<meta name="released" content="2026-12-14 15:00 SAST">
+<meta name="version" content="1.2.0">
+<meta name="released" content="2026-12-15 11:15 SAST">
 <meta name="mw-asset" content="true">
 <title>MW Financial Report (SAGE)</title>
 <style>
@@ -342,7 +342,7 @@ function calcVal(t, ids){ return ids.reduce(function(a,id){ return a+(t[id]||0);
 function render(){
   if(!D) return;
   var L = sel(); var T = totals(L);
-  var rev=T.REV||0, gm=calcVal(T,["REV","DIR"]), pbt=calcVal(T,["REV","DIR","OI","IND","UNC"]), pat=pbt+(T.TAX||0);
+  var rev=T.REV||0, op=calcVal(T,["REV","DIR","OI","IND","UNC"]), gm=calcVal(T,["REV","DIR"]), pbt=calcVal(T,["REV","DIR","OI","IND","UNC","FX"]), pat=pbt+(T.TAX||0);
   var entTxt = F.entity==="ALL" ? "MWL + MWI" : F.entity;
   $("periodNote").textContent = entTxt+" · "+mLabel(F.from)+" to "+mLabel(F.to)+(F.to===MONTHS[MONTHS.length-1] && D.period && D.period.to ? " (last month runs to "+D.period.to+")" : "")+" · "+L.length.toLocaleString("en-ZA")+" lines";
   $("kpis").innerHTML = [
@@ -350,7 +350,8 @@ function render(){
     kpi("Direct costs", rand(T.DIR||0), pct(-(T.DIR||0),rev)+" of revenue"),
     kpi("Gross margin", rand(gm), pct(gm,rev)+" of revenue", gm>=0?"good":"bad"),
     kpi("Indirect costs", rand(T.IND||0), pct(-(T.IND||0),rev)+" of revenue"),
-    kpi("Profit before tax", rand(pbt), pct(pbt,rev)+" of revenue", pbt>=0?"good":"bad"),
+    kpi("Operating profit", rand(op), "before FX · "+pct(op,rev)+" of revenue", op>=0?"good":"bad"),
+    kpi("Profit before tax", rand(pbt), "after FX "+rand(T.FX||0)+" · "+pct(pbt,rev)+" of revenue", pbt>=0?"good":"bad"),
     kpi("Profit after tax", rand(pat), "Tax "+rand(T.TAX||0))
   ].join("");
   renderPL(L, rev);
@@ -440,7 +441,7 @@ function renderTrend(){
   var data = ms.map(function(m){
     var ls = D.lines.filter(function(l){ return l.d.slice(0,7)===m && inEnt(l); });
     var t = totals(ls);
-    return {m:m, rev:t.REV||0, cost:-((t.DIR||0)+(t.IND||0)), pbt:calcVal(t,["REV","DIR","OI","IND","UNC"])};
+    return {m:m, rev:t.REV||0, cost:-((t.DIR||0)+(t.IND||0)), pbt:calcVal(t,["REV","DIR","OI","IND","UNC","FX"])};
   });
   var W=Math.max(640, ms.length*110), H=340, pl=70, pb=40, pt=16, ih=H-pb-pt;
   var mx = Math.max.apply(null, data.map(function(d){ return Math.max(d.rev,d.cost,d.pbt,0); }).concat([1]));
@@ -516,7 +517,7 @@ $("txCsv").addEventListener("click", function(){ if(D) csv(txFiltered(sel()), "t
 function renderNotes(){
   var h='<h3>SAGE check (full period in the data, per entity)</h3><table><thead><tr><th class="l">Entity</th><th>Profit before tax: this report</th><th>SAGE Profit and Loss report</th><th>Difference</th><th class="l">Source</th></tr></thead><tbody>';
   ENT.forEach(function(e){
-    var t = totals(D.lines.filter(function(l){ return l.e===e; })), p = calcVal(t,["REV","DIR","OI","IND","UNC"]), sc=(D.sage_check||{})[e]||{};
+    var t = totals(D.lines.filter(function(l){ return l.e===e; })), p = calcVal(t,["REV","DIR","OI","IND","UNC","FX"]), sc=(D.sage_check||{})[e]||{};
     var diff = sc.pbt!=null ? p-sc.pbt : null;
     h+='<tr><td class="l">'+e+'</td><td>'+money(p)+'</td><td>'+(sc.pbt!=null?money(sc.pbt):"–")+'</td><td>'+(diff==null?"–":(Math.abs(diff)<100?'<span class="ok">'+money(diff)+' ✓</span>':money(diff)))+'</td><td class="l note">'+esc(sc.source||"")+(sc.note?"<br>"+esc(sc.note):"")+'</td></tr>';
   });
@@ -536,7 +537,7 @@ function draftTakeaways(){
   var L=sel(), A=agg(L), pr=prevRange(), out=[];
   var P = pr ? agg(D.lines.filter(function(l){ var m=l.d.slice(0,7); return m>=pr[0]&&m<=pr[1]&&inEnt(l); })) : null, pl = pr ? perLabel(pr[0],pr[1]) : "";
   out.push({n: A.pbt>=0 ? "Profit "+mShort(A.pbt) : "Loss "+mShort(-A.pbt),
-    t: "Profit before tax of "+rand(A.pbt)+" on "+rand(A.inc)+" of income ("+pct(A.pbt,A.inc)+")."+(P? " That is "+(A.pbt>=P.pbt?"up ":"down ")+rand(Math.abs(A.pbt-P.pbt)).replace("-","")+" on "+pl+" ("+pct(P.pbt,P.inc)+" then).":"")});
+    t: "Profit before tax of "+rand(A.pbt)+" on "+rand(A.inc)+" of income ("+pct(A.pbt,A.inc)+"): trading "+rand(A.op)+", FX "+rand(A.fx)+"."+(P? " That is "+(A.pbt>=P.pbt?"up ":"down ")+rand(Math.abs(A.pbt-P.pbt)).replace("-","")+" on "+pl+" ("+pct(P.pbt,P.inc)+" then).":"")});
   var gm=A.rev+(A.t.DIR||0), C=L.filter(function(l){ return l.c==="DIR"; }), cb=sumBy(C,function(l){ return l.s; }), top=Object.keys(cb).sort(function(a,b){ return cb[a]-cb[b]; })[0];
   out.push({n:"Gross margin "+pct(gm,A.rev), t:"Direct costs were "+rand(-(A.t.DIR||0))+" ("+pct(-(A.t.DIR||0),A.rev)+" of revenue)"+(top?", led by "+top+" at "+rand(-cb[top]):"")+"."});
   var K=L.filter(function(l){ return l.c==="DIR"||l.c==="IND"; }), kb=sumBy(K,function(l){ return l.s; });
@@ -627,8 +628,8 @@ var RV = {i:0, n:0};
 function fyQ(m){ var mo=+m.slice(5,7), y=+m.slice(0,4), fy=mo>=4?y:y-1, q=mo>=4?Math.floor((mo-4)/3)+1:4; return {k:fy+"-Q"+q, label:"Q"+q+" "+String(fy).slice(2)+"/"+String(fy+1).slice(2)}; }
 function perLabel(a,b){ return a===b ? mLabel(a) : mLabel(a)+" – "+mLabel(b); }
 function agg(lines){
-  var t=totals(lines), inc=(t.REV||0)+(t.OI||0), cost=(t.DIR||0)+(t.IND||0)+(t.UNC||0), pbt=inc+cost, pat=pbt+(t.TAX||0);
-  return {t:t, inc:inc, rev:t.REV||0, cost:cost, pbt:pbt, pat:pat, tax:t.TAX||0};
+  var t=totals(lines), inc=(t.REV||0)+(t.OI||0), cost=(t.DIR||0)+(t.IND||0)+(t.UNC||0), op=inc+cost, fx=t.FX||0, pbt=op+fx, pat=pbt+(t.TAX||0);
+  return {t:t, inc:inc, rev:t.REV||0, cost:cost, op:op, fx:fx, pbt:pbt, pat:pat, tax:t.TAX||0};
 }
 function prevRange(){
   var i0=MONTHS.indexOf(F.from), i1=MONTHS.indexOf(F.to), n=i1-i0+1;
@@ -666,8 +667,8 @@ function gapChart(G){
     s+='<text x="'+(xi+bw/2)+'" y="'+(yi-8)+'" text-anchor="middle" font-size="20" fill="#5B6b84">'+num(g.a.inc)+'</text>';
     s+='<text x="'+(xc+bw/2)+'" y="'+(yc-8)+'" text-anchor="middle" font-size="20" fill="#6a46ef">'+num(-g.a.cost)+'</text>';
     s+='<path d="M '+(xi+bw/2)+' '+(hy+22)+' L '+(xi+bw/2)+' '+hy+' L '+(xc+bw/2)+' '+hy+' L '+(xc+bw/2)+' '+(hy+22)+'" stroke="#0F1B2D" stroke-width="2.2" fill="none"/>';
-    s+='<text x="'+cx+'" y="'+(hy-30)+'" text-anchor="middle" font-size="24" font-weight="700" fill="'+(g.a.pbt>=0?"#17b26a":"#B3261E")+'">Profit '+mShort(g.a.pbt)+'</text>';
-    s+='<text x="'+cx+'" y="'+(hy-8)+'" text-anchor="middle" font-size="19" fill="#0F1B2D">'+pct(g.a.pbt,g.a.inc)+' of income</text>';
+    s+='<text x="'+cx+'" y="'+(hy-30)+'" text-anchor="middle" font-size="24" font-weight="700" fill="'+(g.a.op>=0?"#17b26a":"#B3261E")+'">'+(g.a.op>=0?"Profit ":"Loss ")+mShort(Math.abs(g.a.op))+'</text>';
+    s+='<text x="'+cx+'" y="'+(hy-8)+'" text-anchor="middle" font-size="19" fill="#0F1B2D">'+pct(g.a.op,g.a.inc)+' · FX '+mShort(g.a.fx)+'</text>';
     s+='<text x="'+cx+'" y="'+(base+40)+'" text-anchor="middle" font-size="24" font-weight="700" fill="#0F1B2D">'+esc(g.label)+'</text>';
   });
   return s+'</svg>';
@@ -720,11 +721,11 @@ function buildReview(){
   var foot=ent+" · "+per+" · SAGE data pulled "+((D.sources||{}).sage_pulled||"?");
   var S=[];
   S.push('<div class="slide dark" data-s="cover"><p class="eyebrow">Monthly financial review</p><h1>'+esc(per)+'</h1><p class="lead">'+esc(ent)+' · '+esc(D.label||"")+'</p><p class="lead">Figures match SAGE as booked. Data generated '+esc(D.generated||"")+'.</p><div class="rfoot"><span>Modelware · Financial review</span><span>MW Financial Report v'+esc(VERSION)+'</span></div></div>');
-  var body='<div class="rk">'+rk("Income",rand(A.inc),"Revenue + other income","",P?deltaHtml(A.inc,P.inc,pl):"")+rk("Costs",rand(-A.cost),"Direct + indirect · "+pct(-A.cost,A.inc)+" of income","",P?deltaHtml(-A.cost,-P.cost,pl,true):"")+rk("Profit before tax",rand(A.pbt),pct(A.pbt,A.inc)+" of income",A.pbt>=0?"good":"bad",P?deltaHtml(A.pbt,P.pbt,pl):"")+rk("Profit after tax",rand(A.pat),pct(A.pat,A.inc)+" · tax "+rand(-A.tax).replace("R -","-R "),A.pat>=0?"good":"bad",P?deltaHtml(A.pat,P.pat,pl):"")+'</div>';
+  var body='<div class="rk">'+rk("Income",rand(A.inc),"Revenue + other income","",P?deltaHtml(A.inc,P.inc,pl):"")+rk("Costs",rand(-A.cost),"Direct + indirect · "+pct(-A.cost,A.inc)+" of income","",P?deltaHtml(-A.cost,-P.cost,pl,true):"")+rk("Operating profit",rand(A.op),"before FX · "+pct(A.op,A.inc)+" of income",A.op>=0?"good":"bad",P?deltaHtml(A.op,P.op,pl):"")+rk("Profit before tax",rand(A.pbt),"FX "+rand(A.fx)+" · "+pct(A.pbt,A.inc)+" of income",A.pbt>=0?"good":"bad",P?deltaHtml(A.pbt,P.pbt,pl):"")+rk("Profit after tax",rand(A.pat),pct(A.pat,A.inc)+" · tax "+rand(-A.tax).replace("R -","-R "),A.pat>=0?"good":"bad",P?deltaHtml(A.pat,P.pat,pl):"")+'</div>';
   var gm=A.rev+(A.t.DIR||0);
   body+='<div class="impact"><span class="big">'+pct(gm,A.rev)+'</span><span>gross margin on revenue (revenue less direct costs: '+rand(gm)+'). Direct costs '+rand(-(A.t.DIR||0))+', indirect costs '+rand(-(A.t.IND||0))+'.</span></div>';
   S.push(slide("glance","The period at a glance",(A.pbt>=0?"A ":"A loss of ")+mShort(Math.abs(A.pbt))+(A.pbt>=0?" profit":"")+" on "+mShort(A.inc)+" of income",body,foot));
-  S.push(slide("gap","Income vs costs","The profit gap, "+($("rGroup").value==="quarter"?"quarter by quarter":"month by month"),'<div class="legend"><span><i class="sw" style="background:var(--income)"></i>Income</span><span><i class="sw" style="background:var(--expense)"></i>Costs (direct + indirect)</span><span><i class="sw" style="background:var(--green)"></i>Profit gap (before tax)</span></div><div class="chart">'+gapChart(G)+'</div>',foot));
+  S.push(slide("gap","Income vs costs","The profit gap, "+($("rGroup").value==="quarter"?"quarter by quarter":"month by month"),'<div class="legend"><span><i class="sw" style="background:var(--income)"></i>Income</span><span><i class="sw" style="background:var(--expense)"></i>Costs (direct + indirect)</span><span><i class="sw" style="background:var(--green)"></i>Operating profit gap (before FX)</span><span style="color:var(--muted)">FX sits on its own line; profit before tax matches SAGE</span></div><div class="chart">'+gapChart(G)+'</div>',foot));
   S.push(slide("margin","Profitability","Margin by period: before vs after tax",'<div class="legend"><span><i class="sw" style="background:#94a3b8"></i>Margin before tax</span><span><i class="sw" style="background:var(--expense)"></i>Margin after tax</span>'+(G.length>1?'<span><i class="sw" style="background:var(--green)"></i>Whole period</span>':'')+'</div><div class="chart">'+marginChart(G,A)+'</div><p class="rnote">Margin = profit ÷ income. Tax is booked when SAGE posts it, so after-tax margins jump in the months it lands.</p>',foot));
   var C=L.filter(function(l){ return l.c==="DIR"||l.c==="IND"||l.c==="UNC"; }), cb=sumBy(C,function(l){ return l.s; });
   var cr=Object.keys(cb).map(function(k){ return {k:k,v:cb[k]}; }).sort(function(a,b){ return a.v-b.v; }).slice(0,7);

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="4.33.3">
+<meta name="version" content="4.34.0">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-15T13:14:44+02:00">
+<meta name="build-time" content="2026-12-15T13:17:40+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A visual Golden Thread value realisation dashboard for a municipal fleet. Filters sit at the top; workspaces show indicator tiles, gauges, flows, heat maps and gate tracks; any tile drills into an entity page with value, execution and readiness panels and trace up, down and across navigation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -508,6 +508,8 @@ function statusOf(id){const r=IDX[id];if(!r)return["N","—"];const t=r._type;
   if(STRAT_T.has(t))return sStatus(id);if(t==="Initiative"&&r.type==="Strategic roadmap project")return projStatus(r);
   if(t==="KPIDefinition")return kpiStatus(id);
   if(t==="BusinessProcess"&&r.decisionTimeKPI&&IDX[r.decisionTimeKPI]){const k=kpiStatus(r.decisionTimeKPI);return k[0]==="G"?["G","On track"]:k[0]==="A"?["A","At risk"]:k[0]==="R"?["R","Off track"]:k}
+  if(t==="StakeholderJourney"){const us=relUC(id).filter(u=>UCS.includes(u)).map(u=>[u,statusOf(u)]).filter(x=>x[1][0]!=="N");if(!us.length)return["N","No use case at its stages"];const n=us.length,c={G:0,A:0,R:0};us.forEach(x=>c[x[1][0]]++);
+    const w=c.R/n>=0.3?"R":(c.R+c.A)/n>=0.4?"A":"G",rd=us.filter(x=>x[1][0]==="R").map(x=>x[0]).join(" ");return[w,(w==="R"?c.R+" of "+n+" use cases red ("+rd+"), 30%+ is red":w==="A"?(c.R+c.A)+" of "+n+" use cases red or amber, 40%+ is amber":c.G+" of "+n+" use cases green")+" · "+c.R+" red, "+c.A+" amber, "+c.G+" green"]}
   if(t==="AIUseCase")return r.modelled?valueStatus(id):["N","Not modelled"];
   if(t==="BusinessCapability"){if(r.currentMaturity==null)return["N",""];const g=r.requiredMaturity-r.currentMaturity;return g<=0?["G","At required maturity"]:g===1?["A","Gap 1"]:["R","Gap "+g]}
   if(t==="DataProduct"){if(r.qualityScore==null)return["N",""];return r.qualityScore>=80?["G","Fit"]:r.qualityScore>=65?["A","Partly fit"]:["R","Not fit"]}
@@ -606,7 +608,8 @@ function unmodelledPage(id){const r=IDX[id],v=r.portfolioValue,rd=r.portfolioRea
   <div class="tile" style="margin-top:12px"><div class="lab">Modelled end to end today</div>${peers}</div>`}
 
 /* ---------- entity page ---------- */
-function ownerOf(id){const r=IDX[id];if(r.ownerRole)return r.ownerRole;if(r.accountableRole)return r.accountableRole;const u=relUC(id)[0];if(u){const g=curGate(u),a=E("AccountabilityAssignment").find(x=>x.useCase===u&&(!g||x.gate===g.gate)&&/A/.test(x.raci));if(a)return nm(a.role)+" (accountable"+(g?" at "+g.gate:"")+")"}return""}
+function ownerOf(id){const r=IDX[id];if(r._type==="StakeholderJourney"){const row=(RAW.reference.raciGeneral||[]).find(x=>x.activity==="Manage workforce adoption"),R=RAW.reference.roles||[];if(row){const who=f=>R.filter((x,i)=>(row.values[i]||"").split("/").includes(f)).map(x=>x.name).join(", ");return"Accountable "+who("A")+" · Responsible "+who("R")+" (RACI: Manage workforce adoption)"}}
+if(r.ownerRole)return r.ownerRole;if(r.accountableRole)return r.accountableRole;const u=relUC(id)[0];if(u){const g=curGate(u),a=E("AccountabilityAssignment").find(x=>x.useCase===u&&(!g||x.gate===g.gate)&&/A/.test(x.raci));if(a)return nm(a.role)+" (accountable"+(g?" at "+g.gate:"")+")"}return""}
 function entityPage(id){const r=IDX[id];if(!r)return`<div class="empty">Element ${esc(id)} is not in this data set.</div>`;
   if(STRAT_T.has(r._type)||r.type==="Strategic roadmap project")return strategyPage(id);
   if(r._type==="AIUseCase"&&!r.modelled)return unmodelledPage(id);
@@ -628,7 +631,8 @@ function entityPage(id){const r=IDX[id];if(!r)return`<div class="empty">Element 
   const grp=(title,ids,sub)=>ids.length?`<div class="lab" style="margin-top:8px">${title}</div><div>${ids.map(x=>node(x,sub?sub(x):statusOf(x)[1])).join("")}</div>`:"";
   const dataDeps=of(dn,"DataProduct").map(p=>{const doms=LINKS.filter(l=>l.source===p&&l.verb==="represents").map(l=>l.target),pl=LINKS.filter(l=>l.source===p&&l.verb==="hosted on").map(l=>l.target);return`<div class="row" style="gap:2px">${doms.map(d=>node(d)).join("")}<span class="arrow">→</span>${node(p)}<span class="arrow">→</span>${pl.map(x=>node(x)).join("")}</div>`}).join("");
   const exec=`<div class="panel"><h3>Execution</h3>${grp("Supporting capabilities",[...of(up,"BusinessCapability"),...of(dn,"BusinessCapability")])}${grp("Processes and decisions",[...of(up,"BusinessProcess"),...of(up,"BusinessDecision"),...of(dn,"BusinessProcess"),...of(dn,"BusinessDecision")])}${grp("AI and data initiatives",[...of(dn,"AIUseCase"),...of(up,"AIUseCase"),...of(dn,"DataInitiative"),...of(dn,"Initiative")].filter(x=>x!==id))}
-   ${dataDeps?`<div class="lab" style="margin-top:8px">Data dependencies · domain → product → platform</div>${dataDeps}`:""}${!up.length&&!dn.length?'<div class="zero"></div>':""}</div>`;
+   ${dataDeps?`<div class="lab" style="margin-top:8px">Data dependencies · domain → product → platform</div>${dataDeps}`:""}</div>`;
+  const execX=exec.replace(/<[^>]*>/g,"").replace("Execution","").trim()?exec:`<div class="panel"><h3>Execution</h3><div class="lab" style="white-space:normal">${LEVEL[r._type]!=null?`Nothing executes ${esc(id)} yet: no capability, process, decision, use case or data product is linked to it on the Golden Thread.`:`Nothing executes ${esc(id)}: a ${esc(r._type.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/([A-Z])([A-Z][a-z])/g,"$1 $2").toLowerCase())} is a supporting record, not an element on the Golden Thread, and no capability, process, decision, use case or data product is linked to it.`}</div></div>`;
   const g=u?curGate(u):null;const gaps=u?E("ReadinessAssessment").filter(x=>x.useCase===u&&x.kind==="scorecard"&&x.score<x.required).sort((a,b)=>a.score-b.score).slice(0,3):[];
   const ready=`<div class="panel"><h3>Readiness${u?" · "+esc(u):""}</h3>${u?`<div class="dials">${dials(u)}</div><div class="lab" style="margin-top:8px">Critical gaps</div>${gaps.length?gaps.map(x=>`<div>${stc(["R",x.scorecard+": "+x.dimension+" "+x.score+"/"+x.required])}</div>`).join(""):'<span class="nil"></span>'}<div class="lab" style="margin-top:8px">CPMAI gate status</div>${g?`<b>${esc(g.gate+" "+g.decision)}</b>`:'<span class="nil"></span>'}`:'<div class="zero"></div>'}</div>`;
   const tb=(k2,ic,l,s)=>`<button class="tbtn${view.trace===k2?" on":""}" data-trace="${k2}"><b>${ic}</b><span><b style="font-size:14px">${l}</b><br><span class="lab">${s}</span></span></button>`;
@@ -636,7 +640,7 @@ function entityPage(id){const r=IDX[id];if(!r)return`<div class="empty">Element 
   const chainIds=view.trace==="up"?up.concat([id]):view.trace==="down"?[id].concat(dn):across;
   const chain=chainIds.length?chainIds.map((x,i)=>(i?`<span class="sepr">${view.trace==="across"?"·":"›"}</span>`:"")+(x===id?`<span class="node" style="border-color:var(--gold);background:var(--goldbg)"><b>${esc(x)}</b>&nbsp;${esc(nm(x))}</span>`:node(x,IDX[x]._type))).join(""):'<span class="lab">Nothing in this direction</span>';
   return`<div class="ehead"><div style="flex:1;min-width:220px"><div class="lab">${esc(r._type.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/([A-Z])([A-Z][a-z])/g,"$1 $2"))}</div><h2>${esc(id)} ${esc(r.name||r.requirement||"")}</h2>${ownerOf(id)?`<div class="lab">Owner: ${esc(ownerOf(id))}</div>`:""}${(r.docRefs||[]).length?`<div class="lab dsrc">Source ${r.docRefs.map(citeChip).join(" ")}</div>`:""}</div><div class="st3">${stc(sV)}${stc(sR)}${stc(sA)}</div></div>
-  <div class="ent3">${value}${exec}${ready}</div><div class="trace">${tb("up","↑","Trace up","justify value")}${tb("down","↓","Trace down","inspect data and platform")}${tb("across","↔","Trace across","related elements")}</div><div class="chain">${chain}</div>`}
+  <div class="ent3">${value}${execX}${ready}</div><div class="trace">${tb("up","↑","Trace up","justify value")}${tb("down","↓","Trace down","inspect data and platform")}${tb("across","↔","Trace across","related elements")}</div><div class="chain">${chain}</div>`}
 
 /* ---------- the Golden Thread spine ---------- */
 /* v4.33.2: a journey lights its own path: its stakeholder and value proposition, the value stages it intersects,

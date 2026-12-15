@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="4.32.0">
+<meta name="version" content="4.33.0">
 <meta name="mw-asset" content="true">
-<meta name="build-time" content="2026-12-15T13:03:52+02:00">
+<meta name="build-time" content="2026-12-15T13:07:49+02:00">
 <title>CCT Fleet Value Realisation Dashboard</title>
 <meta name="claude:search" content="A visual Golden Thread value realisation dashboard for a municipal fleet. Filters sit at the top; workspaces show indicator tiles, gauges, flows, heat maps and gate tracks; any tile drills into an entity page with value, execution and readiness panels and trace up, down and across navigation.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -997,6 +997,7 @@ const RAGRULE="Red when 30% or more of the objective's KPIs are in Shortfall; Am
 function outKs(r){return[...new Set((r.bsObjectives||[]).flatMap(b=>skCache().byObj[b]||[]))]}
 function outStatus(r){const ks=outKs(r).map(k=>skStatus(k)).filter(s=>s[0]!=="N");if(!ks.length)return["N","Not measured"];const n=ks.length,R=ks.filter(s=>s[0]==="R").length,A=ks.filter(s=>s[0]==="A").length;
   return R/n>=0.3?["R",R+" of "+n+" KPIs short"]:(R+A)/n>=0.4?["A",(R+A)+" of "+n+" need attention"]:["G",(n-R-A)+" of "+n+" met"]}
+const PILRULE="share"; /* pillar roll-up: share (as outcomes) | worst | average */
 function sStatus(id){const r=IDX[id],t=r._type;
   if(t==="StrategyKPI")return skStatus(id);
   if(["BusinessStrategicObjective","AIStrategicObjective","DataStrategyObjective","DataManagementObjective","StrategyGovernanceArea"].includes(t))return objStatus(id);
@@ -1005,6 +1006,11 @@ function sStatus(id){const r=IDX[id],t=r._type;
   if(t==="StrategyControl"){const a=E("StrategyControlAssessment").find(x=>x.control===id);return a?[({B:"B"})[CM[a.result]]||CM[a.result]||"N",a.result]:["N","Not assessed"]}
   if(t==="StrategicTension"){const tb=tension(r);return tb?[Math.abs(tb.lean)>=25?"A":"G",tb.label]:["N",""]}
   if(t==="DataQualityRule"){const o=skCache().dq[id]||[];if(!o.length)return["N",""];const v=o[o.length-1].passRate;const tx=(v>=r.threshold?"Pass ":"Fail ")+v+"% vs "+r.threshold+"%";return v>=r.threshold?["G",tx]:v>=r.threshold-5?["A",tx]:["R",tx]}
+  if(t==="StrategicPillar"&&(r.useCases||[]).length){const us=r.useCases.filter(u=>IDX[u]).map(u=>[u,statusOf(u)]).filter(x=>x[1][0]!=="N");if(!us.length)return["N","Not assessed"];
+    const c={G:0,A:0,R:0};us.forEach(x=>c[x[1][0]]=(c[x[1][0]]||0)+1);const n=us.length,cnt=" · "+c.R+" red, "+c.A+" amber, "+c.G+" green",rd=us.filter(x=>x[1][0]==="R").map(x=>x[0]).join(" ");
+    if(PILRULE==="worst"){const w=worst(us.map(x=>x[1]))[0],wu=us.filter(x=>x[1][0]===w).map(x=>x[0]).join(" ");return[w,({R:"Red",A:"Amber",G:"Green"})[w]+": worst of "+n+" use cases ("+wu+")"+cnt]}
+    if(PILRULE==="average"){const v=us.reduce((a,x)=>a+({G:3,A:2,R:1})[x[1][0]],0)/n,w=v>=2.5?"G":v>=1.75?"A":"R";return[w,({R:"Red",A:"Amber",G:"Green"})[w]+": average "+v.toFixed(1)+" of "+n+" use cases (green 3, amber 2, red 1)"+cnt]}
+    const w=c.R/n>=0.3?"R":(c.R+c.A)/n>=0.4?"A":"G";return[w,({R:"Red",A:"Amber",G:"Green"})[w]+": "+(w==="R"?c.R+" of "+n+" use cases red ("+rd+"), 30%+ is red":w==="A"?(c.R+c.A)+" of "+n+" use cases red or amber, 40%+ is amber":(c.G)+" of "+n+" use cases green")+cnt]}
   if(t==="CriticalDataElement"){const s=E("DataQualityRule").filter(q=>q.cde===id).map(q=>sStatus(q.id)).filter(x=>x[0]!=="N");return s.length?worst(s):["N",""]}
   return["N",""]}
 function projStatus(p){const s=(p.bsObjectives||[]).map(objStatus).filter(x=>x[0]!=="N");return s.length?[worst(s)[0],"Rank "+p.currentRank]:["N","Rank "+(p.currentRank??"—")]}
@@ -1132,7 +1138,7 @@ function pFocus(){const vis=new Set(pActs().filter(a=>!ucF||pProgUCs(a).includes
 const fchip=f=>{const r=IDX[f];return`<button class="fc q${r.quadrant}${view.sel===f?" on":""}" data-sel="${esc(f)}" title="${esc(r.name)}"><b>${esc(f)}</b> ${esc(r.name)}</button>`};
 function pStatement(){const st=E("BusinessStrategyStatement")[0];if(!st)return"";const outs=E("StrategicOutcome");
   return SV("pstmt","Business Strategy",card("Strategy House","CCT Fleet Management business strategy on one page",houseImg())+`<div class="vc pst"><div class="lab">Strategic proposition</div><div class="pstq">${esc(st.statement)}</div><div class="lab" style="margin-top:8px">Strategic question: ${esc(st.question)}</div></div>
-  <div class="scols">${outs.map(o=>`<div class="scol"><button class="soh ${L(sStatus(o.id))}" data-sel="${esc(o.id)}"><span class="lab">Strategic outcome</span><b>${esc(o.name)}</b></button>${E("StrategicPillar").filter(p=>p.outcome===o.id).map(p=>`<button class="tile pil${view.sel===p.id?" on":""}" data-sel="${esc(p.id)}"><div class="lab">Pillar ${esc(p.id.slice(4))} · ${esc(p.value)}</div><b>${esc(p.name)}</b><div class="lab">${esc(p.objective)}</div>${(p.useCases||[]).length?`<div class="lab">${p.useCases.length} use cases</div>`:""}</button>`).join("")}</div>`).join("")}</div>`)}
+  <div class="scols">${outs.map(o=>`<div class="scol"><button class="soh ${L(sStatus(o.id))}" data-sel="${esc(o.id)}"><span class="lab">Strategic outcome</span><b>${esc(o.name)}</b></button>${E("StrategicPillar").filter(p=>p.outcome===o.id).map(p=>`<button class="tile pil${view.sel===p.id?" on":""}" data-sel="${esc(p.id)}"><div class="lab">Pillar ${esc(p.id.slice(4))} · ${esc(p.value)}</div><b>${esc(p.name)}</b><div class="lab">${esc(p.objective)}</div>${(p.useCases||[]).length?`<div class="lab">${p.useCases.length} use cases</div>${stc(sStatus(p.id))}`:""}</button>`).join("")}</div>`).join("")}</div>`)}
 function pSwot(){const {fac}=pFocus(),F=E("SWOTFactor");
   const box=q=>{const fs=F.filter(f=>f.quadrant===q&&fac.has(f.id));return`<div class="sq q${q}"><div class="sqh"><b>${QNM[q]}</b><span class="lab">${QS[q]} · ${fs.length} of ${F.filter(f=>f.quadrant===q).length}</span></div><div class="sqb">${fs.map(f=>{const n=E("TOWSAction").filter(a=>a.factors.includes(f.id)).length;return`<button class="sf${view.sel===f.id?" on":""}" data-sel="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(f.name)}</span><small>${f.tag?`<span class="ptag">${esc(f.tag)}</span> `:""}${n} TOWS action${n===1?"":"s"} · ${f.evidenceCount||0} evidence</small></button>`}).join("")||`<div class="lab">None on this thread</div>`}</div></div>`};
   return SV("pswot","SWOT",`<div class="swot"><div class="sax lab">Helpful</div><div class="sax lab">Harmful</div>${box("S")}${box("W")}${box("O")}${box("T")}</div><div class="lab" style="margin-top:6px">Top row internal, bottom row external. Select a factor to see the TOWS actions it drives. Tags: Business, Data or Technology.</div>`+card("Evidence behind each factor","each line is labelled Worked example or Model (demo evidence, approved 15 Dec)",pEvid(F.filter(f=>fac.has(f.id)))))}

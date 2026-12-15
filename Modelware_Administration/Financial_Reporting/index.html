@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.0">
-<meta name="released" content="2026-12-15 11:15 SAST">
+<meta name="version" content="1.3.0">
+<meta name="released" content="2026-12-15 11:40 SAST">
 <meta name="mw-asset" content="true">
 <title>MW Financial Report (SAGE)</title>
 <style>
@@ -155,6 +155,7 @@
         <label class="f">From<select id="fFrom"></select></label>
         <label class="f">To<select id="fTo"></select></label>
         <label class="f">Quick period<select id="fQuick"><option value="">Choose…</option><option value="YTD">Year to date</option><option value="Q1">Q1 (Apr–Jun)</option><option value="Q2">Q2 (Jul–Sep)</option><option value="Q3">Q3 (Oct–Dec)</option><option value="Q4">Q4 (Jan–Mar)</option></select></label>
+        <label class="f hidden" id="draftWrap" title="The current month pulled so far from SAGE. Its FX is revalued at the pull date and changes with every re-pull; the month-end pull replaces it.">Open month<span style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="fDraft"> <span id="draftLbl">Include month to date (draft)</span></span></label>
         <label class="f">Columns<select id="fCols"><option value="ent">By entity</option><option value="month">By month</option></select></label>
       </div>
       <p class="note" id="periodNote" style="margin:8px 0 0"></p>
@@ -312,18 +313,31 @@ $("fileIn").addEventListener("change", function(ev){
 $("btnPrint").addEventListener("click", function(){ window.print(); });
 
 // ---------- data ----------
+var RAW=null;
+function draftInfo(){ return RAW && (RAW.draft||[])[0] || null; }
 function useData(d, src){
   if(!d || d.schema!=="mw-fin-report/1" || !Array.isArray(d.lines)) { status("This file is not a financial-report data file (schema mw-fin-report/1).", true); return; }
-  D = d;
-  MONTHS = Array.from(new Set(d.lines.map(function(l){ return l.d.slice(0,7); }))).sort();
-  var opts = MONTHS.map(function(m){ return '<option value="'+m+'">'+mLabel(m)+'</option>'; }).join("");
+  RAW = d;
+  var dr = draftInfo();
+  $("draftWrap").classList.toggle("hidden", !dr);
+  if(dr) $("draftLbl").textContent = "Include "+mLabel(dr.month)+" to "+dayLabel(dr.to)+" (draft)";
+  applyDraft(src);
+}
+function dayLabel(iso){ var M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return (+iso.slice(8,10))+" "+M[+iso.slice(5,7)-1]; }
+function isDraftMonth(m){ var dr=draftInfo(); return !!(dr && $("fDraft").checked && m===dr.month); }
+$("fDraft").addEventListener("change", function(){ if(RAW) applyDraft(); });
+function applyDraft(src){
+  var d = RAW, on = $("fDraft").checked && !!draftInfo();
+  D = Object.assign({}, d, {lines: on ? d.lines : d.lines.filter(function(l){ return !l.dr; })});
+  var keepFrom = F.from;
+  MONTHS = Array.from(new Set(D.lines.map(function(l){ return l.d.slice(0,7); }))).sort();
+  var opts = MONTHS.map(function(m){ return '<option value="'+m+'">'+mLabel(m)+(isDraftMonth(m)?' (draft)':'')+'</option>'; }).join("");
   $("fFrom").innerHTML = opts; $("fTo").innerHTML = opts;
-  F.from = MONTHS[0]; F.to = MONTHS[MONTHS.length-1];
+  F.from = (src==null && keepFrom && MONTHS.indexOf(keepFrom)>=0) ? keepFrom : MONTHS[0]; F.to = MONTHS[MONTHS.length-1];
   $("fFrom").value=F.from; $("fTo").value=F.to;
   $("txSection").innerHTML = '<option value="">All sections</option>'+d.sections.filter(function(s){ return !s.calc; }).map(function(s){ return '<option value="'+s.id+'">'+esc(s.label)+'</option>'; }).join("");
   $("dataStamp").textContent = (d.label||d.id)+" · data generated "+(d.generated||"?")+" · SAGE pulled "+((d.sources||{}).sage_pulled||"?");
-  status("Loaded "+d.lines.length.toLocaleString("en-ZA")+" report lines from "+src+".");
-  $("srcDetails").open=false; $("app").classList.remove("hidden");
+  if(src!=null){ status("Loaded "+d.lines.length.toLocaleString("en-ZA")+" report lines from "+src+"."); $("srcDetails").open=false; } $("app").classList.remove("hidden");
   OPEN={}; closeDrill(); render();
 }
 function inPeriod(l){ var m=l.d.slice(0,7); return m>=F.from && m<=F.to; }
@@ -344,7 +358,7 @@ function render(){
   var L = sel(); var T = totals(L);
   var rev=T.REV||0, op=calcVal(T,["REV","DIR","OI","IND","UNC"]), gm=calcVal(T,["REV","DIR"]), pbt=calcVal(T,["REV","DIR","OI","IND","UNC","FX"]), pat=pbt+(T.TAX||0);
   var entTxt = F.entity==="ALL" ? "MWL + MWI" : F.entity;
-  $("periodNote").textContent = entTxt+" · "+mLabel(F.from)+" to "+mLabel(F.to)+(F.to===MONTHS[MONTHS.length-1] && D.period && D.period.to ? " (last month runs to "+D.period.to+")" : "")+" · "+L.length.toLocaleString("en-ZA")+" lines";
+  $("periodNote").textContent = entTxt+" · "+mLabel(F.from)+" to "+mLabel(F.to)+(F.to===MONTHS[MONTHS.length-1] && !isDraftMonth(F.to) && D.period && D.period.to ? " (last month runs to "+D.period.to+")" : "")+" · "+L.length.toLocaleString("en-ZA")+" lines"+(isDraftMonth(F.to)?" · DRAFT: "+mLabel(F.to)+" runs to "+dayLabel(draftInfo().to)+" only; its FX is revalued at the pull date and the month-end pull replaces it":"");
   $("kpis").innerHTML = [
     kpi("Revenue", rand(rev), L.filter(function(l){return l.c==="REV";}).length+" invoice lines"),
     kpi("Direct costs", rand(T.DIR||0), pct(-(T.DIR||0),rev)+" of revenue"),
@@ -515,9 +529,9 @@ $("txSection").addEventListener("change", function(){ if(D) renderTx(sel()); });
 $("txCsv").addEventListener("click", function(){ if(D) csv(txFiltered(sel()), "transactions"); });
 
 function renderNotes(){
-  var h='<h3>SAGE check (full period in the data, per entity)</h3><table><thead><tr><th class="l">Entity</th><th>Profit before tax: this report</th><th>SAGE Profit and Loss report</th><th>Difference</th><th class="l">Source</th></tr></thead><tbody>';
+  var h='<h3>SAGE check (all closed months, per entity; the draft month is never included)</h3><table><thead><tr><th class="l">Entity</th><th>Profit before tax: this report</th><th>SAGE Profit and Loss report</th><th>Difference</th><th class="l">Source</th></tr></thead><tbody>';
   ENT.forEach(function(e){
-    var t = totals(D.lines.filter(function(l){ return l.e===e; })), p = calcVal(t,["REV","DIR","OI","IND","UNC","FX"]), sc=(D.sage_check||{})[e]||{};
+    var t = totals(RAW.lines.filter(function(l){ return l.e===e && !l.dr; })), p = calcVal(t,["REV","DIR","OI","IND","UNC","FX"]), sc=(D.sage_check||{})[e]||{};
     var diff = sc.pbt!=null ? p-sc.pbt : null;
     h+='<tr><td class="l">'+e+'</td><td>'+money(p)+'</td><td>'+(sc.pbt!=null?money(sc.pbt):"–")+'</td><td>'+(diff==null?"–":(Math.abs(diff)<100?'<span class="ok">'+money(diff)+' ✓</span>':money(diff)))+'</td><td class="l note">'+esc(sc.source||"")+(sc.note?"<br>"+esc(sc.note):"")+'</td></tr>';
   });
@@ -718,7 +732,7 @@ function buildReview(){
   var L=sel(), A=agg(L), G=groups(L), per=perLabel(F.from,F.to), ent=F.entity==="ALL"?"Combined MWL + MWI":F.entity;
   var pr=prevRange(), P=null, pl="";
   if(pr){ P=agg(D.lines.filter(function(l){ var m=l.d.slice(0,7); return m>=pr[0]&&m<=pr[1]&&inEnt(l); })); pl=perLabel(pr[0],pr[1]); }
-  var foot=ent+" · "+per+" · SAGE data pulled "+((D.sources||{}).sage_pulled||"?");
+  var foot=ent+" · "+per+" · SAGE data pulled "+((D.sources||{}).sage_pulled||"?")+(isDraftMonth(F.to)?" · "+mLabel(F.to)+" is DRAFT to "+dayLabel(draftInfo().to):"");
   var S=[];
   S.push('<div class="slide dark" data-s="cover"><p class="eyebrow">Monthly financial review</p><h1>'+esc(per)+'</h1><p class="lead">'+esc(ent)+' · '+esc(D.label||"")+'</p><p class="lead">Figures match SAGE as booked. Data generated '+esc(D.generated||"")+'.</p><div class="rfoot"><span>Modelware · Financial review</span><span>MW Financial Report v'+esc(VERSION)+'</span></div></div>');
   var body='<div class="rk">'+rk("Income",rand(A.inc),"Revenue + other income","",P?deltaHtml(A.inc,P.inc,pl):"")+rk("Costs",rand(-A.cost),"Direct + indirect · "+pct(-A.cost,A.inc)+" of income","",P?deltaHtml(-A.cost,-P.cost,pl,true):"")+rk("Operating profit",rand(A.op),"before FX · "+pct(A.op,A.inc)+" of income",A.op>=0?"good":"bad",P?deltaHtml(A.op,P.op,pl):"")+rk("Profit before tax",rand(A.pbt),"FX "+rand(A.fx)+" · "+pct(A.pbt,A.inc)+" of income",A.pbt>=0?"good":"bad",P?deltaHtml(A.pbt,P.pbt,pl):"")+rk("Profit after tax",rand(A.pat),pct(A.pat,A.inc)+" · tax "+rand(-A.tax).replace("R -","-R "),A.pat>=0?"good":"bad",P?deltaHtml(A.pat,P.pat,pl):"")+'</div>';

@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="version" content="1.4.0">
+<meta name="version" content="1.4.1">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-07 09:45 SAST">
+<meta name="build-date" content="2026-12-15 10:45 SAST">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
 <meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, content register (pages and articles from draft to published), decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
@@ -227,8 +227,15 @@ const SHA={};
 function ghStatus(t,ok){const e=$('ghStat');e.textContent=t;e.className='badge'+(ok?' g':'');
   $('ghChipTxt').textContent=ok?'connected':(t.startsWith('error')?'error':t);$('ghChip').style.borderColor=ok?'var(--primary)':(t.startsWith('error')?'var(--danger)':'');}
 function ghPanel(show){$('connectCard').style.display=show?'':'none';}
-async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});
-  if(!r.ok)return null;const j=await r.json();SHA[p]=j.sha;return JSON.parse(decodeURIComponent(escape(atob(String(j.content).replace(/\s/g,'')))));}
+/* v1.4.1: read files as raw text. The plain contents API returns an EMPTY body for files over 1 MB
+   (wpfix/plan.json passed 1 MB on 15 Dec), which made JSON.parse fail with "Unexpected end of JSON input".
+   Raw reads work up to 100 MB. Any empty or invalid file now fails with a message naming the file. */
+async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:Object.assign(ghH(),{'Accept':'application/vnd.github.raw+json'}),cache:'no-store'});
+  if(r.status===404)return null;
+  if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(GH.dir()+'/'+p+' could not be read: '+(j.message||('HTTP '+r.status)));}
+  const txt=await r.text();
+  if(!txt.trim())throw new Error(GH.dir()+'/'+p+' is empty in GitHub. Nothing was changed; restore the file from its git history, then reload.');
+  try{return JSON.parse(txt);}catch(e){throw new Error(GH.dir()+'/'+p+' is not valid JSON ('+e.message+'). Nothing was changed; restore the file from its git history, then reload.');}}
 async function ghList(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});return r.ok?r.json():[];}
 async function ghPut(p,str,msg){const body={message:msg,content:b64(str),branch:GH.branch()};
   const cur=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});if(cur.ok){body.sha=(await cur.json()).sha;}

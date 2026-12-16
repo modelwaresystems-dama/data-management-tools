@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.4.1"
-__updated__ = "2026-12-11 06:10 SAST"
+__version__ = "1.5.0"
+__updated__ = "2026-12-16 05:50 SAST"
 
 import argparse
 import datetime as dt
@@ -662,7 +662,7 @@ def sample_provenance(text):
     return "Not stated"
 
 
-def assess_sample(header, data, sens_fields=None, text=""):
+def assess_sample(header, data, sens_fields=None, text="", code_lists=None):
     """Option B intake gate for one dataset's sample. header/data may be None when the
     sample is a separate file (MDA Metadata Pack layout): then only the declared checks run."""
     sens_fields = sens_fields or []
@@ -725,7 +725,8 @@ def assess_sample(header, data, sens_fields=None, text=""):
             mandatory=False)
         coded = [h for j, h in enumerate(hdr)
                  if rows and all(re.fullmatch(r"\d{1,2}", r[j]) for r in rows if j < len(r) and r[j])
-                 and re.search(r"gender|status|type|sex|marital|scanned|paid|approval|ministry|code", h, I)]
+                 and re.search(r"gender|status|type|sex|marital|scanned|paid|approval|ministry|code", h, I)
+                 and h not in (code_lists or ())]  # table pack: columns whose code list is a reference table in the pack
         add("G06", "Coded columns come with their code lists", not coded,
             ("Bare codes with no code list in the pack: " + ", ".join(coded)) if coded else "No bare codes.")
         if sens_fields:
@@ -1355,7 +1356,7 @@ def read_stat_file(path):
     return {"layout": "sample_only", "mda_level": {}, "mda_name": "", "datasets": [ds]}
 
 
-DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta")
+DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta", ".docx")
 
 
 def has_req_columns(wb):
@@ -1635,15 +1636,333 @@ def profile_summary(prof):
             "all_unique_columns": sum(1 for c in cols if "all values unique" in c["flags"])}
 
 
+# --------------------------------------------------------------------------
+# Reader 5: relational table pack (v1.5.0)
+# A workbook of source tables with a Table_Catalog, a Data_Dictionary, Integrity_Checks and one
+# META_<table> sheet per table (profile, governance, sensitivity, DQ profile, lineage, column metadata),
+# as ZRA returned in Register_Tables.xlsx (2026-12). One dataset per Domain named on the META sheets.
+# --------------------------------------------------------------------------
+def is_table_pack(wb):
+    return sum(1 for ws in wb.worksheets if ws.title.upper().startswith("META_")) >= 2
+
+
+def _read_meta_sheet(ws):
+    kv, lineage, columns, mode, chdr = {}, [], [], "kv", None
+    for row in ws.iter_rows(values_only=True):
+        v = [norm(c) for c in row]
+        if not any(v):
+            continue
+        v = v[next(i for i, x in enumerate(v) if x):]  # labels may start in column B
+        first = v[0]
+        if re.match(r"^\d+\.\s", first) and not any(v[1:]):
+            mode = "lineage" if re.search(r"lineage", first, I) else ("columns" if re.search(r"column", first, I) else "kv")
+            continue
+        if mode == "lineage":
+            if first.lower() == "direction":
+                continue
+            lineage.append([x for x in v[:6]])
+        elif mode == "columns":
+            if first == "#":
+                chdr = [x.lower() for x in v]
+                continue
+            if chdr:
+                columns.append({chdr[i]: v[i] for i in range(min(len(chdr), len(v))) if chdr[i]})
+        elif len(v) > 1 and first and v[1] and not first.lower().startswith("go to"):
+            kv[first] = v[1]
+    return {"kv": kv, "lineage": lineage, "columns": columns}
+
+
+def _sheet_rows(ws, cap=SAMPLE_ROW_CAP):
+    rows = [[norm(c) for c in r] for r in ws.iter_rows(values_only=True, max_row=cap + 1)]
+    rows = [r for r in rows if any(r)]
+    if not rows:
+        return [], []
+    return rows[0], rows[1:]
+
+
+def read_table_pack(wb):
+    mda = {"layout": "table_pack", "mda_level": {}, "datasets": []}
+    names = {ws.title: ws for ws in wb.worksheets}
+    metas = {}
+    for t, ws in names.items():
+        if t.upper().startswith("META_"):
+            m = _read_meta_sheet(ws)
+            tn = m["kv"].get("Table name") or t[5:]
+            m["table"] = tn
+            metas[tn] = m
+    checks_txt = " ".join(sheet_text(names["Integrity_Checks"], 400)) if "Integrity_Checks" in names else ""
+    n_checks = len(re.findall(r"\bPASS\b", checks_txt)) + len(re.findall(r"\bFAIL\b", checks_txt))
+    n_pass = len(re.findall(r"\bPASS\b", checks_txt))
+    contents = sheet_text(names["Contents"], 60) if "Contents" in names else []
+    mda["mda_level"]["cover"] = contents[:3]
+    domains = {}
+    for tn, m in metas.items():
+        domains.setdefault(m["kv"].get("Domain") or "Tables", []).append(m)
+    for dom, ms in domains.items():
+        # main table = the master table with the most personal columns (the one the sample gate matters most for), then the largest
+        npii = lambda m: sum(1 for c in m["columns"] if str(c.get("pii", "")).lower() == "yes")
+        ms.sort(key=lambda m: (m["kv"].get("Table type", "") != "Master", -npii(m), -int(re.sub(r"\D", "", m["kv"].get("Rows", "0")) or 0)))
+        kvs = lambda k: [m["kv"].get(k, "") for m in ms if m["kv"].get(k)]
+        uniq = lambda xs: list(dict.fromkeys(x for x in xs if x))
+        tables = [m["table"] for m in ms]
+        prefix = sorted({re.split(r"_", t)[0] for t in tables})
+        ident = "/".join(p + "_*" for p in prefix)
+        cols = [c for m in ms for c in m["columns"]]
+        fields = len(cols)
+        f_mean = sum(1 for c in cols if c.get("description") not in ("", "—"))
+        f_type = sum(1 for c in cols if c.get("sql data type"))
+        f_key = sum(1 for c in cols if c.get("key") not in ("", "—", None))
+        pii = [(c.get("column", ""), c.get("pii category", "")) for c in cols if str(c.get("pii", "")).lower() == "yes"]
+        rows_total = sum(int(re.sub(r"\D", "", m["kv"].get("Rows", "0")) or 0) for m in ms)
+        main = ms[0]
+        header, data = _sheet_rows(names[main["table"]]) if main["table"] in names else ([], [])
+        main_pii = [(c.get("column", ""), c.get("column", "")) for c in main["columns"] if str(c.get("pii", "")).lower() == "yes"]
+        coded_ok = {c.get("column", "") for c in main["columns"]
+                    if re.search(r"\bFK\b", c.get("key", "") or "") or re.search(r"\d\s*=|,", c.get("allowed values / rule", "") or "")}
+        line = lambda m: "; ".join(f"{k}: {m['kv'][k]}" for k in ("Description", "Grain", "Table type") if m["kv"].get(k))
+        desc = " | ".join(f"{m['table']}: {line(m)}" for m in ms)
+        gov = lambda k: "; ".join(uniq(kvs(k)))
+        lin = [f"{m['table']} {r[0]} {r[1]} ({r[4]})" for m in ms for r in m["lineage"] if len(r) > 4]
+        upstream = uniq(r[1] for m in ms for r in m["lineage"] if r and r[0].lower().startswith("upstream") and r[1] not in tables)
+        downstream = uniq(r[1] for m in ms for r in m["lineage"] if r and "report" in r[0].lower())
+        refs = [m["table"] for m in ms if re.search(r"reference", m["kv"].get("Table type", ""), I)]
+        allowed = uniq(f"{c.get('column')}: {c.get('allowed values / rule')}" for c in cols
+                       if c.get("allowed values / rule") not in ("", "—", None) and re.search(r"=|,|code|list|format|digits", c.get("allowed values / rule", ""), I))[:12]
+        t = {
+            "D1": f"Dataset: {dom} ({len(tables)} tables: {', '.join(tables)}). Identifier: {ident}. {desc}",
+            "D2": f"{desc} | Source system: {gov('Source system')} | Business owner: {gov('Business owner')}",
+            "D3": "",
+            "D4": f"Business owner: {gov('Business owner')} | Data steward: {gov('Data steward')} | Technical custodian: {gov('Technical custodian')}",
+            "D5": f"Source system: {gov('Source system')} | Table type: {gov('Table type')} (master/transaction tables of the source system)",
+            "D6": f"{desc} | Keys: " + "; ".join(f"{m['table']} PK {m['kv'].get('Primary key', '')}, natural key {m['kv'].get('Natural / unique key', '')}" for m in ms),
+            "D7": f"Per-table column metadata (META_ sheets) and Data_Dictionary: {fields} fields, {f_mean} with a description, {f_type} with a SQL data type, {f_key} keys.",
+            "D8": f"Format: SQL Server tables (DB_Schema DDL), supplied as an Excel (xlsx) workbook with one sheet per table. Volume: {rows_total} rows in the supplied extract across {len(tables)} tables; "
+                  + "; ".join(f"{m['table']} {m['kv'].get('Rows', '?')} rows x {m['kv'].get('Columns', '?')} columns" for m in ms),
+            "D9": "Records created from " + (min(kvs("Earliest record created")) if kvs("Earliest record created") else "?") + " to " + (max(kvs("Latest record created")) if kvs("Latest record created") else "?"),
+            "D10": f"Captured in {gov('Source system')}; load method: {gov('Load method')}",
+            "D11": f"Refresh: {gov('Refresh frequency')}. Latest record created: " + (max(kvs("Latest record created")) if kvs("Latest record created") else ""),
+            "D12": f"Sample extract: the data sheets of the workbook ({rows_total} rows; main table {main['table']} {len(data)} rows). "
+                   f"Masking for non-production use: {gov('Masking for non-production use')}. Access: {gov('Access level')}",
+            "D13": ("Within the source system: " + "; ".join(lin[:25]) + (". Upstream lookups: " + ", ".join(upstream) if upstream else "")
+                    + (". Feeds reports: " + ", ".join(downstream) if downstream else "")) if lin else "",
+            "M1": desc,
+            "M2": f"Schema (DB_Schema DDL) and column metadata: {fields} fields with SQL data types, keys and descriptions; the data sheets follow the same columns.",
+            "M3": f"Source: {gov('Source system')}. Schedule: {gov('Refresh frequency')}. Size: {rows_total} rows in the extract. Last record: "
+                  + (max(kvs("Latest record created")) if kvs("Latest record created") else "") + f". Status: {gov('Data quality status')}",
+            "M4": f"Business owner: {gov('Business owner')} | Data steward: {gov('Data steward')} | Technical custodian: {gov('Technical custodian')}",
+            "M5": f"Classification: {gov('Classification')}. Highest column sensitivity: {gov('Highest column sensitivity')}. Contains personal data (PII): {gov('Contains personal data (PII)')} "
+                  f"({len(pii)} PII columns). Access level: {gov('Access level')}. Masking: {gov('Masking for non-production use')}",
+            "M6": f"Data quality profile per table: average column completeness, primary key duplicates {gov('Primary key duplicates')}, data quality status {gov('Data quality status')}; "
+                  f"Integrity_Checks sheet: {n_pass} of {n_checks} referential integrity and business rule checks pass. No known issues reported beyond these checks.",
+            "M7": f"Retention period: {gov('Retention period')}",
+            "M8": ("Reference / code lists: " + ", ".join(refs) + (". Upstream lookups: " + ", ".join(upstream) if upstream else "") + ". Allowed values / format rules: " + "; ".join(allowed)) if (refs or allowed or upstream) else "",
+            "M9": "",
+            "M10": f"Origin: {gov('Source system')} -> load ({gov('Load method')}) -> tables {', '.join(tables)}" + ("; lineage: " + "; ".join(lin[:15]) if lin else ""),
+            "C1": f"Contains personal data: {gov('Contains personal data (PII)')}; PII columns: " + ", ".join(sorted({c for c, _ in pii}))[:400],
+            "C2": "",
+            "C3": "Supplied as Excel (xlsx) tables; the column metadata, data dictionary and DB_Schema travel with the data.",
+            "C4": "",
+            "C5": "",
+        }
+        extra = {"fields": fields, "fields_meaning": f_mean, "fields_type": f_type, "fields_key": f_key,
+                 "sample_rows": len(data), "identifier": True, "description": True, "flags_set": bool(pii)}
+        sample_check = None
+        if data:
+            # provenance comes only from what the MDA says about the extract; "masking required for non-production use" is a policy, not a statement that this extract is masked
+            prov = " | ".join(x for x in [f"Sample extract: {rows_total} rows in the data sheets.", FOLDER_NOTES.get("text", "")] if x)
+            sample_check = assess_sample(header, data, main_pii, text=prov, code_lists=coded_ok)
+        reqs = []
+        for code, *_ in REQS:
+            sr = score_requirement(code, t[code], "", extra)
+            if code == "D12":
+                if sample_check:
+                    apply_sample_gate(sr, sample_check)
+                else:
+                    sr["result"], sr["score"] = "Not met", 0
+                    sr["notes"].append("No data rows found for this dataset.")
+            if not t[code]:
+                sr["notes"].append("This table pack has no item for this requirement.")
+            reqs.append(sr)
+        flags = detect_flags([t["M5"], t["C1"], gov("Classification")])
+        if pii:
+            flags["personal"] = True
+        profiles = []
+        for m in ms:
+            if m["table"] in names:
+                h2, d2 = (header, data) if m is main else _sheet_rows(names[m["table"]])
+                if d2:
+                    profiles.append((m["table"], profile_rows(h2, d2)))
+        mda["datasets"].append(rollup({
+            "title": dom, "identifier": ident, "source_sheet": ", ".join("META_" + x for x in tables), "flags": flags,
+            "requirements": reqs, "priority": "", "sample_rows": len(data), "sample_check": sample_check,
+            "field_catalogue": {"fields": fields, "physical": fields, "fields_type": f_type}, "main_table": main["table"],
+            "tables": [{"table": m["table"], "rows": m["kv"].get("Rows"), "columns": m["kv"].get("Columns"),
+                        "type": m["kv"].get("Table type"), "dq_status": m["kv"].get("Data quality status")} for m in ms],
+            "_profile": profiles[0][1] if profiles else None,
+            "_profiles_extra": profiles[1:],
+        }))
+    return mda
+
+
+# --------------------------------------------------------------------------
+# Word documents (v1.5.0)
+# (a) the institutional Response Templates (sections PF, PLM, PLD, DTM, DTD, CLM, CLH, CLC, CPM, CPD; columns
+#     # / Item / Response / Type / Example): read as institution-level evidence and credited to the datasets
+#     scored from the same folder, for the requirements the mapped sections speak to;
+# (b) an MDA Metadata Pack laid out in Word (rows coded D1-D13, M1-M10, C1-C5): scored like the xlsx pack.
+# Read with the standard library only (no python-docx needed on the device).
+# --------------------------------------------------------------------------
+DOCX_MAP = {
+    "PF-2": ["D5", "D10"], "PF-4": ["M5", "C1"], "PF-5": ["C2"], "PF-6": ["C1", "M4"], "PF-7": ["C1", "M4"],
+    "PF-8": ["D4", "M4"], "PF-9": ["D4", "M4"],
+    "PLM-D1": ["C4", "C5"], "PLM-D2": ["D13", "M9", "C4"], "PLM-D3": ["M7"], "PLM-Q1": ["C4", "M5"], "PLD-D9": ["C4"],
+    "DTM-D1": ["M4"], "DTM-D2": ["M1"], "DTM-D3": ["M5"], "DTM-D4": ["C1"], "DTM-Q3": ["D4", "M4"], "DTM-Q4": ["D13"],
+    "DTD-D3": ["M6"], "DTD-I1": ["D4", "M4"], "DTD-I2": ["C5", "D5"], "DTD-I3": ["M2"], "DTD-Q2": ["M1", "M2"],
+    "DTD-Q3": ["M6"], "DTD-Q4": ["M7"], "DTD-Q5": ["M8", "M9"],
+    "CLM-I1": ["D5"], "CLM-I2": ["D13", "M9", "M10"], "CLM-Q6": ["C2"], "CLH-I8": ["C2"], "CLC-P3": ["C2"],
+}
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _docx_blocks(path):
+    import zipfile
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(path) as z:
+        root = ET.fromstring(z.read("word/document.xml"))
+    body = root.find(_W + "body")
+    txt = lambda e: re.sub(r"\s+", " ", "".join(t.text or "" for t in e.iter(_W + "t"))).strip()
+    for el in body:
+        if el.tag == _W + "p":
+            st = el.find(f"{_W}pPr/{_W}pStyle")
+            yield ("p", st.get(_W + "val") if st is not None else "", txt(el))
+        elif el.tag == _W + "tbl":
+            rows = []
+            for tr in el.iter(_W + "tr"):
+                rows.append(["\n".join(txt(p) for p in tc.iter(_W + "p") if txt(p)) for tc in tr.findall(_W + "tc")])
+            yield ("tbl", "", rows)
+
+
+def read_docx(path):
+    blocks = list(_docx_blocks(path))
+    tables = [b[2] for b in blocks if b[0] == "tbl"]
+    coded = [r for t in tables for r in t if r and re.fullmatch(r"[DMC]\d{1,2}", (r[0] or "").strip())]
+    if len(coded) >= 10:
+        return "pack", _docx_pack(tables)
+    sections, cur, filled, total = {}, None, 0, 0
+    for kind, style, val in blocks:
+        if kind == "p" and style.lower().startswith("heading"):
+            mm = re.search(r"\(([A-Z]{2,4}-[A-Z]?\d+)\)", val)
+            cur = (mm.group(1), val) if mm else None
+        elif kind == "tbl" and cur and val and len(val[0]) >= 3:
+            hdr = [h.strip().lower() for h in val[0]]
+            if "response" not in hdr:
+                continue
+            ri = hdr.index("response")
+            ii = hdr.index("item") if "item" in hdr else 1
+            for r in val[1:]:
+                if len(r) <= ri:
+                    continue
+                total += 1
+                resp = r[ri].strip()
+                if resp and not PLACEHOLDER.match(resp):
+                    filled += 1
+                    sections.setdefault(cur[0], {"title": re.sub(r"\s*\([^)]*\)\s*$", "", cur[1]), "items": []})["items"].append([r[ii].strip(), resp])
+    pf1 = {i: v for i, v in (sections.get("PF-1", {}).get("items") or [])}
+    return "responses", {"institution": pf1.get("Full legal name", ""), "code": pf1.get("Institution code", ""),
+                         "rows": total, "filled": filled, "sections": sections}
+
+
+def _docx_pack(tables):
+    datasets, cur, title = [], None, ""
+    for t in tables:
+        hdr = [h.lower() for h in (t[0] if t else [])]
+        ri = next((i for i, h in enumerate(hdr) if "response" in h), None)
+        pi = next((i for i, h in enumerate(hdr) if "provided" in h), None)
+        for r in t:
+            if r and r[0].strip().lower() in ("dataset title", "dataset name") and len(r) > 1:
+                title = r[1].strip()
+            c = (r[0] or "").strip() if r else ""
+            if not re.fullmatch(r"[DMC]\d{1,2}", c) or c not in REQ_INDEX:
+                continue
+            if cur is None or c in cur["rows"]:
+                cur = {"title": title, "rows": {}}
+                datasets.append(cur)
+            resp = r[ri] if ri is not None and ri < len(r) else (r[-1] if len(r) > 1 else "")
+            stat = r[pi] if pi is not None and pi < len(r) else ""
+            cur["rows"][c] = (resp, stat)
+    out = {"layout": "mda_pack_docx", "mda_level": {}, "datasets": []}
+    for i, ds in enumerate(datasets, 1):
+        reqs = [score_requirement(code, ds["rows"].get(code, ("", ""))[0], ds["rows"].get(code, ("", ""))[1],
+                                  {"identifier": True}) for code, *_ in REQS]
+        flags = detect_flags([v[0] for v in ds["rows"].values()])
+        out["datasets"].append(rollup({"title": ds["title"] or f"Dataset {i}", "identifier": f"DOCX-{i}", "source_sheet": "Word",
+                                       "flags": flags, "requirements": reqs, "priority": ""}))
+    return out
+
+
+def institution_evidence_text(ev, code):
+    parts = []
+    for sec, codes in DOCX_MAP.items():
+        if code in codes and sec in ev["sections"]:
+            s = ev["sections"][sec]
+            parts.append(f"[Response Templates {sec} {s['title']}] " + "; ".join(f"{i}: {v}" for i, v in s["items"]))
+    return " | ".join(parts)
+
+
+def apply_institution_evidence(group, ev, src):
+    """Credit institution-level answers (Word Response Templates) to every dataset scored from the same folder.
+    A requirement is re-scored with the extra evidence and the better result kept; D7, D12 and M2 stay with the dataset's own evidence."""
+    used = set()
+    for r in group:
+        changed = False
+        for d in r.get("datasets", []):
+            for q in d["requirements"]:
+                if q["result"] == "Met" or q["code"] in ("D7", "D12", "M2"):
+                    continue
+                extra_txt = institution_evidence_text(ev, q["code"])
+                if not extra_txt:
+                    continue
+                nq = score_requirement(q["code"], (q.get("response") or "") + " | " + extra_txt, "", {"identifier": True})
+                if (nq["score"] or 0) > (q.get("score") or 0):
+                    keep = {k: q[k] for k in ("sample_check", "source_columns") if k in q}
+                    nq["notes"] = list(dict.fromkeys([n for n in q.get("notes", []) if "Not yet available" not in n and "has no item" not in n] + nq["notes"]))
+                    nq["notes"].append(f"Credited from the institution's Response Templates ({src}): "
+                                       + ", ".join(s for s, cs in DOCX_MAP.items() if q["code"] in cs and s in ev["sections"]) + ".")
+                    nq.update(keep)
+                    q.clear(); q.update(nq)
+                    used.add(q["code"]); changed = True
+            if changed:
+                d.update(rollup(d))
+        if r.get("datasets") and ev.get("institution") and (not r.get("mda_name") or r.get("mda_name_source") == "folder"):
+            r["mda_name"] = ev["institution"] + (f" ({ev['code']})" if ev.get("code") and ev["code"] not in ev["institution"] else "")
+            r["mda_name_source"] = "response templates"
+        if r.get("datasets"):
+            r["institution_evidence"] = {"file": src, "filled": ev["filled"], "rows": ev["rows"],
+                                         "sections": sorted(ev["sections"]), "credited": sorted(used)}
+            if changed:
+                ds = r["datasets"]
+                dets = [x["summary"]["determination"] for x in ds]
+                r["overall"].update({"mean_score_pct": round(sum(x["summary"]["score_pct"] for x in ds) / len(ds), 1),
+                                     "ready": dets.count("Ready"), "ready_with_gaps": dets.count("Ready with gaps"),
+                                     "not_ready": dets.count("Not ready")})
+    return sorted(used)
+
+
 def score_workbook(path, include_examples=False):
     if path.lower().endswith((".sav", ".dta")):
         out = read_stat_file(path)
+    elif path.lower().endswith(".docx"):
+        kind, out = read_docx(path)
+        if kind == "responses":
+            out = {"layout": "response_templates", "mda_level": {}, "datasets": [], "mda_name": out["institution"], "_responses": out}
     else:
         big = os.path.getsize(path) > 15 * 1024 * 1024
         wb = openpyxl.load_workbook(path, data_only=True, read_only=big)
         titles = [ws.title.lower() for ws in wb.worksheets]
         if any(t.startswith("02") or "dataset metadata" in t for t in titles):
             out = read_mda_pack(wb, include_examples)
+        elif is_table_pack(wb):
+            out = read_table_pack(wb)
         elif has_req_columns(wb):
             out = read_data_pack(wb)
         elif not big and any("register" in t for t in titles) and any("dictionary" in t or "sample" in t for t in titles):
@@ -1855,6 +2174,12 @@ def write_report(res, path, profiles=None):
     wmth.column_dimensions["A"].width = 140
     for i, l in enumerate(lines, 1):
         wmth.cell(row=i, column=1, value=l).alignment = WRAP
+    ie = res.get("institution_evidence")
+    if ie:
+        wie = wb.create_sheet("Institution evidence")
+        wie.cell(row=1, column=1, value=f"Credited from the institution's Response Templates ({ie['file']}): {ie['filled']} of {ie['rows']} rows answered; "
+                 f"sections {', '.join(ie['sections'])}; requirements credited: {', '.join(ie['credited']) or 'none'}.").alignment = WRAP
+        wie.column_dimensions["A"].width = 140
     wb.save(path)
 
 
@@ -1977,13 +2302,28 @@ def main(argv=None):
         todo.append((stem, res, jpath, xpath))
     for group in by_folder.values():
         link_samples(group)
+        for r in [x for x in group if x.get("layout") == "response_templates"]:
+            credited = apply_institution_evidence([x for x in group if x is not r], r["_responses"], r["file"])
+            r["credited"] = credited
     for stem, res, jpath, xpath in todo:
+        if res.get("layout") == "response_templates":  # institution evidence, not a dataset submission
+            ev = res.pop("_responses")
+            with open(os.path.join(out, stem + "__RESPONSES.json"), "w", encoding="utf-8") as fh:
+                json.dump({"file": res["file"], "source_path": res.get("source_path", ""), "mda_name": res.get("mda_name", ""),
+                           "read_at": res["scored_at"], "scorer_version": __version__, "credited_to_datasets": res.get("credited", []),
+                           "section_map": DOCX_MAP, **ev}, fh, indent=2, ensure_ascii=False)
+            print(f"  + {stem}: Response Templates, {ev['filled']} of {ev['rows']} rows answered in {len(ev['sections'])} sections; "
+                  f"credited to datasets in the same folder: {', '.join(res.get('credited') or []) or 'nothing (no dataset file beside it)'}")
+            continue
         profiles = []
         for d in res["datasets"]:
             d.pop("_rows", None)
             pf = d.pop("_profile", None)
+            extra_pf = d.pop("_profiles_extra", None) or []
             if pf:
-                profiles.append({"identifier": d["identifier"], "title": d["title"], **pf})
+                profiles.append({"identifier": d["identifier"], "title": d["title"] + (f" · {d['main_table']}" if d.get("main_table") else ""), **pf})
+                for tname, epf in extra_pf:  # table pack: the other tables of the dataset
+                    profiles.append({"identifier": d["identifier"] + "/" + tname, "title": tname, **epf})
                 d["profile_summary"] = profile_summary(pf)
                 d["profile_file"] = os.path.basename(stem) + "__PROFILE.json"
         if profiles:

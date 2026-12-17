@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.4.0">
+<meta name="version" content="1.5.0">
+<meta name="updated" content="2026-12-17">
 <title>Today's CRM Update</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,6 +52,7 @@ header.day { position: sticky; top: 0; z-index: 2; background: var(--bg); paddin
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .pill.plain { background: var(--accent-soft); color: var(--accent); }
+.pill.mute { background: var(--line); color: var(--muted); }
 .daypick { margin-left: auto; }
 select, input[type="text"], input[type="date"], input[type="password"], textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
 
@@ -118,6 +120,7 @@ select, input[type="text"], input[type="date"], input[type="password"], textarea
 .opt .otext { flex: 1; min-width: 0; display: grid; }
 .opt .oline { font-weight: 500; overflow-wrap: anywhere; }
 .opt .osub { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.opt .otext .odisp { justify-self: start; margin-bottom: 3px; }
 .opt .btn, .opt .pill { flex: none; }
 .mbx { display: grid; grid-template-columns: max-content max-content 1fr; gap: 4px 14px; font-size: 0.85rem; overflow-x: auto; }
 .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
@@ -189,9 +192,12 @@ select, input[type="text"], input[type="date"], input[type="password"], textarea
 <div id="toast" class="toast" hidden></div>
 
 <script>
-/* Repo versioning standard: the number lives only in the version meta; this prints it. */
+/* Repo versioning standard: the number lives only in the version meta; this prints it,
+   with the build date from the updated meta when present. */
 document.getElementById("appVersion").textContent =
-  "v" + document.querySelector('meta[name="version"]').content;
+  "v" + document.querySelector('meta[name="version"]').content +
+  (document.querySelector('meta[name="updated"]')
+    ? " · " + document.querySelector('meta[name="updated"]').content : "");
 </script>
 <script>
 (function () {
@@ -698,18 +704,35 @@ document.getElementById("appVersion").textContent =
   function fmtDate(iso) {
     return iso ? new Date(iso + "T12:00:00").toLocaleDateString("en-ZA", { day: "numeric", month: "short" }) : "";
   }
-  function optionLine(o) {
+  /* The explicit disposition of an option, shown as a prominent coloured badge
+     and never left to be inferred from otherwise-identical text. Reads the deal
+     mutation from either a nested `set` object or the top-level fields the
+     importer itself uses, so "log + mark lost" can never render the same as a
+     plain "log on". */
+  function optionDisp(o) {
+    if (o.action === "leave") return { label: "Leave out", cls: "mute" };
+    if (o.action === "create") return { label: "Create deal", cls: "plain" };
+    const s = o.set || {};
+    const outcome = s.outcome || o.outcome, stage = s.stage || o.stage;
+    if (outcome === "won") return { label: "Log · mark WON", cls: "ok" };
+    if (outcome === "lost") return { label: "Log · mark LOST", cls: "bad" };
+    if (stage) return { label: "Log · set stage", cls: "draft" };
+    return { label: "Log · keep open", cls: "plain" };
+  }
+  function optionDetail(o) {
     const parts = [];
-    if (o.action === "leave") return ["Leave it out", o.reason].join(" · ");
+    if (o.action === "leave") return o.reason || "";
     if (o.action === "log") {
-      parts.push("Log on", o.company, o.deal);
+      parts.push(o.company, o.deal);
+      /* Only genuine mutations carried in `set` are shown as "→" changes; the
+         headline outcome lives in the badge, and top-level owner/channel are the
+         deal's existing attributes, not changes this option makes. */
       const s = o.set || {};
       if (s.stage) parts.push("stage → " + (STAGE_LABEL[s.stage] || s.stage));
-      if (s.outcome) parts.push(s.outcome === "won" ? "mark Won" : "mark Lost");
       if (s.channel) parts.push("Ch " + s.channel);
       if (s.owner) parts.push("owner → " + rosterName(s.owner));
     } else {
-      parts.push("Create", o.individual ? "Individual: " + o.contactName : o.company, o.deal,
+      parts.push(o.individual ? "Individual: " + o.contactName : o.company, o.deal,
         rosterName(o.owner), "Ch " + o.channel,
         o.outcome ? (o.outcome === "won" ? "Won" : "Lost") : (STAGE_LABEL[o.stage] || o.stage));
       if (o.partner || o.partnerPerson) parts.push("partner " + (o.partner || o.partnerPerson));
@@ -719,13 +742,20 @@ document.getElementById("appVersion").textContent =
     }
     return parts.filter(Boolean).join(" · ");
   }
+  /* Disposition + detail, for the recorded answer text and screen readers. */
+  function optionLine(o) {
+    const d = optionDisp(o), det = optionDetail(o);
+    return det ? d.label + " · " + det : d.label;
+  }
   function renderOptions(li, x, ans, canAnswer) {
     const list = el("ul", "olist");
     for (const o of x.options) {
       const picked = !!(ans && ans.oid === o.oid);
       const row = el("li", "opt" + (picked ? " picked" : ""));
       const txt = el("div", "otext");
-      txt.appendChild(el("span", "oline", optionLine(o)));
+      const disp = optionDisp(o);
+      txt.appendChild(el("span", "pill " + disp.cls + " odisp", disp.label));
+      txt.appendChild(el("span", "oline", optionDetail(o)));
       const sub = o.line || o.note;
       if (sub) txt.appendChild(el("span", "osub", (o.line ? "Line: " : "") + sub));
       row.appendChild(txt);

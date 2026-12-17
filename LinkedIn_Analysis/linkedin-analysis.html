@@ -132,6 +132,7 @@ function parseDate(s){
   if(m=s.match(/^(\d{4})$/)) return new Date(Date.UTC(+m[1],0,1));
   const t=Date.parse(s); return isNaN(t)?null:new Date(t);
 }
+function mediaDate(s){const m=String(s||"").match(/ on ([A-Za-z]+ \d{1,2}, \d{4})(?: at (\d{1,2}:\d{2} ?[AP]M))?/);if(!m)return null;const t=Date.parse(m[1]+(m[2]?" "+m[2]+" UTC":" UTC"));return isNaN(t)?null:new Date(t);}
 const ymd=d=>d?d.toISOString().slice(0,10):"";
 const ym=d=>d?d.toISOString().slice(0,7):"";
 const yr=d=>d?d.getUTCFullYear():null;
@@ -191,7 +192,20 @@ const KNOWN={ // key: [label, header signature]
   certifications:["Certifications",["authority"]],
   organizations:["Organizations",[]],
   skills:["Skills",[]],
-  company_follows:["Company follows",["organization"]],
+  company_follows:["Company follows",["organization","followed on"]],
+  guide_messages:["Guide messages",[]],
+  rich_media:["Media you uploaded",["media link"]],
+  events:["Events",["event name"]],
+  learning:["LinkedIn Learning",["content title"]],
+  email_addresses:["Email addresses",[]],
+  volunteering:["Volunteering",[]],
+  honors:["Honors",[]],
+  courses:["Courses",[]],
+  projects:["Projects",[]],
+  languages:["Languages",[]],
+  testscores:["Test scores",[]],
+  receipts_v2:["Receipts",[]],
+  ad_targeting:["Ad targeting",[]],
 };
 const S={tables:new Map(),company:{metrics:new Map(),posts:new Map(),other:[]},files:[],loadedAt:null,originals:new Map()};
 
@@ -417,13 +431,14 @@ const TABS=[
   ["overview","Overview",()=>S.tables.size||S.company.metrics.size||S.company.posts.size||S.company.other.length],
   ["network","Network",()=>T("connections")],
   ["messages","Messages",()=>T("messages")],
-  ["comments","Comments & posts",()=>T("comments")||T("shares")||T("reactions")],
+  ["comments","Comments & posts",()=>T("comments")||T("shares")||T("reactions")||T("rich_media")],
   ["endorse","Endorsements",()=>T("endorsement_received_info")||T("endorsement_given_info")],
-  ["invites","Invitations & follows",()=>T("invitations")||T("member_follows")],
-  ["profile","Profile",()=>["profile","positions","education","certifications","organizations","skills"].some(T)],
+  ["invites","Invitations, follows & events",()=>T("invitations")||T("member_follows")||T("company_follows")||T("events")],
+  ["profile","Profile",()=>PROFILE_KEYS.some(T)],
   ["company","Company page",()=>S.company.metrics.size||S.company.posts.size||S.company.other.length],
   ["files","All files",()=>S.tables.size||S.company.other.length],
 ];
+const PROFILE_KEYS=["profile","positions","skills","education","certifications","courses","organizations","volunteering","honors","projects","publications","languages","testscores","recommendations_received","recommendations_given","learning"];
 let current="overview";
 function render(){
   cache.clear();
@@ -457,8 +472,8 @@ overview(){
   if(c)cards.push(card("Network growth","Total connections at the end of each year",growthChart(c)));
   if(m)cards.push(card("Messaging activity by year","Sent vs received, excluding spam and drafts",msgYearChart(m)));
   // coverage table: what each file holds and its date span
-  const cov=[...S.tables.values()].map(t=>{const dc=t.headers.find(h=>/date|connected on|sent at/i.test(h));let a=null,b=null;
-    if(dc)for(const r of t.rows){const d=parseDate(r[dc]);if(!d)continue;if(!a||d<a)a=d;if(!b||d>b)b=d;}
+  const cov=[...S.tables.values()].map(t=>{const dc=t.headers.find(h=>/date|connected on|sent at|followed on|event time|registered at/i.test(h));let a=null,b=null;
+    if(dc)for(const r of t.rows){const d=t.key==="rich_media"?mediaDate(r[dc]):parseDate(String(r[dc]).split(" - ")[0]);if(!d)continue;if(!a||d<a)a=d;if(!b||d>b)b=d;}
     return {label:t.label,rows:t.rows.length,from:a,to:b,src:t.sources.join("; ")};});
   cards.push(card("What is loaded","Each recognised file, its row count and the dates it covers",table([{key:"label",label:"Data"},{key:"rows",label:"Rows",num:true},{key:"from",label:"From"},{key:"to",label:"To"},{key:"src",label:"Source file"}],cov,{name:"loaded-files",pageSize:50,sort:"rows"})));
   return html+`<div class="grid g2">${cards.join("")}</div>`;
@@ -537,6 +552,10 @@ comments(){
     const byY=countBy(rows.filter(r=>r.date),r=>yr(r.date)),ys=[...byY.keys()].sort();
     out.push(`<div class="grid g2" style="margin-top:14px">${card("Your posts per year","From Shares.csv",barChart(ys.map(String),[{name:"Posts",values:ys.map(y=>byY.get(y))}]))}</div><div class="card" style="margin-top:14px"><h3>Your posts</h3>${table([{key:"date",label:"Date",csv:r=>ymd(r.date)},{key:"text",label:"Text",cls:"snip",html:r=>esc(r.text.slice(0,400))},{key:"vis",label:"Visibility"},{key:"link",label:"Post",html:r=>link(r.link,"open")}],rows,{name:"posts",sort:"date"})}</div>`);}
   else out.push(`<div class="card note" style="margin-top:14px">No <b>Shares.csv</b> (your own posts) loaded yet. It comes with the full archive, not the fast one.</div>`);
+  const rm=T("rich_media");
+  if(rm){const rows=rm.rows.map(r=>{const d=r["Date/Time"]||"";const k=(d.match(/^You uploaded (?:a |an )?(.+?) on /)||[,"other"])[1];return {date:mediaDate(d),kind:k,desc:String(r["Media Description"]||"").replace(/\s+/g," ").trim(),link:r["Media Link"]};});
+    const byY=new Map();rows.forEach(r=>{if(!r.date)return;const y=yr(r.date);byY.set(y,(byY.get(y)||0)+1);});const ys=[...byY.keys()].sort();
+    out.push(`<div class="grid g2" style="margin-top:14px">${card("Media you uploaded, per year","Photos, documents and videos from Rich_Media.csv; the closest the basic export gets to your posts",barChart(ys.map(String),[{name:"Uploads",values:ys.map(y=>byY.get(y))}]))}${card("By kind","",hbars(topN(countBy(rows,r=>r.kind),8),{color:"var(--d)"}))}</div><div class="card" style="margin-top:14px"><h3>Media you uploaded</h3>${table([{key:"date",label:"Date",csv:r=>ymd(r.date)},{key:"kind",label:"Kind"},{key:"desc",label:"Text",cls:"snip",html:r=>esc(r.desc.slice(0,300))},{key:"link",label:"Media",html:r=>link(/^https:/i.test(r.link)?r.link:"","open")}],rows,{name:"rich-media",sort:"date"})}</div>`);}
   const re=T("reactions");
   if(re){const rows=re.rows.map(r=>({date:parseDate(r.Date),type:r.Type,link:r.Link}));const byT=countBy(rows,r=>r.type);const byY=countBy(rows.filter(r=>r.date),r=>yr(r.date)),ys=[...byY.keys()].sort();
     out.push(`<div class="grid g2" style="margin-top:14px">${card("Reactions you gave, by type","",hbars(topN(byT,10),{color:"var(--b)"}))}${card("Reactions per year","",barChart(ys.map(String),[{name:"Reactions",values:ys.map(y=>byY.get(y))}]))}</div>`);}
@@ -570,11 +589,18 @@ invites(){
   const fo=T("member_follows");
   if(fo){const rows=fo.rows.map(r=>({date:parseDate(r.Date),status:r.Status,name:r.FullName}));const byY=countBy(rows.filter(r=>r.date),r=>yr(r.date)),ys=[...byY.keys()].sort();
     out.push(`<div class="grid g2" style="margin-top:14px">${card("People you follow, by year started","",barChart(ys.map(String),[{name:"Follows",values:ys.map(y=>byY.get(y))}]))}${card("Follow status","",hbars(topN(countBy(rows,r=>r.status),5),{color:"var(--c)"}))}</div><div class="card" style="margin-top:14px"><h3>People you follow</h3>${table([{key:"name",label:"Name"},{key:"status",label:"Status"},{key:"date",label:"Since",csv:r=>ymd(r.date)}],rows,{name:"follows",sort:"date"})}</div>`);}
+  const cf=T("company_follows");
+  if(cf){const rows=cf.rows.map(r=>({org:r.Organization,date:parseDate(r["Followed On"])}));const byY=countBy(rows.filter(r=>r.date),r=>yr(r.date)),ys=[...byY.keys()].sort();
+    out.push(`<div class="grid g2" style="margin-top:14px">${card("Companies you follow, by year","",barChart(ys.map(String),[{name:"Company follows",values:ys.map(y=>byY.get(y))}]))}<div class="card"><h3>Companies you follow</h3>${table([{key:"org",label:"Organization"},{key:"date",label:"Since",csv:r=>ymd(r.date)}],rows,{name:"company-follows",sort:"date"})}</div></div>`);}
+  const ev=T("events");
+  if(ev){const rows=ev.rows.map(r=>({name:r["Event Name"],date:parseDate(String(r["Event Time"]||"").split(" - ")[0]),status:r.Status,url:r["External Url"]}));const byY=countBy(rows.filter(r=>r.date),r=>yr(r.date)),ys=[...byY.keys()].sort();
+    out.push(`<div class="grid g2" style="margin-top:14px">${card("Events per year","Events you organised or registered for",barChart(ys.map(String),[{name:"Events",values:ys.map(y=>byY.get(y)),color:COLORS[2]}]))}<div class="card"><h3>Events</h3>${table([{key:"date",label:"When",csv:r=>ymd(r.date)},{key:"name",label:"Event"},{key:"status",label:"Status"}],rows,{name:"events",sort:"date"})}</div></div>`);}
+  if(!inv)out.push(`<div class="card note" style="margin-top:14px">No <b>Invitations.csv</b> loaded. The basic (fast) export leaves out invitations, comments and endorsements; they arrive with the full archive.</div>`);
   return out.join("")||missing("Invitations.csv or Member_Follows.csv");
 },
 
 profile(){
-  const parts=["profile","positions","education","certifications","organizations","skills","languages","honors","projects","courses","publications","recommendations_received","recommendations_given"].filter(T);
+  const parts=PROFILE_KEYS.filter(T);
   return `<div class="grid">${parts.map(k=>{const t=T(k);return card(t.label,fmt(t.rows.length)+" row(s)",table(t.headers.map(h=>({key:h,label:h})),t.rows,{name:k,pageSize:50}));}).join("")}</div>`;
 },
 

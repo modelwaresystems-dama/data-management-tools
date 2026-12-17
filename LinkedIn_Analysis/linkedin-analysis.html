@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.0.0">
-<meta name="build-date" content="2026-12-17T05:30Z">
+<meta name="version" content="1.1.0">
+<meta name="build-date" content="2026-12-17T07:15+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2433;--muted:#5d6678;--line:#e2e5eb;--a:#0a66c2;--b:#e8833a;--c:#3a9d6f;--d:#8a5cc2;--warn:#b54708;--soft:#eef4fb}
 *{box-sizing:border-box}
@@ -77,7 +77,7 @@ a{color:var(--a)}
   <span class="stamp" id="loadStamp">No data loaded</span>
 </header>
 <main>
-  <div class="privacy"><b>Private by design.</b> Files are read inside this browser tab only. Nothing is uploaded, nothing is stored after you close the tab, and the page never contacts LinkedIn. It works only on the export files you give it.</div>
+  <div class="privacy"><b>Private by design.</b> Files are read inside this browser tab only. Nothing is uploaded anywhere except, when you choose, your <b>private</b> GitHub repo (modelware_app_storage). The page never contacts LinkedIn and works only on the export files you give it.</div>
 
   <div id="drop" tabindex="0">
     <b>Drop your LinkedIn export here</b><br>
@@ -88,6 +88,10 @@ a{color:var(--a)}
     <input type="file" id="fileIn" multiple accept=".zip,.csv,.xls,.xlsx" hidden>
     <input type="file" id="dirIn" webkitdirectory multiple hidden>
   </div>
+  <div class="card" id="store" style="margin-top:10px"><h3>Private storage</h3><div class="sub">Saves the original export files to <b>modelware_app_storage/LinkedIn_Analysis/exports/</b> so you can load them again without re-dropping them. Uses the same GitHub token as your other Modelware apps; it stays in this browser.</div>
+   <div class="tbar"><input type="password" id="ghTok" placeholder="GitHub token (fine-grained, contents read/write on modelware_app_storage)" style="flex:1;min-width:220px;padding:5px 9px;border:1px solid var(--line);border-radius:6px"><button class="btn" id="ghTokSave" type="button">Save token</button>
+   <button class="btn primary" id="ghSave" type="button">Save loaded files to private repo</button><select id="ghSnap"><option value="">(no snapshots yet)</option></select><button class="btn" id="ghLoad" type="button">Load snapshot</button></div>
+   <div class="note" id="ghStatus"></div></div>
   <div id="status"></div>
   <div id="files"></div>
 
@@ -189,7 +193,7 @@ const KNOWN={ // key: [label, header signature]
   skills:["Skills",[]],
   company_follows:["Company follows",["organization"]],
 };
-const S={tables:new Map(),company:{metrics:new Map(),posts:new Map(),other:[]},files:[],loadedAt:null};
+const S={tables:new Map(),company:{metrics:new Map(),posts:new Map(),other:[]},files:[],loadedAt:null,originals:new Map()};
 
 function keyFor(name,headers){
   const base=name.split(/[\\/]/).pop().replace(/\.[^.]+$/,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
@@ -229,8 +233,9 @@ function addCompanySheet(name,tbl){
 }
 
 /* ---------- file loading ---------- */
-async function loadFiles(list){
+async function loadFiles(list,fromRepo){
   const files=[...list];if(!files.length)return;
+  if(!fromRepo)for(const f of files)S.originals.set(f.name,f);
   setStatus("Reading "+files.length+" file(s)…");
   for(const f of files){
     try{
@@ -267,7 +272,7 @@ function setStatus(t){$("#status").textContent=t;}
 
 $("#pickFiles").onclick=e=>{e.stopPropagation();$("#fileIn").click();};
 $("#pickFolder").onclick=e=>{e.stopPropagation();$("#dirIn").click();};
-$("#clearAll").onclick=e=>{e.stopPropagation();S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.loadedAt=null;cache.clear();render();};
+$("#clearAll").onclick=e=>{e.stopPropagation();S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.loadedAt=null;S.originals.clear();cache.clear();render();};
 $("#fileIn").onchange=e=>{loadFiles(e.target.files);e.target.value="";};
 $("#dirIn").onchange=e=>{loadFiles([...e.target.files].filter(f=>/\.(csv|xlsx?)$/i.test(f.name)));e.target.value="";};
 $("#drop").onclick=()=>$("#fileIn").click();
@@ -365,6 +370,9 @@ function connModel(){return memo("conn",()=>{
   const urls=new Set(rows.map(r=>normUrl(r.url)).filter(Boolean));
   return {rows,urls};});}
 
+// Short sign-off messages that need no reply ("Thank you", "Noted", a lone emoji). Only messages of 60 characters or fewer.
+const CLOSER=/^\W*(thanks?|thank\s*you|thx|tnx|ty|ok(ay)?|great|noted|cheers|welcome|you.?re\s+welcome|sure|perfect|appreciated?|much\s+appreciated|will\s+do|got\s+it|awesome|excellent|wonderful|congrat\w*)\b/i;
+function isCloser(t){t=String(t||"").replace(/<[^>]+>/g," ").trim();if(t.length>60)return false;if(!/[A-Za-z0-9]/.test(t))return true;return CLOSER.test(t)&&!/\?/.test(t);}
 const SENIORITY=[["Owner / Founder / Partner",/\b(owner|founder|co-?founder|partner|proprietor)\b/i],["C-level / President",/\b(ceo|cto|cio|cdo|cfo|coo|cmo|cao|chief|president|managing director)\b/i],["VP / Director / Head",/\b(vp|vice president|director|head of|head,|\bhead\b|gm|general manager)\b/i],["Manager / Lead",/\b(manager|lead|leader|principal|supervisor|coordinator)\b/i],["Architect",/\barchitect/i],["Consultant / Advisor",/\b(consultant|advisor|adviser|specialist|expert)\b/i],["Analyst / Scientist",/\b(analyst|scientist|statistician)\b/i],["Engineer / Developer",/\b(engineer|developer|programmer|dba|administrator)\b/i],["Steward / Governance",/\b(steward|governance|quality|custodian)\b/i],["Student / Graduate / Intern",/\b(student|graduate|intern|trainee|learner)\b/i]];
 function seniority(p){if(!p)return "(blank)";for(const [k,re] of SENIORITY)if(re.test(p))return k;return "Other";}
 
@@ -391,6 +399,7 @@ function msgModel(){return memo("msg",()=>{
     c.whoUrl=p.length===1?p[0]:"";
     c.system=!last.fromUrl; // sponsored / LinkedIn system messages have no sender URL
     c.awaiting=last.fromUrl!==me&&!c.system;
+    c.closer=c.awaiting&&isCloser(last.content);
     c.archived=c.folders.has("ARCHIVE")&&!c.folders.has("INBOX");
     c.waitDays=Math.round((exportDate-last.date)/864e5);
     // reply latency: other's message followed by my next message
@@ -431,10 +440,10 @@ overview(){
   if(!S.files.length)return `<div class="card empty">Load your LinkedIn data export to begin. Request it at LinkedIn → Settings → Data privacy → <i>Get a copy of your data</i>. For the company page, use Page admin → Analytics → Export.</div>`;
   const c=connModel(),m=msgModel(),k=[];
   if(c)k.push(kpi(fmt(c.rows.length),"Connections",c.rows.length?"since "+ymd(new Date(Math.min(...c.rows.filter(r=>r.date).map(r=>+r.date)))):""));
-  if(m){const aw=m.convs.filter(x=>x.awaiting&&!x.archived);
+  if(m){const aw=m.convs.filter(x=>x.awaiting&&!x.archived&&!x.closer);
     k.push(kpi(fmt(m.convs.length),"Conversations",fmt(m.msgs.length)+" messages"));
     k.push(kpi(fmt(m.msgs.filter(x=>x.fromUrl===m.me).length),"Messages sent",fmt(m.msgs.filter(x=>x.fromUrl!==m.me).length)+" received"));
-    k.push(kpi(fmt(aw.length),"Awaiting your reply",fmt(aw.filter(x=>x.waitDays<=30).length)+" from the last 30 days"));
+    k.push(kpi(fmt(aw.length),"Awaiting your reply",fmt(aw.filter(x=>x.waitDays<=30).length)+" from the last 30 days; closers removed"));
     const md=median(m.replyHours);k.push(kpi(md==null?"–":(md<48?fmt(md)+" h":fmt(md/24)+" d"),"Median reply time","when you replied"));}
   if(T("comments"))k.push(kpi(fmt(T("comments").rows.length),"Comments written"));
   if(T("shares"))k.push(kpi(fmt(T("shares").rows.length),"Posts shared"));
@@ -496,20 +505,20 @@ messages(){
     {key:"snip",label:"Last message",cls:"snip",html:c=>esc(String(c.last.content||c.last.subject||"").replace(/<[^>]+>/g," ").slice(0,180)),csv:c=>String(c.last.content||"").replace(/<[^>]+>/g," ").slice(0,500)},
     {key:"folder",label:"Folder",html:c=>esc([...c.folders].join("/")),csv:c=>[...c.folders].join("/")}];
   window._aw=aw;
-  return `<div class="kpis">${kpi(fmt(m.convs.length),"Conversations")}${kpi(fmt(m.msgs.length),"Messages","spam and drafts excluded")}${kpi(fmt(aw.filter(c=>!c.archived).length),"Awaiting your reply","last message is from them, not archived")}${kpi(fmt(aw.filter(c=>!c.archived&&c.mine>0).length),"…in real conversations","you had written before")}${kpi(fmt(m.convs.filter(c=>c.system).length),"System / sponsored","no sender profile")}${kpi(esc(m.meName),"Detected owner","most active sender")}</div>
+  return `<div class="kpis">${kpi(fmt(m.convs.length),"Conversations")}${kpi(fmt(m.msgs.length),"Messages","spam and drafts excluded")}${kpi(fmt(aw.filter(c=>!c.archived).length),"Awaiting your reply","last message is from them, not archived")}${kpi(fmt(aw.filter(c=>!c.archived&&c.mine>0&&!c.closer).length),"…needing a reply","you had written before; closers removed")}${kpi(fmt(m.convs.filter(c=>c.system).length),"System / sponsored","no sender profile")}${kpi(esc(m.meName),"Detected owner","most active sender")}</div>
   <div class="grid g2">
    ${card("Messages per month, last 24 months","",barChart(months,[{name:"Received",values:months.map(k=>recv.get(k)||0),color:COLORS[1]},{name:"Sent",values:months.map(k=>sent.get(k)||0),color:COLORS[0]}],{stacked:true,maxLabels:12}))}
    ${card("Messages per year","",msgYearChart(m))}
    ${card("How quickly you reply","Hours from their message to your next message in the same conversation (replies within 60 days)",replyDist(m.replyHours))}
    ${card("Top correspondents","One-to-one conversations, by total messages",hbars(m.corr.map(r=>[r.name,r.fromThem+r.fromMe]).sort((a,b)=>b[1]-a[1]).slice(0,15)))}
   </div>
-  <div class="card" style="margin-top:14px"><h3>Conversations awaiting your reply</h3><div class="sub">The last message came from someone else. Days waiting are counted to the newest message in the export (${esc(ymd(m.exportDate))}), not to today. Tick the filters to cut noise from cold pitches.</div>
-   <div class="tbar"><label><input type="checkbox" id="awRel" checked> only where you had written before</label><label><input type="checkbox" id="awArc" checked> hide archived</label><label>within the last <input type="number" id="awDays" value="365" min="1" style="width:70px"> days</label></div>
+  <div class="card" style="margin-top:14px"><h3>Conversations awaiting your reply</h3><div class="sub">The last message came from someone else. Days waiting are counted to the newest message in the export (${esc(ymd(m.exportDate))}), not to today. Tick the filters to cut noise from cold pitches. "Thank-you closers" are last messages of 60 characters or fewer such as "Thank you", "Noted" or a lone emoji, with no question mark; untick to see them.</div>
+   <div class="tbar"><label><input type="checkbox" id="awRel" checked> only where you had written before</label><label><input type="checkbox" id="awArc" checked> hide archived</label><label><input type="checkbox" id="awClo" checked> hide thank-you closers</label><label>within the last <input type="number" id="awDays" value="365" min="1" style="width:70px"> days</label></div>
    <div id="awHost"></div></div>
   <div class="card" style="margin-top:14px"><h3>All correspondents</h3>${table(corrCols,m.corr,{name:"correspondents",sort:"total"})}</div>`
-  +setTimeoutHtml(()=>{const draw=()=>{const rel=$("#awRel").checked,arc=$("#awArc").checked,d=+$("#awDays").value||1e9;
-      $("#awHost").innerHTML=table(awCols,aw.filter(c=>(!rel||c.mine>0)&&(!arc||!c.archived)&&c.waitDays<=d),{name:"awaiting-reply",sort:"lastDate"});};
-    ["#awRel","#awArc","#awDays"].forEach(s=>$(s).onchange=draw);draw();});
+  +setTimeoutHtml(()=>{const draw=()=>{const rel=$("#awRel").checked,arc=$("#awArc").checked,clo=$("#awClo").checked,d=+$("#awDays").value||1e9;
+      $("#awHost").innerHTML=table(awCols,aw.filter(c=>(!rel||c.mine>0)&&(!arc||!c.archived)&&(!clo||!c.closer)&&c.waitDays<=d),{name:"awaiting-reply",sort:"lastDate"});};
+    ["#awRel","#awArc","#awClo","#awDays"].forEach(s=>$(s).onchange=draw);draw();});
 },
 
 comments(){
@@ -621,6 +630,51 @@ function msgYearChart(m){const s=countBy(m.msgs.filter(x=>x.fromUrl===m.me),x=>y
 function replyDist(h){if(!h.length)return `<div class="empty">No replies found</div>`;
   const b=[["< 1 hour",0,1],["1–6 hours",1,6],["6–24 hours",6,24],["1–3 days",24,72],["3–7 days",72,168],["1–4 weeks",168,672],["> 4 weeks",672,1e9]];
   return hbars(b.map(([l,a,z])=>[l,h.filter(x=>x>=a&&x<z).length]),{color:"var(--c)"})+`<div class="note">Median ${fmt(median(h))} hours across ${fmt(h.length)} replies.</div>`;}
+
+/* ---------- private GitHub storage (modelware_app_storage) ---------- */
+const GH={owner:"modelwaresystems-dama",repo:"modelware_app_storage",branch:"main",base:"LinkedIn_Analysis/exports",key:"mdaReadiness.ghpat"};
+const ghTok=()=>{try{return localStorage.getItem(GH.key)||"";}catch(e){return "";}};
+const ghMsg=t=>{$("#ghStatus").textContent=t;};
+function ghUrl(path){return "https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+path.split("/").map(encodeURIComponent).join("/");}
+function ghHead(accept){const h={"Accept":accept||"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};const t=ghTok();if(t)h.Authorization="Bearer "+t;return h;}
+async function ghList(dir){const r=await fetch(ghUrl(dir)+"?ref="+GH.branch,{headers:ghHead(),cache:"no-store"});if(r.status===404)return [];if(!r.ok)throw new Error("GitHub "+r.status+" listing "+dir);return r.json();}
+async function ghRaw(path){const r=await fetch(ghUrl(path)+"?ref="+GH.branch,{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});if(!r.ok)throw new Error("GitHub "+r.status+" reading "+path);return r.blob();}
+function b64(blob){return new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(",")[1]||"");fr.onerror=()=>no(fr.error);fr.readAsDataURL(blob);});}
+async function ghPut(path,blob,message,sha){
+  const body={message,content:await b64(blob),branch:GH.branch};if(sha)body.sha=sha;
+  const r=await fetch(ghUrl(path),{method:"PUT",headers:Object.assign(ghHead(),{"Content-Type":"application/json"}),body:JSON.stringify(body)});
+  if(!r.ok){let m="";try{m=(await r.json()).message||"";}catch(e){}throw new Error("GitHub "+r.status+" saving "+path+(m?": "+m:""));}
+}
+function localDay(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+async function ghRefresh(){
+  const sel=$("#ghSnap");if(!ghTok()){sel.innerHTML='<option value="">(add your token first)</option>';return [];}
+  try{const dirs=(await ghList(GH.base)).filter(e=>e.type==="dir").map(e=>e.name).sort().reverse();
+    sel.innerHTML=dirs.length?dirs.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join(""):'<option value="">(no snapshots yet)</option>';return dirs;}
+  catch(e){ghMsg(e.message);return [];}
+}
+async function ghLoad(day){
+  if(!day)return;ghMsg("Loading snapshot "+day+"…");
+  try{const files=(await ghList(GH.base+"/"+day)).filter(e=>e.type==="file"&&/\.(zip|csv|xlsx?)$/i.test(e.name));
+    const out=[];for(const f of files){ghMsg("Downloading "+f.name+" ("+fmt(f.size/1048576)+" MB)…");const b=await ghRaw(f.path);out.push(new File([b],f.name));}
+    S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.originals.clear();
+    await loadFiles(out,true);ghMsg("Loaded snapshot "+day+" from the private repo ("+out.length+" file(s)).");}
+  catch(e){ghMsg(e.message);}
+}
+$("#ghTok").value=ghTok()?"••••••••":"";
+$("#ghTokSave").onclick=async e=>{e.stopPropagation();const v=$("#ghTok").value.trim();if(!v||/^•+$/.test(v))return;try{localStorage.setItem(GH.key,v);}catch(x){}$("#ghTok").value="••••••••";ghMsg("Token saved in this browser.");await ghRefresh();};
+$("#ghLoad").onclick=e=>{e.stopPropagation();ghLoad($("#ghSnap").value);};
+$("#ghSave").onclick=async e=>{e.stopPropagation();
+  if(!ghTok()){ghMsg("Add your GitHub token first.");return;}
+  if(!S.originals.size){ghMsg("Drop the export files first. Files loaded from the repo are already saved.");return;}
+  const day=localDay(),dir=GH.base+"/"+day;
+  try{const have=new Map((await ghList(dir)).map(x=>[x.name,x.sha]));let n=0;
+    for(const [name,f] of S.originals){const nm=name.replace(/^.*[\\/]/,"").replace(/[^\w.\- ]+/g,"_");ghMsg("Saving "+nm+" ("+fmt(f.size/1048576)+" MB)…");
+      await ghPut(dir+"/"+nm,f,"LinkedIn export snapshot "+day+": "+nm,have.get(nm));n++;}
+    ghMsg("Saved "+n+" file(s) to modelware_app_storage/"+dir+".");await ghRefresh();$("#ghSnap").value=day;}
+  catch(x){ghMsg(x.message);}
+};
+// On open: if a token is stored and nothing is loaded, load the newest snapshot.
+(async()=>{const dirs=await ghRefresh();if(dirs.length&&!S.files.length)ghLoad(dirs[0]);})();
 
 render();
 </script>

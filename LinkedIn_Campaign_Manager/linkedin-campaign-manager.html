@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="version" content="1.0.0">
-<meta name="build-date" content="2026-12-17T11:00+02:00">
+<meta name="build-date" content="2026-12-17T10:50+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -163,7 +163,7 @@ const IND_STAGES=["Lead","Marketing-qualified lead","Enrolled","Lost"];
 const CHANNELS=["LinkedIn organic","LinkedIn paid","Google Search paid","Organic search","Email","Webinar","Partnership","Referral","Direct website"];
 const SPEND=[["content","Content and SEO"],["linkedin","LinkedIn ads"],["google","Google Search ads"],["events","Webinars and events"],["email","Email and CRM"],["partners","Partnerships and referrals"],["measure","Measurement and testing"]];
 const KINDS={"educational":"Educational","webinar-invite":"Webinar invite","recap":"Webinar recap","class-wrap":"Class wrap / proof","offer":"Offer"};
-const POSTMODE={pending:"Open decision R2-1: who presses Post is not settled. Copy the text for now.",claude:"A Claude session posts approved posts in your Chrome, at most one a day, and reads each back.",buffer:"Copy the approved text into Buffer Free, which posts it.",hand:"Copy the approved text and post it yourself."};
+const POSTMODE={pending:"Open decision R2-1: who presses Post is not settled. Copy the text for now.",claude:"A Claude session posts only posts marked Ready for post, in your Chrome, at most one a day, on or after the post date, then reads it back on your feed and fills in the post link here. Stop it at any time by moving a post back to draft.",buffer:"Copy the approved text into Buffer Free, which posts it.",hand:"Copy the approved text and post it yourself."};
 
 /* ---------- pre-publish checks (card 8) ---------- */
 const JA="with|in|for|to|of|and|the|your|be|on|at|is|data|wins|from|by|our|you|are|can|will|it|this|that";
@@ -290,6 +290,7 @@ function vToday(){
    <div class="card"><h3>Today's rhythm</h3>${rh?`<p><b>${rh[0]}:</b> ${esc(rh[1])}<br><span class="note">Output: ${esc(rh[2])}</span></p><button class="btn" data-go="${rh[3]}" type="button">Open ${esc(TABS.find(x=>x[0]===rh[3])[1])}</button>`:`<p class="note">Weekend. Nothing scheduled.</p>`}
      <p class="note" style="margin-top:10px">Weekly rhythm from your plan: Mon dashboard · Tue publish · Wed ads and lead quality · Thu webinar or nurture · Fri pipeline and weekly questions.</p></div>
    <div class="card"><h3>Next posts</h3>${posts.length?posts.map(p=>`<div style="margin:6px 0">${chip(p.campaign)} <b>${nice(p.date)}</b> ${esc(p.title)} <span class="pill ${p.status==="ready"?"ok":""}">${p.status==="ready"?"Ready for post":esc(p.status)}</span></div>`).join(""):`<p class="empty">No upcoming posts.</p>`}
+     ${S.settings.postingMode==="claude"?`<p class="note">Claude posting queue: ${S.posts.filter(p=>p.status==="ready"&&p.date<=t).length} ready post(s) due by today.</p>`:""}
      ${overduePosts.length?`<p class="pill bad">${overduePosts.length} past-date post(s) not posted</p>`:""}<br><button class="btn" data-go="posts" type="button">Posts</button></div>
   </div>
   <div class="card"><h3>Open tasks up to this week (${due.length})</h3>${due.length?taskRows(due.slice(0,12)):`<p class="empty">All caught up.</p>`}${due.length>12?`<p class="note">${due.length-12} more on the Plan tab.</p>`:""}</div>`;
@@ -422,15 +423,15 @@ function editPost(p){
 
 /* ---------- Engage ---------- */
 const profUrl=u=>{u=String(u||"");if(u.startsWith("~"))return "https://www.linkedin.com/in/"+encodeURIComponent(u.slice(1))+"/";return /^https:\/\/(www\.)?linkedin\.com\//.test(u)?u:"";};
-const OUTREACH={pending:"Open decision R2-3: comments and reactions only until it is answered.",public:"Comments and reactions; a DM only to 1st-degree people who engaged first, with an opt-out line.",inmail:"Public engagement; InMail only for Corporate prospects, sent by you, opt-out logged.",any:"InMail to any prospect in the segments, sent by you, opt-out logged."};
-function actionsAllowed(c){const m=S.settings.outreach;const a=["commented","reacted","followed"];if(m==="public")a.push("dm-after-engaged");if(m==="inmail"&&c==="CORP")a.push("inmail");if(m==="any")a.push("inmail");return a.concat(["skip"]);}
+const OUTREACH={targeted:"InMail, sent by you, for people on your direct target list (Sales Navigator lists Claude builds, or people you add as targets); public engagement (comments, reactions, follows) for everyone else, to find new connections. Log the opt-out line with every InMail (POPIA).",pending:"Open decision R2-3: comments and reactions only until it is answered.",public:"Comments and reactions; a DM only to 1st-degree people who engaged first, with an opt-out line.",inmail:"Public engagement; InMail only for Corporate prospects, sent by you, opt-out logged.",any:"InMail to any prospect in the segments, sent by you, opt-out logged."};
+function actionsAllowed(c,p){const m=S.settings.outreach;const a=["commented","reacted","followed"];if(m==="targeted"&&p&&p.target)a.push("inmail");if(m==="public")a.push("dm-after-engaged");if(m==="inmail"&&c==="CORP")a.push("inmail");if(m==="any")a.push("inmail");return a.concat(["skip"]);}
 function dailyList(){
   const w=curWeek(),t=today(),recent=new Set(S.engage.log.filter(l=>daysBetween(l.at.slice(0,10),t)<30).map(l=>l.u));
   const act=S.campaigns.filter(c=>campActive(c,w));const per=Math.ceil(S.settings.engageDaily/Math.max(1,act.length));
   const pool=(prospects||[]).concat(S.engage.manual||[]);const out=[];
   for(const c of act){const r=c.prospectRule||{};
     const cand=pool.filter(p=>(p.camp?p.camp===c.id:((!r.s||!r.s.length||r.s.includes(p.s))&&(!r.t||!r.t.length||r.t.includes(p.t))))&&!recent.has(p.u)&&!out.some(o=>o.p.u===p.u))
-      .sort((a,b)=>(b.f||0)-(a.f||0)||(b.sc||0)-(a.sc||0)||String(a.u).localeCompare(String(b.u)));
+      .sort((a,b)=>(b.target?1:0)-(a.target?1:0)||(b.f||0)-(a.f||0)||(b.sc||0)-(a.sc||0)||String(a.u).localeCompare(String(b.u)));
     // rotate by day so the list changes daily
     const top=cand.slice(0,200);let pick=top;
     if(top.length>per){const off=(Math.max(0,dayN())*per)%top.length;pick=top.slice(off).concat(top.slice(0,off));}
@@ -441,18 +442,19 @@ function vEngage(){
   const t=today(),logT=S.engage.log.filter(l=>l.at.slice(0,10)===t);
   return openBanner()+`<div class="banner info"><b>Outreach rule:</b> ${esc(OUTREACH[S.settings.outreach]||OUTREACH.pending)} You act on LinkedIn by hand; this page only lists people and records what you did. Nobody comes up again for 30 days after an action.</div>
   <div class="card"><h3>Today's ${S.settings.engageDaily} people <span class="note">(${logT.filter(l=>l.action!=="skip").length} done today)</span></h3><div id="engList"><p class="empty">${prospects?"":"Loading prospects from the private repo…"}</p></div>
-   <p class="note">Source: ${esc(S.settings.listSource==="console"?"CDMP Campaign Console prospects (private repo), plus anyone you add below. Switches to the Contact Master when it ships":S.settings.listSource)}. Segments: CDMP = individual contributors and managers; Specialist = governance and architecture managers (from week 5); Corporate = executives and leaders.</p></div>
-  <div class="card"><h3>Add people by hand</h3><p class="note">One per line: Name | LinkedIn profile URL | Company | Title | Campaign (CDMP, SPEC or CORP). Use this for lists you build yourself, for example in Sales Navigator.</p>
-   <textarea id="manualIn" style="min-height:80px" placeholder="Jane Doe | https://www.linkedin.com/in/janedoe/ | Bank X | Head of Data | CORP"></textarea><button class="btn" id="manualAdd" type="button">Add</button> <span class="note">${(S.engage.manual||[]).length} added by hand</span></div>
+   <p class="note">Source: ${esc(S.settings.listSource==="console"||S.settings.listSource==="console+salesnav"?"CDMP Campaign Console prospects (private repo), plus direct targets from Sales Navigator and anyone you add below. Switches to the Contact Master when it ships":S.settings.listSource)}. Segments: CDMP = individual contributors and managers; Specialist = governance and architecture managers (from week 5); Corporate = executives and leaders.</p></div>
+  <div class="card"><h3>Add people by hand</h3><p class="note">One per line: Name | LinkedIn profile URL | Company | Title | Campaign (CDMP, SPEC or CORP). Sales Navigator lists that Claude builds land here too, marked as direct targets.</p>
+   <textarea id="manualIn" style="min-height:80px" placeholder="Jane Doe | https://www.linkedin.com/in/janedoe/ | Bank X | Head of Data | CORP"></textarea><label class="note"><input type="checkbox" id="manualTarget" checked> Direct targets (InMail allowed)</label> <button class="btn" id="manualAdd" type="button">Add</button> <span class="note">${(S.engage.manual||[]).length} added by hand</span></div>
+  <div class="card"><h3>Direct targets (${(S.engage.manual||[]).filter(m=>m.target).length})</h3>${(S.engage.manual||[]).filter(m=>m.target).length?`<div class="scroll"><table><tr><th>Person</th><th>Campaign</th><th>Source</th><th>Last action</th></tr>${(S.engage.manual||[]).filter(m=>m.target).map(m=>{const last=S.engage.log.filter(l=>l.u===m.u).slice(-1)[0];const url=profUrl(m.u);return `<tr><td><b>${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(m.n)}</a>`:esc(m.n)}</b><br><span class="note">${esc(m.p||"")}${m.c?" · "+esc(m.c):""}</span></td><td>${chip(m.camp)}</td><td class="note">${esc(m.src||"")} ${esc(m.added||"")}</td><td>${last?esc(last.action+" "+last.at.slice(0,10)):"–"}</td></tr>`;}).join("")}</table></div>`:'<p class="empty">No direct targets yet.</p>'}</div>
   <div class="card"><h3>Recent actions</h3>${S.engage.log.length?`<div class="scroll"><table><tr><th>When</th><th>Who</th><th>Campaign</th><th>Action</th><th>Note</th></tr>${S.engage.log.slice(-25).reverse().map(l=>`<tr><td>${esc(l.at.slice(0,16).replace("T"," "))}</td><td>${esc(l.name)}</td><td>${chip(l.campaign)}</td><td>${esc(l.action)}</td><td>${esc(l.note||"")}</td></tr>`).join("")}</table></div>`:'<p class="empty">Nothing logged yet.</p>'}</div>`;
 }
 async function engageAfter(){
   await loadProspects();if(TAB!=="engage")return;
   const L=dailyList(),done=new Set(S.engage.log.filter(l=>l.at.slice(0,10)===today()).map(l=>l.u));
   $("#engList").innerHTML=L.length?`<div class="scroll"><table><tr><th>Person</th><th>Campaign</th><th>Why</th><th>Record what you did</th></tr>${L.map(({p,c})=>{const url=profUrl(p.u);
-    return `<tr data-u="${esc(p.u)}" data-c="${esc(c)}"><td><b>${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(p.n)}</a>`:esc(p.n)}</b><br><span class="note">${esc(p.p||"")}${p.c?" · "+esc(p.c):""}</span></td><td>${chip(c)}</td>
-     <td class="note">${esc([p.s,p.t].filter(Boolean).join(" · "))}${p.f?" · warmth "+esc(p.f):""}</td>
-     <td>${done.has(p.u)?'<span class="pill ok">done</span>':`<div class="row">${actionsAllowed(c).map(a=>`<button class="btn small" type="button" data-eng="${a}">${esc(a)}</button>`).join("")}</div>`}</td></tr>`;}).join("")}</table></div>`
+    return `<tr data-u="${esc(p.u)}" data-c="${esc(c)}"><td><b>${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(p.n)}</a>`:esc(p.n)}</b><br><span class="note">${esc(p.p||"")}${p.c?" · "+esc(p.c):""}</span></td><td>${chip(c)}${p.target?' <span class="pill warn">direct target</span>':""}</td>
+     <td class="note">${esc([p.s,p.t,p.src].filter(Boolean).join(" · "))}${p.f?" · warmth "+esc(p.f):""}</td>
+     <td>${done.has(p.u)?'<span class="pill ok">done</span>':`<div class="row">${actionsAllowed(c,p).map(a=>`<button class="btn small" type="button" data-eng="${a}">${esc(a)}</button>`).join("")}</div>`}</td></tr>`;}).join("")}</table></div>`
     :`<p class="empty">${prospects&&prospects.length?"Everyone in the active segments was engaged in the last 30 days.":"No prospects loaded. Connect the repo (the console list lives in CDMP_Campaign_Console/prospects.json) or add people by hand."}</p>`;
 }
 $("#view").addEventListener("click",e=>{
@@ -463,7 +465,7 @@ $("#view").addEventListener("click",e=>{
   if(e.target.id==="manualAdd"){const lines=$("#manualIn").value.split("\n").map(s=>s.trim()).filter(Boolean);let n=0;
     S.engage.manual=S.engage.manual||[];
     for(const l of lines){const [nm,url,co,ti,cp]=l.split("|").map(s=>(s||"").trim());if(!nm)continue;const id=url||("manual:"+nm);
-      if(S.engage.manual.some(m=>m.u===id))continue;S.engage.manual.push({n:nm,u:id,c:co,p:ti,camp:(cp||"").toUpperCase()||"CORP",f:0,sc:50,added:today()});n++;}
+      if(S.engage.manual.some(m=>m.u===id))continue;S.engage.manual.push({n:nm,u:id,c:co,p:ti,camp:(cp||"").toUpperCase()||"CORP",f:0,sc:50,added:today(),target:$("#manualTarget").checked,src:"added by hand"});n++;}
     mark();render();ghMsg(n+" person(s) added.");}
 });
 
@@ -606,7 +608,8 @@ function vSettings(){
    <label class="f">People to engage per day<input type="number" min="1" max="30" id="s_eng" value="${esc(st.engageDaily)}"></label>
    <label class="f">Budget mode${sel("s_budget",st.budgetMode,[["organic","Organic, R0"],["lean","Lean, R30,000/month"],["growth","Growth, R90,000/month"]])}</label>
    <label class="f">Who posts (R2-1)${sel("s_post",st.postingMode,[["pending","Open decision"],["claude","Claude in your Chrome"],["buffer","Buffer Free"],["hand","You, by hand"]])}</label>
-   <label class="f">Outreach (R2-3)${sel("s_out",st.outreach,[["pending","Open decision"],["public","Public; DM only after they engage"],["inmail","Public; InMail for Corporate only"],["any","InMail to any segment"]])}</label></div>
+   <label class="f">Outreach (R2-3)${sel("s_out",st.outreach,[["targeted","InMail for direct targets; public engagement for discovery"],["public","Public; DM only after they engage"],["inmail","Public; InMail for Corporate only"],["any","InMail to any segment"],["pending","Open decision"]])}</label></div>
+   ${S.settings.claudeRules?`<p class="note"><b>Limits for Claude on LinkedIn</b> (round 2): at most ${esc(S.settings.claudeRules.postsPerDay)} post a day; Sales Navigator at most ${esc(S.settings.claudeRules.salesNavSessionsPerWeek)} sessions a week, ${esc(S.settings.claudeRules.resultsPerSession)} results each, ${esc(S.settings.claudeRules.secondsBetweenLoads)} s between page loads. Claude never sends InMail, messages or invitations.</p>`:""}
    <p class="note">Campaign starts: ${S.campaigns.map(c=>esc(c.code+" "+c.short+" week "+c.startWeek)).join(" · ")}.</p></div>
   <div class="card"><h3>Default owner per plan function (card 2)</h3><p class="note">A task without its own owner goes to its function's owner. Change one here to move every task of that function.</p>
    <div class="grid">${Object.keys(S.functions).map(f=>`<label class="f">${esc(f)}<select data-fn="${esc(f)}">${S.people.map(p=>`<option value="${esc(p.id)}" ${S.functions[f]===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>`).join("")}</div></div>

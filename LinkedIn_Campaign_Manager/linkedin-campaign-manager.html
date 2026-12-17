@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.0">
-<meta name="build-date" content="2026-12-17T14:10+02:00">
+<meta name="version" content="1.2.0">
+<meta name="build-date" content="2026-12-17T14:05+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -144,7 +144,9 @@ const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 
 let S=null, SHA=null, dirty=false, prospects=null, TAB=store.get("lcm.tab")||"today";
-const mark=()=>{dirty=true;$("#unsaved").textContent="Unsaved changes";$("#unsaved").style.color="var(--warn)";};
+let autoT=null,saving=false,again=false,autoOff=false;
+const mark=()=>{dirty=true;$("#unsaved").textContent=ghTok()&&!autoOff?"Saving shortly…":"Unsaved changes";$("#unsaved").style.color="var(--warn)";
+  if(ghTok()&&!autoOff){clearTimeout(autoT);autoT=setTimeout(()=>save(),3000);}};
 const clean=t=>{dirty=false;$("#unsaved").textContent=t||"";$("#unsaved").style.color="var(--ok)";};
 addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 
@@ -216,21 +218,23 @@ async function load(){
   ghMsg("Loading "+GH.base+"/"+FILE+"…");
   try{const r=await ghGetJson(GH.base+"/"+FILE);
     if(!r){ghMsg("No "+FILE+" in "+GH.repo+"/"+GH.base+". Ask Claude to seed the campaign, or open a local JSON.");return;}
-    S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
+    autoOff=false;S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
     summary();render();}
   catch(e){ghMsg(e.message);}
 }
 async function save(){
   if(!S)return;
+  clearTimeout(autoT);if(saving){again=true;return;}
   if(!ghTok()){ghMsg("Connect first, or use Download JSON.");$("#dataPanel").open=true;return;}
   S.savedAt=new Date().toISOString();
   const body={message:"LinkedIn Campaign Manager: save "+today(),content:utf8b64(JSON.stringify(S,null,1)),branch:GH.branch};if(SHA)body.sha=SHA;
-  $("#unsaved").textContent="Saving…";
+  $("#unsaved").textContent="Saving…";saving=true;
   try{const r=await fetch(ghUrl(GH.base+"/"+FILE),{method:"PUT",headers:Object.assign(ghHead(),{"Content-Type":"application/json"}),body:JSON.stringify(body)});
     if(!r.ok){let m="";try{m=(await r.json()).message||"";}catch(e){}
       throw new Error("Save failed: GitHub "+r.status+(r.status===409?" (the file changed elsewhere: Download JSON to keep your edits, then Reload)":r.status===403||r.status===404?" (your token needs Contents: write on "+GH.repo+")":"")+(m?": "+m:""));}
-    SHA=(await r.json()).content.sha;clean("Saved "+new Date().toLocaleTimeString());summary();}
-  catch(e){$("#unsaved").textContent=e.message;$("#unsaved").style.color="var(--bad)";}
+    SHA=(await r.json()).content.sha;if(!again)clean("Saved "+new Date().toLocaleTimeString());summary();}
+  catch(e){autoOff=true;$("#unsaved").textContent=e.message+" Auto-save paused.";$("#unsaved").style.color="var(--bad)";}
+  finally{saving=false;if(again){again=false;save();}}
 }
 async function loadProspects(){
   if(prospects||!ghTok()||!S)return prospects;

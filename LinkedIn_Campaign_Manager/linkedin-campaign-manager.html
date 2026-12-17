@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.0.0">
-<meta name="build-date" content="2026-12-17T10:50+02:00">
+<meta name="version" content="1.1.0">
+<meta name="build-date" content="2026-12-17T14:10+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -68,6 +68,10 @@ dialog{border:1px solid var(--line);border-radius:12px;padding:18px;max-width:76
 dialog::backdrop{background:rgba(20,25,35,.4)}
 #unsaved{font-size:12px;font-weight:600}
 .empty{color:var(--muted);padding:12px 0}
+details.how{margin:2px 0 6px 22px;font-size:13px}details.how>summary{cursor:pointer;color:var(--a);font-size:12px}
+details.how .hb{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:4px}
+details.how textarea{min-height:70px}
+.ptab input{width:100%;min-width:70px;font-size:13px;padding:3px 6px}
 @media(max-width:640px){.post{grid-template-columns:1fr}.hbar{grid-template-columns:110px minmax(0,1fr) 44px}}
 </style>
 </head>
@@ -212,7 +216,7 @@ async function load(){
   ghMsg("Loading "+GH.base+"/"+FILE+"…");
   try{const r=await ghGetJson(GH.base+"/"+FILE);
     if(!r){ghMsg("No "+FILE+" in "+GH.repo+"/"+GH.base+". Ask Claude to seed the campaign, or open a local JSON.");return;}
-    S=r.data;SHA=r.sha;clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
+    S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
     summary();render();}
   catch(e){ghMsg(e.message);}
 }
@@ -245,7 +249,7 @@ const dmsg=t=>{$("#dlgMsg").textContent=t;};
 $("#ghOpen").onclick=()=>{dmsg("");$("#dlg").showModal();};
 $("#dlgFiles").onclick=()=>{$("#dlg").close();$("#localIn").click();};
 $("#openLocal").onclick=()=>$("#localIn").click();
-$("#localIn").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{S=JSON.parse(await f.text());SHA=null;mark();ghMsg("Opened local file "+f.name+". Save writes it to the repo as "+FILE+".");summary();render();}catch(x){ghMsg("Not valid JSON: "+x.message);}e.target.value="";};
+$("#localIn").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{S=JSON.parse(await f.text());S.facts=S.facts||{};S.products=S.products||[];SHA=null;mark();ghMsg("Opened local file "+f.name+". Save writes it to the repo as "+FILE+".");summary();render();}catch(x){ghMsg("Not valid JSON: "+x.message);}e.target.value="";};
 $("#forget").onclick=()=>{store.del(GK("pat"));store.del(OLDKEY);$("#fTok").value="";$("#fTok").placeholder="github_pat_…";useCfg(cfgNow());dmsg("Token removed from this browser.");};
 $("#ghGo").onclick=async()=>{const c=cfgNow(),t=$("#fTok").value.trim()||ghTok();if(!t){dmsg("Enter a token first.");return;}
   dmsg("Connecting…");const prev=store.get(GK("pat"));store.set(GK("pat"),t);useCfg(c);
@@ -295,16 +299,28 @@ function vToday(){
   </div>
   <div class="card"><h3>Open tasks up to this week (${due.length})</h3>${due.length?taskRows(due.slice(0,12)):`<p class="empty">All caught up.</p>`}${due.length>12?`<p class="note">${due.length-12} more on the Plan tab.</p>`:""}</div>`;
 }
-$("#view").addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g){TAB=g.dataset.go;store.set("lcm.tab",TAB);render();}});
+$("#view").addEventListener("click",e=>{const g=e.target.closest("[data-go]");if(g){TAB=g.dataset.go;store.set("lcm.tab",TAB);render();}
+  if(e.target.closest("[data-go-products]")){TAB="campaigns";store.set("lcm.tab",TAB);render();const el=document.getElementById("products");if(el)el.scrollIntoView();}});
 
 /* ---------- Plan ---------- */
+function howBlock(c,i){
+  if(!c.how&&!c.fields&&!c.products)return "";
+  const links=(c.links||[]).filter(l=>/^https:\/\//.test(l.href)).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.t)}</a>`).join(" · ");
+  const f=(c.fields||[]).map(x=>{const v=(S.facts[x.key]||{}),val=v.value==null?"":v.value;
+    return `<label class="f">${esc(x.label)}${x.type==="textarea"?`<textarea data-act="fact" data-key="${esc(x.key)}">${esc(val)}</textarea>`:`<input type="${x.type==="number"?"number":"text"}" data-act="fact" data-key="${esc(x.key)}" value="${esc(val)}">`}</label>${v.source?`<div class="note">Source: ${esc(v.source)}${v.by==="claude"?" (Claude)":v.by?" ("+esc(person(v.by))+")":""}</div>`:""}`;}).join("");
+  const missing=c.products?productsMissing(c.products):"";
+  return `<details class="how" ${!c.done&&(c.fields||c.products)?"open":""}><summary>How and where</summary><div class="hb">${esc(c.how||"")}${links?"<br>"+links:""}${f}
+   ${c.products?`<div style="margin-top:6px"><button class="btn small" type="button" data-go-products="1">Open the Products table</button> ${missing}</div>`:""}</div></details>`;
+}
+function productsMissing(k){const P=S.products||[];const need=k==="price2027"?P.filter(p=>p.price2027==null):k==="dates"?P.filter(p=>!p.dates):k==="cost"?P.filter(p=>p.cost==null):P.filter(p=>p.price2027==null||p.cost==null);
+  return need.length?`<span class="pill warn">${need.length} of ${P.length} courses still to fill</span>`:`<span class="pill ok">all ${P.length} filled</span>`;}
 function taskRows(list){
   return list.map(t=>{const hold=t.paid&&S.settings.budgetMode==="organic";
    return `<div class="task ${t.status==="done"?"done":""}" data-task="${esc(t.id)}">
     <input type="checkbox" data-act="tdone" ${t.status==="done"?"checked":""} aria-label="Done">
     <div><div class="tt"><b>${esc(t.title)}</b> ${t.gate?'<span class="pill warn">Review gate</span>':""} ${hold?'<span class="pill">On hold: organic until Day-30 decision</span>':""}</div>
      <div class="note">Week ${t.week} · ${chip(t.campaign)} · ${esc(t.fn)} · deliverable: ${esc(t.deliverable)}</div>
-     ${t.checklist.length?`<ul>${t.checklist.map((c,i)=>`<li><label><input type="checkbox" data-act="tcheck" data-i="${i}" ${c.done?"checked":""}> ${esc(c.t)}</label></li>`).join("")}</ul>`:""}
+     ${t.checklist.length?`<ul>${t.checklist.map((c,i)=>`<li><label><input type="checkbox" data-act="tcheck" data-i="${i}" ${c.done?"checked":""}> ${esc(c.t)}</label>${c.by==="claude"?' <span class="pill ok">filled by Claude</span>':""}${c.products?" "+productsMissing(c.products):""}${howBlock(c,i)}</li>`).join("")}</ul>`:""}
      <input type="text" data-act="tnote" placeholder="Note" value="${esc(t.note)}" style="width:100%;margin-top:6px;font-size:13px"></div>
     <div><select data-act="towner" aria-label="Owner">${S.people.map(p=>`<option value="${esc(p.id)}" ${ownerOf(t)===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select><br>
      <select data-act="tstatus" aria-label="Status" style="margin-top:4px">${["todo","doing","done","skipped"].map(s=>`<option ${t.status===s?"selected":""}>${s}</option>`).join("")}</select></div></div>`;}).join("");
@@ -333,6 +349,8 @@ $("#view").addEventListener("change",e=>{
     else if(a==="towner"){t.owner=el.value;}
     else if(a==="tstatus"){t.status=el.value;}
     else if(a==="tnote"){t.note=el.value;}
+    else if(a==="fact"){const k=el.dataset.key,o=S.facts[k]||{};const v=el.type==="number"?(el.value===""?null:+el.value):el.value;
+      if(v!==o.value){S.facts[k]={value:v,by:"howard",at:today(),source:o.by==="claude"&&o.source?"Edited by you; Claude's draft came from: "+o.source:"Entered by you"};}mark();return;}
     mark();if(a!=="tnote"&&a!=="tcheck")render();return;}
   generalChange(e);
 });
@@ -589,7 +607,7 @@ function vCampaigns(){
    <p><b>Headline:</b> ${esc(c.headline)}<br><b>Core message:</b> ${esc(c.message)}</p>
    <div class="grid"><div><b>Audience</b><ul>${c.audience.map(a=>`<li>${esc(a)}</li>`).join("")}</ul></div><div><b>Products</b><ul>${c.products.map(a=>`<li>${esc(a)}</li>`).join("")}</ul></div>
    <div><b>Conversions</b><p>Primary: ${esc(c.primary)}<br>Secondary: ${esc(c.secondary)}</p><p class="note">Campaign ID for UTMs and leads: <b>${esc(c.id)}</b></p></div></div></div>`).join("")+
-  `<div class="card"><h3>UTM link builder</h3><p class="note">Every link in a post or email should carry the campaign ID so leads can be attributed (your plan, section 9.4).</p>
+  productsCard()+`<div class="card"><h3>UTM link builder</h3><p class="note">Every link in a post or email should carry the campaign ID so leads can be attributed (your plan, section 9.4).</p>
    <div class="row"><label class="f">Page URL<input id="u_url" placeholder="https://www.modelwaresystems.com/…" style="min-width:280px"></label>
     <label class="f">Campaign<select id="u_c">${S.campaigns.map(c=>`<option>${esc(c.id)}</option>`).join("")}</select></label>
     <label class="f">Source<select id="u_s"><option>linkedin</option><option>email</option><option>google</option><option>partner</option></select></label>
@@ -597,6 +615,16 @@ function vCampaigns(){
     <label class="f">Content<input id="u_ct" placeholder="post-2027-01-07"></label></div>
    <p><code id="u_out"></code> <button class="btn small" id="u_copy" type="button">Copy</button></p></div>`;
 }
+function contrib(p){const pr=p.price2027!=null?p.price2027:null;if(pr==null||p.cost==null||!p.seats)return null;return pr/1.15-p.cost/p.seats;}
+function productsCard(){const P=S.products||[];
+  return `<div class="card" id="products"><h3>Products, prices and margins</h3><p class="note">The source for the Week 1 checks. Prices include VAT, as published; delivery cost is for one run, excl. VAT. Contribution per delegate = 2027 price excl. VAT − delivery cost ÷ delegates per run. Course costs are in your <a href="https://modelwaresystems-dama.github.io/data-management-tools/Modelware_Administration/Training_Budget/index.html" target="_blank" rel="noopener">Training Budget &amp; PAX Pricing app</a>.</p>
+  <div class="scroll"><table class="ptab"><tr><th>Course</th><th>Days</th><th>Campaign</th><th>2026 price</th><th>2027 price</th><th>Jan–Mar 2027 dates</th><th>Delegates per run</th><th>Delivery cost per run</th><th>Contribution per delegate</th></tr>
+  ${P.map((p,i)=>{const c=contrib(p);return `<tr data-prod="${i}"><td>${esc(p.name)}</td><td>${esc(p.days)}</td><td>${chip(p.campaign)}</td><td>${R(p.price2026)}</td>
+   <td><input type="number" min="0" data-pk="price2027" value="${esc(p.price2027??"")}" placeholder="${esc(p.price2026)}"></td>
+   <td><input type="text" data-pk="dates" value="${esc(p.dates||"")}" placeholder="e.g. 19–22 Jan, 16–19 Feb"></td>
+   <td><input type="number" min="1" data-pk="seats" value="${esc(p.seats??"")}"></td>
+   <td><input type="number" min="0" data-pk="cost" value="${esc(p.cost??"")}"></td>
+   <td>${c==null?'<span class="note">needs price and cost</span>':`<b style="color:${c>0?"var(--ok)":"var(--bad)"}">${R(c)}</b>`}</td></tr>`;}).join("")}</table></div></div>`;}
 function utm(){const u=$("#u_url");if(!u)return;let s="";try{const x=new URL(u.value.trim());x.searchParams.set("utm_source",$("#u_s").value);x.searchParams.set("utm_medium",$("#u_m").value);x.searchParams.set("utm_campaign",$("#u_c").value.toLowerCase());if($("#u_ct").value.trim())x.searchParams.set("utm_content",$("#u_ct").value.trim());s=x.toString();}catch(e){s=u.value?"Enter a full https:// URL":"";}$("#u_out").textContent=s;}
 
 /* ---------- Settings ---------- */
@@ -631,6 +659,7 @@ function generalChange(e){
   else if(el.dataset.wq){wk(el.dataset.wq).answers[el.dataset.i]=el.value;re=false;}
   else if(el.dataset.rv){const r=S.reviews["d"+el.dataset.rv];r.camps[el.dataset.c][el.dataset.k]=el.value;re=false;}
   else if(el.dataset.tg){const r=S.reviews.d30;r.targets=r.targets||{};r.targets[el.dataset.tg]=el.value===""?null:+el.value;re=false;}
+  else if(el.dataset.pk){const p=S.products[+el.closest("[data-prod]").dataset.prod];const k=el.dataset.pk;p[k]=k==="dates"?el.value:(el.value===""?null:+el.value);}
   else if(id&&id.startsWith("u_")){utm();return;}
   else return;
   mark();if(re)render();

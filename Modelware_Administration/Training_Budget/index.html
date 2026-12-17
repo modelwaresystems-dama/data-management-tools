@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.1">
-<meta name="released" content="2026-12-08 17:15 SAST">
+<meta name="version" content="1.3.0">
+<meta name="released" content="2026-12-17 14:30 SAST">
 <meta name="mw-asset" content="true">
 <title>Training Budget &amp; PAX Pricing</title>
 <style>
@@ -99,6 +99,7 @@
     <button id="btnRepoSave">Save scenario to repo</button>
     <select id="scnList" style="width:240px"><option value="">Scenarios in repo…</option></select>
     <button id="btnRepoLoad">Open scenario</button>
+    <button id="btnPublish" title="Write the current prices to prices/current.json so other apps (LinkedIn Campaign Manager) read the same numbers">Publish prices for other apps</button>
     <button id="btnExportPbi" title="Write the pricing and simulation tables as CSV to exports/ for Power BI">Export for Power BI</button>
     <button id="btnForget" title="Remove the token from this browser">Forget token</button>
   </div>
@@ -588,6 +589,16 @@ function download(name, text, type){
   setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
 }
 function q(s){ return '"'+String(s).replace(/"/g,'""')+'"'; }
+function pricesDoc(){
+  return {schema:"mw-training-prices/1", app:"Training Budget & PAX Pricing", appVersion:VERSION, base:BASE&&BASE.id, scenario:($("scnName").value.trim()||"current settings"),
+    published:new Date().toISOString(), note:"ZAR prices exclude VAT. Written by the Training Budget app; read by other apps. Do not edit by hand.",
+    products:LAST.rows.map(function(o){ return {name:o.name, group:o.group, days:o.days, courses:o.courses, pax:o.pax, delegates:o.n,
+      zarPrice:o.zarR, usdPrice:o.usdR, currentList:o.list, revenuePerCourse:Math.round(o.revCourse), costPerCourse:Math.round(o.costCourse),
+      breakEvenPax:isFinite(o.be)?o.be:null, revenueNeeded:Math.round(o.need)}; })};
+}
+async function publishPrices(){
+  await ghPutText(folderPath("prices/current.json"), JSON.stringify(pricesDoc(),null,1)+"\n", "Training prices published (app v"+VERSION+")");
+}
 function pricingCsv(){
   var h = ["Product","Group","Days","Courses","PAX per course","Delegates","Revenue needed ZAR","ZAR price per PAX","USD price per PAX","ZAR per PAX per day","USD per PAX per day","Current list ZAR","Revenue per course ZAR","Cost per course ZAR","Break-even PAX","Revenue at rounded prices ZAR"];
   return [h.join(",")].concat(LAST.rows.map(function(o){
@@ -712,8 +723,14 @@ $("btnRepoSave").addEventListener("click", async function(){
   readRepoForm();
   var doc = scenarioDoc(), path = folderPath("scenarios/"+slug(doc.name)+".json");
   status("Saving to "+REPO.repo+"/"+path+" …");
-  try{ await ghPutText(path, JSON.stringify(doc,null,1), "Training budget scenario: "+doc.name+" (app v"+VERSION+")"); status("Saved “"+doc.name+"” to "+REPO.repo+"/"+path+" at "+new Date().toLocaleTimeString("en-ZA")+"."); refreshLists(); }
+  try{ await ghPutText(path, JSON.stringify(doc,null,1), "Training budget scenario: "+doc.name+" (app v"+VERSION+")"); if(LAST) await publishPrices(); status("Saved “"+doc.name+"” to "+REPO.repo+"/"+path+" and published its prices at "+new Date().toLocaleTimeString("en-ZA")+"."); refreshLists(); }
   catch(e){ status("Save failed: "+e.message, true); }
+});
+$("btnPublish").addEventListener("click", async function(){
+  if(!S || !LAST){ status("Load the data first.", true); return; }
+  readRepoForm();
+  try{ status("Publishing prices …"); await publishPrices(); status("Published prices to "+REPO.repo+"/"+folderPath("prices/current.json")+" at "+new Date().toLocaleTimeString("en-ZA")+". The LinkedIn Campaign Manager reads them from there."); }
+  catch(e){ status("Publish failed: "+e.message, true); }
 });
 $("btnExportPbi").addEventListener("click", async function(){
   if(!S || !LAST){ status("Load the data first.", true); return; }

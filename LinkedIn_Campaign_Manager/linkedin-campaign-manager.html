@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.0">
-<meta name="build-date" content="2026-12-17T14:05+02:00">
+<meta name="version" content="1.3.0">
+<meta name="build-date" content="2026-12-17T14:40+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -219,7 +219,7 @@ async function load(){
   try{const r=await ghGetJson(GH.base+"/"+FILE);
     if(!r){ghMsg("No "+FILE+" in "+GH.repo+"/"+GH.base+". Ask Claude to seed the campaign, or open a local JSON.");return;}
     autoOff=false;S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
-    summary();render();}
+    summary();render();loadPrices().then(()=>render());}
   catch(e){ghMsg(e.message);}
 }
 async function save(){
@@ -235,6 +235,13 @@ async function save(){
     SHA=(await r.json()).content.sha;if(!again)clean("Saved "+new Date().toLocaleTimeString());summary();}
   catch(e){autoOff=true;$("#unsaved").textContent=e.message+" Auto-save paused.";$("#unsaved").style.color="var(--bad)";}
   finally{saving=false;if(again){again=false;save();}}
+}
+let PRICES=null,pricesErr="";
+async function loadPrices(){
+  if(PRICES||!ghTok()||!S)return PRICES;
+  try{const r=await ghGetJson(S.settings.pricesPath||"training_budget/prices/current.json");PRICES=r?r.data:null;pricesErr=r?"":"No published prices yet: open the Training Budget app and press Publish prices for other apps.";}
+  catch(e){pricesErr=e.message;}
+  return PRICES;
 }
 async function loadProspects(){
   if(prospects||!ghTok()||!S)return prospects;
@@ -314,10 +321,11 @@ function howBlock(c,i){
     return `<label class="f">${esc(x.label)}${x.type==="textarea"?`<textarea data-act="fact" data-key="${esc(x.key)}">${esc(val)}</textarea>`:`<input type="${x.type==="number"?"number":"text"}" data-act="fact" data-key="${esc(x.key)}" value="${esc(val)}">`}</label>${v.source?`<div class="note">Source: ${esc(v.source)}${v.by==="claude"?" (Claude)":v.by?" ("+esc(person(v.by))+")":""}</div>`:""}`;}).join("");
   const missing=c.products?productsMissing(c.products):"";
   return `<details class="how" ${!c.done&&(c.fields||c.products)?"open":""}><summary>How and where</summary><div class="hb">${esc(c.how||"")}${links?"<br>"+links:""}${f}
-   ${c.products?`<div style="margin-top:6px"><button class="btn small" type="button" data-go-products="1">Open the Products table</button> ${missing}</div>`:""}</div></details>`;
+   ${c.products?`<div style="margin-top:6px"><button class="btn small" type="button" data-go-products="1">Open the prices table</button> ${missing}</div>`:""}</div></details>`;
 }
-function productsMissing(k){const P=S.products||[];const need=k==="price2027"?P.filter(p=>p.price2027==null):k==="dates"?P.filter(p=>!p.dates):k==="cost"?P.filter(p=>p.cost==null):P.filter(p=>p.price2027==null||p.cost==null);
-  return need.length?`<span class="pill warn">${need.length} of ${P.length} courses still to fill</span>`:`<span class="pill ok">all ${P.length} filled</span>`;}
+function productsMissing(k){
+  if(!PRICES)return `<span class="pill warn">${esc(pricesErr||"loading prices from the Training Budget app…")}</span>`;
+  return `<span class="pill ok">from Training Budget, published ${esc(new Date(PRICES.published).toLocaleDateString("en-ZA"))}</span>`;}
 function taskRows(list){
   return list.map(t=>{const hold=t.paid&&S.settings.budgetMode==="organic";
    return `<div class="task ${t.status==="done"?"done":""}" data-task="${esc(t.id)}">
@@ -619,16 +627,18 @@ function vCampaigns(){
     <label class="f">Content<input id="u_ct" placeholder="post-2027-01-07"></label></div>
    <p><code id="u_out"></code> <button class="btn small" id="u_copy" type="button">Copy</button></p></div>`;
 }
-function contrib(p){const pr=p.price2027!=null?p.price2027:null;if(pr==null||p.cost==null||!p.seats)return null;return pr/1.15-p.cost/p.seats;}
-function productsCard(){const P=S.products||[];
-  return `<div class="card" id="products"><h3>Products, prices and margins</h3><p class="note">The source for the Week 1 checks. Prices include VAT, as published; delivery cost is for one run, excl. VAT. Contribution per delegate = 2027 price excl. VAT − delivery cost ÷ delegates per run. Course costs are in your <a href="https://modelwaresystems-dama.github.io/data-management-tools/Modelware_Administration/Training_Budget/index.html" target="_blank" rel="noopener">Training Budget &amp; PAX Pricing app</a>.</p>
-  <div class="scroll"><table class="ptab"><tr><th>Course</th><th>Days</th><th>Campaign</th><th>2026 price</th><th>2027 price</th><th>Jan–Mar 2027 dates</th><th>Delegates per run</th><th>Delivery cost per run</th><th>Contribution per delegate</th></tr>
-  ${P.map((p,i)=>{const c=contrib(p);return `<tr data-prod="${i}"><td>${esc(p.name)}</td><td>${esc(p.days)}</td><td>${chip(p.campaign)}</td><td>${R(p.price2026)}</td>
-   <td><input type="number" min="0" data-pk="price2027" value="${esc(p.price2027??"")}" placeholder="${esc(p.price2026)}"></td>
-   <td><input type="text" data-pk="dates" value="${esc(p.dates||"")}" placeholder="e.g. 19–22 Jan, 16–19 Feb"></td>
-   <td><input type="number" min="1" data-pk="seats" value="${esc(p.seats??"")}"></td>
-   <td><input type="number" min="0" data-pk="cost" value="${esc(p.cost??"")}"></td>
-   <td>${c==null?'<span class="note">needs price and cost</span>':`<b style="color:${c>0?"var(--ok)":"var(--bad)"}">${R(c)}</b>`}</td></tr>`;}).join("")}</table></div></div>`;}
+const GROUPCAMP={DMC:"CDMP",Specialist:"SPEC"};
+function productsCard(){
+  const TB="https://modelwaresystems-dama.github.io/data-management-tools/Modelware_Administration/Training_Budget/index.html";
+  if(!PRICES)return `<div class="card" id="products"><h3>Prices, capacity and margins</h3><p class="note">${esc(pricesErr||"Loading from the Training Budget app…")} <a href="${TB}" target="_blank" rel="noopener">Training Budget &amp; PAX Pricing app</a></p></div>`;
+  const P=PRICES.products||[];
+  return `<div class="card" id="products"><h3>Prices, capacity and margins <span class="note">· from the Training Budget app v${esc(PRICES.appVersion)}, ${esc(PRICES.scenario)}, published ${esc(new Date(PRICES.published).toLocaleString("en-ZA"))}</span></h3>
+  <p class="note">One source: change prices, courses or PAX in the <a href="${TB}" target="_blank" rel="noopener">Training Budget &amp; PAX Pricing app</a> and press <b>Publish prices for other apps</b>; this table follows. Prices excl. VAT unless marked. Cost per course is the full cost the budget allocates to one run (delivery plus its share of overhead), so profit per delegate is after overhead.</p>
+  <div class="scroll"><table><tr><th>Product</th><th>Campaign</th><th>Days</th><th>Courses a year</th><th>PAX per course</th><th>Seats a year</th><th>Price</th><th>Incl. VAT</th><th>USD</th><th>2026 list</th><th>Cost per course</th><th>Profit per delegate</th></tr>
+  ${P.map(p=>{const prof=p.costPerCourse!=null&&p.pax?p.zarPrice-p.costPerCourse/p.pax:null;return `<tr><td>${esc(p.name)}</td><td>${chip(GROUPCAMP[p.group])}</td><td>${esc(p.days)}</td><td>${esc(p.courses)}</td><td>${esc(p.pax)}</td><td>${fmt((p.courses||0)*(p.pax||0))}</td>
+   <td><b>${R(p.zarPrice)}</b></td><td>${R(p.zarPrice*1.15)}</td><td>$${fmt(p.usdPrice)}</td><td>${R(p.currentList)}</td><td>${p.costPerCourse==null?"–":R(p.costPerCourse)}</td>
+   <td>${prof==null?"–":`<b style="color:${prof>0?"var(--ok)":"var(--bad)"}">${R(prof)}</b>`}</td></tr>`;}).join("")}</table></div>
+  <p class="note">Which courses sit under each budget product (my mapping, correct it if wrong): DMC = Data Management for Certification (CDMP campaign). 3-day specialist = Data Governance, Reference &amp; Master Data, Data Warehousing &amp; BI. 2-day specialist = Data Quality, Metadata, Data Integration &amp; Interoperability, and the Data Management Maturity Assessment. 5-day = AI Governance and Data Modelling (4.5 days).</p></div>`;}
 function utm(){const u=$("#u_url");if(!u)return;let s="";try{const x=new URL(u.value.trim());x.searchParams.set("utm_source",$("#u_s").value);x.searchParams.set("utm_medium",$("#u_m").value);x.searchParams.set("utm_campaign",$("#u_c").value.toLowerCase());if($("#u_ct").value.trim())x.searchParams.set("utm_content",$("#u_ct").value.trim());s=x.toString();}catch(e){s=u.value?"Enter a full https:// URL":"";}$("#u_out").textContent=s;}
 
 /* ---------- Settings ---------- */
@@ -663,7 +673,6 @@ function generalChange(e){
   else if(el.dataset.wq){wk(el.dataset.wq).answers[el.dataset.i]=el.value;re=false;}
   else if(el.dataset.rv){const r=S.reviews["d"+el.dataset.rv];r.camps[el.dataset.c][el.dataset.k]=el.value;re=false;}
   else if(el.dataset.tg){const r=S.reviews.d30;r.targets=r.targets||{};r.targets[el.dataset.tg]=el.value===""?null:+el.value;re=false;}
-  else if(el.dataset.pk){const p=S.products[+el.closest("[data-prod]").dataset.prod];const k=el.dataset.pk;p[k]=k==="dates"?el.value:(el.value===""?null:+el.value);}
   else if(id&&id.startsWith("u_")){utm();return;}
   else return;
   mark();if(re)render();

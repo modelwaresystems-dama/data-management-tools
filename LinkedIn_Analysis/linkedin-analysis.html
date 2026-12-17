@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.0">
-<meta name="build-date" content="2026-12-17T07:15+02:00">
+<meta name="version" content="1.2.0">
+<meta name="build-date" content="2026-12-17T08:20+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -65,6 +65,9 @@ select,input[type=number]{font:inherit;font-size:13px;padding:3px 6px;border:1px
 .warn{color:var(--warn)}
 a{color:var(--a)}
 .pill{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 6px;color:var(--muted);white-space:nowrap}
+dialog{border:1px solid var(--line);border-radius:12px;max-width:520px;width:calc(100% - 24px);background:#fff;color:var(--ink)}dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog label{display:block;font-size:12px;font-weight:600;margin-top:8px}dialog label input{width:100%;margin-top:3px;min-height:38px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:16px}
+dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 #status{font-size:12px;color:var(--muted);margin-top:6px;min-height:16px}
 </style>
 </head>
@@ -88,9 +91,8 @@ a{color:var(--a)}
     <input type="file" id="fileIn" multiple accept=".zip,.csv,.xls,.xlsx" hidden>
     <input type="file" id="dirIn" webkitdirectory multiple hidden>
   </div>
-  <div class="card" id="store" style="margin-top:10px"><h3>Private storage</h3><div class="sub">Saves the original export files to <b>modelware_app_storage/LinkedIn_Analysis/exports/</b> so you can load them again without re-dropping them. Uses the same GitHub token as your other Modelware apps; it stays in this browser.</div>
-   <div class="tbar"><input type="password" id="ghTok" placeholder="GitHub token (fine-grained, contents read/write on modelware_app_storage)" style="flex:1;min-width:220px;padding:5px 9px;border:1px solid var(--line);border-radius:6px"><button class="btn" id="ghTokSave" type="button">Save token</button>
-   <button class="btn primary" id="ghSave" type="button">Save loaded files to private repo</button><select id="ghSnap"><option value="">(no snapshots yet)</option></select><button class="btn" id="ghLoad" type="button">Load snapshot</button></div>
+  <div class="card" id="store" style="margin-top:10px"><div class="tbar" style="margin:0"><b>Private repo</b><span class="cnt" id="ghWhere"></span><span class="spacer"></span>
+   <button class="btn" id="ghOpen" type="button">Connection</button><button class="btn primary" id="ghSave" type="button">Save loaded files to repo</button><select id="ghSnap"><option value="">(no snapshots yet)</option></select><button class="btn" id="ghLoad" type="button">Load snapshot</button></div>
    <div class="note" id="ghStatus"></div></div>
   <div id="status"></div>
   <div id="files"></div>
@@ -99,6 +101,24 @@ a{color:var(--a)}
   <section id="view"></section>
 </main>
 
+<dialog id="dlg">
+  <form method="dialog">
+    <h2 style="margin-top:0;font-size:18px">GitHub connection (shared with the ACPP board)</h2>
+    <label>Owner / org<input type="text" id="fOwner" autocomplete="off"></label>
+    <label>Private repo<input type="text" id="fRepo" autocomplete="off"></label>
+    <label>Branch<input type="text" id="fBranch" autocomplete="off"></label>
+    <label>Database path<input type="text" id="fDir" autocomplete="off"></label>
+    <label>Fine-grained PAT (Contents: Read; Read and write to save snapshots)<input type="password" id="fTok" autocomplete="off" placeholder="github_pat_…"></label>
+    <p style="font-size:12px;color:var(--muted)">Stored in this browser only, under the same keys as the ACPP board. The database path is this app’s own setting. This app holds no data.</p>
+    <p id="dlgMsg" style="font-size:13px;min-height:18px"></p>
+    <div class="row">
+      <button class="btn primary" id="ghGo" type="button">Save &amp; connect</button>
+      <button class="btn" id="dlgFiles" type="button">Open local files</button>
+      <button class="btn" id="forget" type="button">Forget token</button>
+      <button class="btn" value="cancel">Close</button>
+    </div>
+  </form>
+</dialog>
 <script>
 "use strict";
 /* ---------- version + timestamp (single source: meta tags) ---------- */
@@ -658,13 +678,17 @@ function replyDist(h){if(!h.length)return `<div class="empty">No replies found</
   return hbars(b.map(([l,a,z])=>[l,h.filter(x=>x>=a&&x<z).length]),{color:"var(--c)"})+`<div class="note">Median ${fmt(median(h))} hours across ${fmt(h.length)} replies.</div>`;}
 
 /* ---------- private GitHub storage (modelware_app_storage) ---------- */
-const GH={owner:"modelwaresystems-dama",repo:"modelware_app_storage",branch:"main",base:"LinkedIn_Analysis/exports",key:"mdaReadiness.ghpat"};
-const ghTok=()=>{try{return localStorage.getItem(GH.key)||"";}catch(e){return "";}};
+const GK=k=>"acpp.gh."+k, DIRKEY="li.gh.dir", OLDKEY="mdaReadiness.ghpat";
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
+const GH={};
+function cfgStored(){return{owner:store.get(GK("owner"))||"modelwaresystems-dama",repo:store.get(GK("repo"))||"modelware_app_storage",branch:store.get(GK("branch"))||"main",dir:store.get(DIRKEY)||"LinkedIn_Analysis/exports"}}
+function useCfg(c){GH.owner=c.owner;GH.repo=c.repo;GH.branch=c.branch;GH.base=c.dir.replace(/\/+$/,"");$("#ghWhere").textContent=ghTok()?c.owner+"/"+c.repo+"/"+GH.base+" @ "+c.branch:"not connected";}
+const ghTok=()=>store.get(GK("pat"))||store.get(OLDKEY)||"";
 const ghMsg=t=>{$("#ghStatus").textContent=t;};
-function ghUrl(path){return "https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+path.split("/").map(encodeURIComponent).join("/");}
+function ghUrl(path){return "https://api.github.com/repos/"+encodeURIComponent(GH.owner)+"/"+encodeURIComponent(GH.repo)+"/contents/"+path.split("/").map(encodeURIComponent).join("/");}
 function ghHead(accept){const h={"Accept":accept||"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};const t=ghTok();if(t)h.Authorization="Bearer "+t;return h;}
-async function ghList(dir){const r=await fetch(ghUrl(dir)+"?ref="+GH.branch,{headers:ghHead(),cache:"no-store"});if(r.status===404)return [];if(!r.ok)throw new Error("GitHub "+r.status+" listing "+dir);return r.json();}
-async function ghRaw(path){const r=await fetch(ghUrl(path)+"?ref="+GH.branch,{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});if(!r.ok)throw new Error("GitHub "+r.status+" reading "+path);return r.blob();}
+async function ghList(dir){const r=await fetch(ghUrl(dir)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead(),cache:"no-store"});if(r.status===404)return [];if(!r.ok)throw new Error("GitHub "+r.status+" listing "+dir);return r.json();}
+async function ghRaw(path){const r=await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});if(!r.ok)throw new Error("GitHub "+r.status+" reading "+path);return r.blob();}
 function b64(blob){return new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(",")[1]||"");fr.onerror=()=>no(fr.error);fr.readAsDataURL(blob);});}
 async function ghPut(path,blob,message,sha){
   const body={message,content:await b64(blob),branch:GH.branch};if(sha)body.sha=sha;
@@ -673,7 +697,7 @@ async function ghPut(path,blob,message,sha){
 }
 function localDay(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 async function ghRefresh(){
-  const sel=$("#ghSnap");if(!ghTok()){sel.innerHTML='<option value="">(add your token first)</option>';return [];}
+  const sel=$("#ghSnap");if(!ghTok()){sel.innerHTML='<option value="">(connect first)</option>';return [];}
   try{const dirs=(await ghList(GH.base)).filter(e=>e.type==="dir").map(e=>e.name).sort().reverse();
     sel.innerHTML=dirs.length?dirs.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join(""):'<option value="">(no snapshots yet)</option>';return dirs;}
   catch(e){ghMsg(e.message);return [];}
@@ -686,17 +710,29 @@ async function ghLoad(day){
     await loadFiles(out,true);ghMsg("Loaded snapshot "+day+" from the private repo ("+out.length+" file(s)).");}
   catch(e){ghMsg(e.message);}
 }
-$("#ghTok").value=ghTok()?"••••••••":"";
-$("#ghTokSave").onclick=async e=>{e.stopPropagation();const v=$("#ghTok").value.trim();if(!v||/^•+$/.test(v))return;try{localStorage.setItem(GH.key,v);}catch(x){}$("#ghTok").value="••••••••";ghMsg("Token saved in this browser.");await ghRefresh();};
+{const c=cfgStored();$("#fOwner").value=c.owner;$("#fRepo").value=c.repo;$("#fBranch").value=c.branch;$("#fDir").value=c.dir;if(ghTok())$("#fTok").placeholder="Saved token in use (shared with ACPP)";useCfg(c);}
+const cfgNow=()=>({owner:$("#fOwner").value.trim()||"modelwaresystems-dama",repo:$("#fRepo").value.trim()||"modelware_app_storage",branch:$("#fBranch").value.trim()||"main",dir:$("#fDir").value.trim()||"LinkedIn_Analysis/exports"});
+const dmsg=t=>{$("#dlgMsg").textContent=t;};
+$("#ghOpen").onclick=e=>{e.stopPropagation();dmsg("");$("#dlg").showModal();};
+$("#dlgFiles").onclick=()=>{$("#dlg").close();$("#fileIn").click();};
+$("#forget").onclick=()=>{store.del(GK("pat"));store.del(OLDKEY);$("#fTok").value="";$("#fTok").placeholder="github_pat_…";useCfg(cfgNow());dmsg("Token removed from this browser.");ghRefresh();};
+$("#ghGo").onclick=async()=>{const c=cfgNow(),t=$("#fTok").value.trim()||ghTok();if(!t){dmsg("Enter a token first.");return;}
+  dmsg("Connecting…");const prev=store.get(GK("pat"));store.set(GK("pat"),t);useCfg(c);
+  try{const r=await fetch("https://api.github.com/repos/"+encodeURIComponent(c.owner)+"/"+encodeURIComponent(c.repo),{headers:ghHead(),cache:"no-store"});
+    if(!r.ok)throw new Error("HTTP "+r.status+(r.status===404?" (check owner, repo and token scope)":r.status===401?" (token rejected)":""));
+    store.set(GK("owner"),c.owner);store.set(GK("repo"),c.repo);store.set(GK("branch"),c.branch);store.set(DIRKEY,c.dir);
+    $("#fTok").value="";$("#fTok").placeholder="Saved token in use (shared with ACPP)";$("#dlg").close();
+    const dirs=await ghRefresh();ghMsg("Connected to "+c.owner+"/"+c.repo+".");if(dirs.length&&!S.files.length)ghLoad(dirs[0]);}
+  catch(err){if(prev)store.set(GK("pat"),prev);else store.del(GK("pat"));useCfg(cfgStored());dmsg("Connect failed: "+err.message);}};
 $("#ghLoad").onclick=e=>{e.stopPropagation();ghLoad($("#ghSnap").value);};
 $("#ghSave").onclick=async e=>{e.stopPropagation();
-  if(!ghTok()){ghMsg("Add your GitHub token first.");return;}
+  if(!ghTok()){ghMsg("Connect first (Connection button).");return;}
   if(!S.originals.size){ghMsg("Drop the export files first. Files loaded from the repo are already saved.");return;}
   const day=localDay(),dir=GH.base+"/"+day;
   try{const have=new Map((await ghList(dir)).map(x=>[x.name,x.sha]));let n=0;
     for(const [name,f] of S.originals){const nm=name.replace(/^.*[\\/]/,"").replace(/[^\w.\- ]+/g,"_");ghMsg("Saving "+nm+" ("+fmt(f.size/1048576)+" MB)…");
       await ghPut(dir+"/"+nm,f,"LinkedIn export snapshot "+day+": "+nm,have.get(nm));n++;}
-    ghMsg("Saved "+n+" file(s) to modelware_app_storage/"+dir+".");await ghRefresh();$("#ghSnap").value=day;}
+    ghMsg("Saved "+n+" file(s) to "+GH.repo+"/"+dir+".");await ghRefresh();$("#ghSnap").value=day;}
   catch(x){ghMsg(x.message);}
 };
 // On open: if a token is stored and nothing is loaded, load the newest snapshot.

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.3.0">
-<meta name="released" content="2026-12-17 14:30 SAST">
+<meta name="version" content="1.4.0">
+<meta name="released" content="2026-12-17 16:00 SAST">
 <meta name="mw-asset" content="true">
 <title>Training Budget &amp; PAX Pricing</title>
 <style>
@@ -61,6 +61,22 @@
   #srcDetails[open]>summary::before{content:"\25BE  "}
   td.hit{background:var(--goodbg)} td.miss{background:var(--badbg)} td.plan{outline:2px solid var(--brand);outline-offset:-2px;font-weight:700}
   #simTbl td{font-size:12.5px} #simTbl td small{display:block;color:var(--muted);font-size:11px}
+  .cal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+  .cal-m{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fbfdfe}
+  .cal-m h4{margin:0 0 4px;font-size:13.5px;display:flex;justify-content:space-between;gap:6px}
+  .cal-m h4 span{font-weight:500;color:var(--muted);font-size:12px}
+  .cal-m ul{list-style:none;margin:0;padding:0}
+  .cal-m li{font-size:12.5px;padding:3px 0;border-top:1px dashed var(--line);display:flex;gap:6px;align-items:baseline}
+  .cal-m li:first-child{border-top:0}
+  .cal-m li b{min-width:52px}
+  .cal-m li.res{color:var(--muted);font-style:italic}
+  .cal-m .bar{height:6px;border-radius:3px;background:var(--line);margin-top:6px;overflow:hidden}
+  .cal-m .bar i{display:block;height:100%;background:var(--good)}
+  .cal-m .bar i.short{background:var(--bad)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .gDMC{background:#1f5f8b}.gSpecialist{background:#1e7b4f}.gOwn{background:#8a4b0f}
+  textarea{font:inherit;width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 7px;min-height:58px}
+  td input[type=date]{min-width:130px;text-align:left}
   footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 24px}
   @media print{header .hdr-actions,.noprint{display:none}.scroll{max-height:none}body{background:#fff}}
 </style>
@@ -133,6 +149,8 @@
     <label class="f">Spread remaining overheads by
       <select id="ohBasis"><option value="sd">Student-days (PAX × days)</option><option value="cd">Course-days</option><option value="pax">PAX</option></select>
       <span class="h">How public courses share the overhead other revenue does not pay for</span></label>
+    <label class="f">Delegates sold through partners, %<input type="number" id="partnerPct" step="1" min="0" max="100"><span class="h" id="partnerNote">Commission is paid only on these seats</span></label>
+    <label class="f">Partner commission on course price, %<input type="number" id="commRate" step="1" min="0" max="100"><span class="h">Howard 14 Dec: courses 20%; exams and DMBOK none</span></label>
     <label class="f">Round ZAR prices up to nearest<select id="rZar"><option value="1">R1</option><option value="10">R10</option><option value="50">R50</option><option value="100">R100</option><option value="500">R500</option></select></label>
     <label class="f">Round USD prices up to nearest<select id="rUsd"><option value="1">$1</option><option value="5">$5</option><option value="10">$10</option><option value="50">$50</option></select></label>
   </div>
@@ -184,8 +202,46 @@
   <div class="scroll"><table id="simTbl"><thead></thead><tbody></tbody></table></div>
 </section>
 
+<section class="card" id="calCard">
+  <h2>6. Training calendar <span id="calYearLbl"></span></h2>
+  <p class="sub">Built from the course plan in section 3, so the calendar holds exactly the courses the budget needs. DMC runs on the Monday of week 2 each month. Each 3-day Specialist course starts on a Monday in weeks 3–4, with a 2-day course on the Thursday of the same week. Sessions move to the nearest free week when they hit a public holiday, a blocked period or a reserved private week. You can change any date in the list. The monthly budget is the public revenue the plan needs, spread by the seasonality weights.</p>
+  <div class="grid noprint" style="margin-bottom:10px">
+    <label class="f">Calendar year<input type="number" id="calYear" step="1"></label>
+    <label class="f">Spread the budget by month
+      <select id="calSpread"><option value="season">Seasonality weights</option><option value="even">Even, 1/12 per month</option></select></label>
+    <label class="f">3-day Specialist topics, in order<input id="calTop3"><span class="h">Repeats if there are more courses than topics</span></label>
+    <label class="f">2-day Specialist topics, in order<input id="calTop2"></label>
+    <label class="f">Blocked periods (one per line: start to end)<textarea id="calBlock"></textarea><span class="h">SA public holidays are added automatically</span></label>
+    <label class="f">Reserved private-training weeks (one Monday per line, optional label)<textarea id="calRes" placeholder="2027-05-10 MCB"></textarea><span class="h">Public courses avoid these weeks</span></label>
+  </div>
+  <div class="row noprint" style="margin-bottom:10px">
+    <button id="btnCalCsv">Download calendar CSV</button>
+    <button id="btnCalIcs" title="Calendar file for Outlook">Download for Outlook (.ics)</button>
+    <button id="btnCalRepo" title="Write the calendar CSV and .ics to exports/ in the private repo">Save calendar to repo</button>
+    <button id="btnCalReset" title="Remove your date changes and rebuild from the pattern">Rebuild from pattern</button>
+    <span class="note" id="calNote"></span>
+  </div>
+  <div id="calWarn"></div>
+  <div class="kpis" id="calKpis" style="margin-bottom:10px"></div>
+  <div class="cal-grid" id="calGrid"></div>
+  <h3>Sessions</h3>
+  <div class="scroll">
+  <table id="calTbl">
+    <thead><tr><th class="l">Start</th><th class="l">End</th><th class="l">Course</th><th class="l">Topic</th><th>Days</th><th>PAX</th><th>Break-even PAX</th><th>ZAR price</th><th>Revenue</th><th class="l">Session ID</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+  <h3>Month by month against the budget</h3>
+  <div class="scroll">
+  <table id="calMonTbl">
+    <thead><tr><th class="l">Month</th><th>Weight</th><th>Sessions</th><th>Course-days</th><th>Delegates</th><th>Revenue booked</th><th>Budget</th><th>Gap</th><th>Cumulative gap</th></tr></thead>
+    <tbody></tbody><tfoot></tfoot>
+  </table>
+  </div>
+</section>
+
 <section class="card">
-  <h2>6. Costs and revenue from the base year</h2>
+  <h2>7. Costs and revenue from the base year</h2>
   <p class="sub">Choose how each cost line behaves next year, and which revenue continues. Amounts can be overwritten.</p>
   <div class="row" style="margin-bottom:8px">
     <span class="tag tF">Fixed</span><span class="note">does not change with courses or delegates</span>
@@ -233,6 +289,8 @@
       <li><b>Currency mix.</b> With international share <i>i</i> and USD premium <i>u</i>, ZAR price = revenue needed ÷ (PAX × (1 + i × u)); USD price = ZAR price × (1 + u) ÷ exchange rate.</li>
       <li><b>Rounding and check.</b> Prices round up; revenue, profit and margin are recalculated from rounded prices, assuming every course runs at its average PAX.</li>
       <li><b>Break-even PAX.</b> Delegates a course needs to cover its delivery cost and its share of the uncovered overhead, with no profit.</li>
+      <li><b>Partner commission.</b> With <i>s</i> = share of delegates sold through partners and <i>c</i> = commission rate, commission = s × c × public course revenue. Public prices are grossed up by (1 − p) ÷ (1 − p − s × c) for margin, or 1 ÷ (1 − s × c × (1 + p)) for markup, so profit after commission still meets the target. Commission booked in the base year is excluded so it is not counted twice.</li>
+      <li><b>Calendar.</b> Each product's courses per year are laid out in the chosen calendar year using the dates pattern; revenue per session = PAX × blended price (local and international). Monthly budget = public revenue at rounded prices × the month's weight ÷ the sum of weights.</li>
       <li><b>Simulation.</b> Company profit = all revenue at the simulated price and PAX for the chosen product, other products at plan, other revenue, minus next year's cost at those volumes.</li>
     </ol>
     <p class="note">Prices are ex VAT. Profit is before tax.</p>
@@ -258,16 +316,17 @@ var REPO = {owner:"modelwaresystems-dama", repo:"modelware_app_storage", branch:
 try{ Object.assign(REPO, JSON.parse(localStorage.getItem(CFG_KEY))||{}); }catch(e){}
 var BASE = null, S = null, LAST = null;
 
-var SCALARS = ["profitPct","profitBasis","fx","intlPct","intlPrem","janMar","growth","otherRev","ohBasis","rZar","rUsd","curCD","curPAX","otherCD","otherPAX"];
+var SCALARS = ["profitPct","profitBasis","fx","intlPct","intlPrem","janMar","growth","otherRev","ohBasis","rZar","rUsd","curCD","curPAX","otherCD","otherPAX","partnerPct","commRate"];
 function defaults(){
   var d = BASE.defaults || {};
-  var s = {profitPct:20,profitBasis:"margin",fx:17,intlPct:0,intlPrem:0,growth:0,otherRev:0,ohBasis:"sd",rZar:"50",rUsd:"5",curCD:0,curPAX:0,otherCD:0,otherPAX:0,specDaily:true,janMar:"ly"};
+  var s = {profitPct:20,profitBasis:"margin",fx:17,intlPct:0,intlPrem:0,growth:0,otherRev:0,ohBasis:"sd",rZar:"50",rUsd:"5",curCD:0,curPAX:0,otherCD:0,otherPAX:0,specDaily:true,janMar:"ly",partnerPct:0,commRate:20,cal:null};
   Object.keys(s).forEach(function(k){ if(d[k]!==undefined) s[k]=d[k]; });
   s.base = BASE.id;
   s.lines = (BASE.lines||[]).map(function(l){ return Object.assign({},l); });
   s.revenue = (BASE.revenue||[]).map(function(r){ return Object.assign({next:r.k==="K"?r.amt:0},r); });
   s.products = (BASE.products||[]).map(function(p){ return Object.assign({group:""},p); });
   applyPeriods(s);
+  s.cal = calDefaults();
   return s;
 }
 function hasPeriods(){ return !!(BASE && BASE.lines && BASE.lines.length && BASE.lines[0].ad!==undefined); }
@@ -386,13 +445,17 @@ function model(over){
   var mustEarn = revNeededTotal - otherRevenue;
   var directPub = rows.reduce(function(a,r){ return a + rateCD*r.cd + rateP*r.n; }, 0);
   var residual = mustEarn - directPub*factor;            // overhead + profit not covered by other revenue
+  // Partner commission (Howard 17 Dec, B8): paid only on seats sold through partners, as a share of the course price.
+  // Public prices are grossed up so that, after commission, profit still meets the target.
+  var cpp = Math.min(Math.max(num(S.partnerPct)/100,0),1)*Math.min(Math.max(num(S.commRate)/100,0),1);
+  var commUp = S.profitBasis==="markup" ? (1-cpp*(1+p)>0 ? 1/(1-cpp*(1+p)) : Infinity) : ((1-p-cpp)>0 ? (1-p)/(1-p-cpp) : Infinity);
 
   var out = {rows:[], F:F, Dc:Dc, Vc:Vc, tot:tot, rateCD:rateCD, rateP:rateP, factor:factor, i:i, u:u, k:k, fx:fx, T:T,
-    costNext:costNext, revNeededTotal:revNeededTotal, mustEarn:mustEarn, otherRevenue:otherRevenue, residual:residual, g:g};
+    costNext:costNext, revNeededTotal:revNeededTotal, mustEarn:mustEarn, otherRevenue:otherRevenue, residual:residual, g:g, cpp:cpp, commUp:commUp};
   rows.forEach(function(r){
     var share = basisTot>0 ? r[basisKey]/basisTot : 0;
     var direct = rateCD*r.cd + rateP*r.n;
-    var need = direct*factor + residual*share;
+    var need = (direct*factor + residual*share)*commUp;
     out.rows.push({pr:r.pr, name:r.pr.name, group:r.pr.group||"", days:num(r.pr.days), courses:num(r.pr.courses), pax:num(r.pr.pax), list:num(r.pr.list),
       cd:r.cd, n:r.n, sd:r.sd, share:share, direct:direct, resShare:residual*share, need:need});
   });
@@ -428,16 +491,19 @@ function model(over){
   out.rows.forEach(function(o){
     o.revR = o.n*o.blended;
     o.revCourse = o.pax*o.blended;
-    o.costCourse = o.courses>0 ? (rateCD*o.days + rateP*o.pax + (o.resShare/factor)/o.courses) : NaN;
+    o.costCourse = o.courses>0 ? (rateCD*o.days + rateP*o.pax + (o.resShare/factor)/o.courses + o.revCourse*cpp) : NaN;
     var perCourseFixed = o.courses>0 ? rateCD*o.days + (o.resShare/factor)/o.courses : NaN;
-    o.be = (o.blended - rateP) > 0 ? Math.max(0, Math.ceil(perCourseFixed/(o.blended - rateP) - 1e-9)) : NaN;
+    var netSeat = o.blended*(1-cpp);
+    o.be = (netSeat - rateP) > 0 ? Math.max(0, Math.ceil(perCourseFixed/(netSeat - rateP) - 1e-9)) : NaN;
     revR += o.revR;
   });
   out.revPublic = revR;
   out.revAll = revR + otherRevenue;
-  out.profit = out.revAll - out.costNext;
+  out.commission = revR*cpp;
+  out.profit = out.revAll - out.costNext - out.commission;
   out.margin = out.revAll>0 ? out.profit/out.revAll : NaN;
-  out.hit = S.profitBasis==="markup" ? (out.costNext>0 && out.profit/out.costNext >= p - 1e-9) : (out.margin >= p - 1e-9);
+  var allCost = out.costNext + out.commission;
+  out.hit = S.profitBasis==="markup" ? (allCost>0 && out.profit/allCost >= p - 1e-9) : (out.margin >= p - 1e-9);
   return out;
 }
 
@@ -488,6 +554,7 @@ function calc(){
   if(fx<=0) w.push("Exchange rate must be above zero.");
   if(m.T.n<=0) w.push("The course plan has no delegates.");
   if(S.profitBasis==="margin" && num(S.profitPct)>=100) w.push("A margin of 100% or more is impossible.");
+  if(!isFinite(m.commUp)) w.push("Partner commission plus the profit target is 100% or more of the price, so no price can meet the target.");
   if(m.residual<0) w.push("Other revenue already pays for all overheads and the profit target, so public courses only need to cover their own delivery and profit. Check the revenue lines marked Continues.");
   var listRev = m.rows.reduce(function(a,o){ return a+o.n*o.list; },0);
   if(listRev>0 && m.mustEarn > listRev*1.25) w.push("At today's list prices the public plan earns "+zar(listRev)+", short of the "+zar(m.mustEarn)+" public courses must earn. More courses or delegates, higher prices, or more other revenue is needed.");
@@ -505,6 +572,7 @@ function calc(){
   if(dmc) kp.push(["DMC price per delegate", zar(dmc.zarR)+" · "+usd(dmc.usdR), dmc.courses+" courses × "+dmc.pax+" PAX · list "+zar(dmc.list), true]);
   if(isFinite(m.specRate)) kp.push(["Specialist daily rate per delegate", zar(roundUp(m.specRate,1))+" · "+usd(fx>0?m.specRate*(1+u)/fx:NaN), "3-day "+zar(roundUp(m.specRate*3,S.rZar))+" · 2-day "+zar(roundUp(m.specRate*2,S.rZar)), true]);
   kp.push(["Revenue at rounded prices", zar(m.revAll), "public "+zar(m.revPublic)+" + other"]);
+  if(m.cpp>0) kp.push(["Partner commission", zar(m.commission), num(S.partnerPct)+"% of delegates × "+num(S.commRate)+"% of the price; prices include it"]);
   kp.push(["Profit at rounded prices", '<span class="'+(m.profit>=0?"pos":"neg")+'">'+zar(m.profit)+'</span>', "margin "+pct(m.margin)+" · markup "+pct(m.costNext>0?m.profit/m.costNext:NaN)]);
   kp.push(["Public revenue at current list prices", zar(listRev), "gap "+zar(listRev-m.mustEarn)+" vs what courses must earn"]);
   $("kpis").innerHTML = kp.map(function(x){ return '<div class="kpi'+(x[3]?" hl":"")+'"><div class="k">'+x[0]+'</div><div class="v">'+x[1]+'</div><div class="s">'+esc(x[2])+'</div></div>'; }).join("");
@@ -524,6 +592,9 @@ function calc(){
 
   // ---- simulation
   renderSim(m);
+
+  // ---- calendar
+  renderCal(m);
 
   // ---- cost/revenue tables
   Array.prototype.forEach.call($("expTbl").tBodies[0].rows, function(tr){
@@ -583,6 +654,199 @@ function renderSim(m){
   LAST.sim = {product:ax.o.name, days:ax.o.days, grid:grid};
 }
 
+// ---------- training calendar (Howard 17 Dec 2026: calendar year 2027, C1–C8) ----------
+var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var SEASON_FALLBACK = [0.5,0.9,1.1,1.15,1.2,1.15,1.1,1.05,1.1,1.15,1,0.6];
+function calDefaults(){
+  var c = (BASE && BASE.defaults && BASE.defaults.calendar) || {};
+  return {year:c.year||2027, spread:c.spread||"season", top3:c.top3||"DG, DII, RMD", top2:c.top2||"DQ, MD, DWBI",
+    block:c.block||"2026-12-15 to 2027-01-10\n2027-12-15 to 2028-01-10", res:c.res||"", moves:{}};
+}
+function seasonW(){ var w = BASE && BASE.defaults && BASE.defaults.seasonality; return (w && w.length===12) ? w : SEASON_FALLBACK; }
+function D(y,m,d){ return new Date(Date.UTC(y,m,d)); }
+function iso(d){ return d.toISOString().slice(0,10); }
+function pd(s){ var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s).trim()); return m ? D(+m[1],+m[2]-1,+m[3]) : null; }
+function addD(d,n){ return D(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()+n); }
+function monday(d){ var w = d.getUTCDay(); return addD(d, w===0 ? -6 : 1-w); }
+function nthMonday(y,m,n){ var d = D(y,m,1); while(d.getUTCDay()!==1) d = addD(d,1); return addD(d,7*(n-1)); }
+function easter(y){ var a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1; return D(y,mo-1,da); }
+function saHolidays(y){
+  var fixed = [[0,1,"New Year's Day"],[2,21,"Human Rights Day"],[3,27,"Freedom Day"],[4,1,"Workers' Day"],[5,16,"Youth Day"],[7,9,"National Women's Day"],[8,24,"Heritage Day"],[11,16,"Day of Reconciliation"],[11,25,"Christmas Day"],[11,26,"Day of Goodwill"]];
+  var out = {};
+  fixed.forEach(function(f){ var d = D(y,f[0],f[1]); out[iso(d)] = f[2]; if(d.getUTCDay()===0) out[iso(addD(d,1))] = f[2]+" (observed)"; });
+  var e = easter(y); out[iso(addD(e,-2))] = "Good Friday"; out[iso(addD(e,1))] = "Family Day";
+  return out;
+}
+function parseRanges(txt){
+  return String(txt||"").split(/\n/).map(function(l){ var m = l.match(/(\d{4}-\d{2}-\d{2})\s*(?:to|–|-|until)?\s*(\d{4}-\d{2}-\d{2})?/); if(!m) return null; var a = pd(m[1]), b = pd(m[2]||m[1]); return (a&&b) ? {a:a,b:b} : null; }).filter(Boolean);
+}
+function parseRes(txt){
+  return String(txt||"").split(/\n/).map(function(l){ var m = l.match(/(\d{4}-\d{2}-\d{2})\s*(.*)/); if(!m) return null; var d = pd(m[1]); return d ? {wk:iso(monday(d)), label:(m[2]||"Private training").trim()||"Private training"} : null; }).filter(Boolean);
+}
+function runDays(start, days){ var out = [], d = start; while(out.length<days){ var w = d.getUTCDay(); if(w!==0 && w!==6) out.push(d); d = addD(d,1); } return out; }
+function topicsOf(txt){ return String(txt||"").split(/[,;\n]/).map(function(x){ return x.trim(); }).filter(Boolean); }
+function codeOf(s){ return String(s).replace(/[^A-Za-z0-9&]/g,""); }
+function pickMonths(n, w, offset){
+  // spread n sessions over 12 months: every month if n>=12, otherwise the n heaviest months (ties: earlier first)
+  var idx = [0,1,2,3,4,5,6,7,8,9,10,11];
+  if(n>=12) return idx.concat(idx).slice(0,n).sort(function(a,b){return a-b;});
+  return idx.slice().sort(function(a,b){ return (w[b]-w[a]) || (((a-offset+12)%12)-((b-offset+12)%12)); }).slice(0,n).sort(function(a,b){return a-b;});
+}
+function buildCalendar(m){
+  var C = S.cal || (S.cal = calDefaults());
+  var y = Math.round(num(C.year)) || 2027, w = seasonW();
+  var hol = saHolidays(y); var holN = saHolidays(y+1); Object.keys(holN).forEach(function(k){ hol[k]=holN[k]; });
+  var blocks = parseRanges(C.block), res = parseRes(C.res), resWk = {};
+  res.forEach(function(r){ resWk[r.wk] = r.label; });
+  var used = {}; // weekday -> session id, to stop public courses overlapping each other
+  function blockedDay(d){ var s = iso(d); if(hol[s]) return hol[s]; for(var i=0;i<blocks.length;i++) if(d>=blocks[i].a && d<=blocks[i].b) return "blocked period"; if(resWk[iso(monday(d))]) return "reserved: "+resWk[iso(monday(d))]; return null; }
+  function free(days){ for(var i=0;i<days.length;i++){ if(blockedDay(days[i]) || used[iso(days[i])]) return false; } return true; }
+  var TRY = [0,-7,7,-14,14,21,28];   // same week first, then the week before, then later weeks
+  function place(start, days){ for(var t=0;t<TRY.length;t++){ var r = runDays(addD(start,TRY[t]), days); if(free(r)) return r; } return runDays(start, days); }
+  function placePair(mon, d3, d2){ for(var t=0;t<TRY.length;t++){ var a = runDays(addD(mon,TRY[t]), d3), b = runDays(addD(mon,TRY[t]+3), d2); if(free(a.concat(b))) return [a,b]; } return null; }
+  var sessions = [], warn = [];
+  var rows = m.rows.filter(function(o){ return o.courses>0; });
+  function add(o, start, topic, kind){
+    var id0 = iso(start)+"."+codeOf(topic||o.name)+"Public", n = 2, id = id0;
+    while(sessions.some(function(x){ return x.key===id; })) id = id0+"-"+(n++);
+    sessions.push({key:id, o:o, topic:topic||"", kind:kind, auto:start});
+  }
+  // DMC: Monday of week 2
+  rows.filter(function(o){ return o.group==="DMC"; }).forEach(function(o){
+    pickMonths(o.courses, w, 0).forEach(function(mi,j){ add(o, nthMonday(y,mi, o.courses>12 && j>=12 ? 4 : 2), "DMC", "dmc"); });
+  });
+  // Specialist: 3-day Monday + 2-day Thursday of the same week, weeks 3-4
+  var s3 = rows.filter(function(o){ return o.group==="Specialist" && o.days===3; });
+  var s2 = rows.filter(function(o){ return o.group==="Specialist" && o.days===2; });
+  var sOther = rows.filter(function(o){ return o.group==="Specialist" && o.days!==3 && o.days!==2; });
+  var list3 = [], list2 = [], t3 = topicsOf(C.top3), t2 = topicsOf(C.top2);
+  s3.forEach(function(o){ for(var i=0;i<o.courses;i++) list3.push(o); });
+  s2.forEach(function(o){ for(var i=0;i<o.courses;i++) list2.push(o); });
+  var pairs = Math.max(list3.length, list2.length);
+  pickMonths(pairs, w, 0).forEach(function(mi, j){
+    var wk = (pairs>12 && j>=12) ? 4 : 3;
+    if(list3[j]) add(list3[j], nthMonday(y,mi,wk), t3.length ? t3[j % t3.length] : list3[j].name, "s3");
+    if(list2[j]) add(list2[j], addD(nthMonday(y,mi,wk),3), t2.length ? t2[j % t2.length] : list2[j].name, "s2");
+  });
+  // other products (own price, or Specialist with other lengths): Monday of week 4
+  rows.filter(function(o){ return o.group!=="DMC" && o.group!=="Specialist"; }).concat(sOther).forEach(function(o){
+    pickMonths(o.courses, w, 1).forEach(function(mi){ add(o, nthMonday(y,mi,4), o.name, "own"); });
+  });
+  // fix dates: user moves first, then the pattern with clash avoidance (pairs move as one week)
+  sessions.sort(function(a,b){ return a.auto-b.auto || (a.kind==="s2")-(b.kind==="s2"); });
+  var moves = C.moves||{};
+  sessions.forEach(function(x){ if(moves[x.key] && pd(moves[x.key])){ x.days = runDays(pd(moves[x.key]), x.o.days); x.moved = true; x.days.forEach(function(d){ used[iso(d)] = x.key; }); } });
+  sessions.forEach(function(x){
+    if(x.moved || x.days) return;
+    var r;
+    if(x.kind==="s3"){
+      var mate = sessions.filter(function(y){ return y.kind==="s2" && !y.moved && !y.days && +y.auto===+addD(x.auto,3); })[0];
+      var pr = mate ? placePair(x.auto, x.o.days, mate.o.days) : null;
+      if(pr){ mate.days = pr[1]; pr[1].forEach(function(d){ used[iso(d)] = mate.key; }); r = pr[0]; }
+    }
+    if(!r) r = place(x.auto, x.o.days);
+    x.days = r; r.forEach(function(d){ used[iso(d)] = x.key; });
+    var clash = r.map(blockedDay).filter(Boolean)[0];
+    if(clash) warn.push(x.o.name+" on "+iso(r[0])+" falls on "+clash+". Move it in the list below.");
+  });
+  sessions.forEach(function(x){
+    x.start = x.days[0]; x.end = x.days[x.days.length-1];
+    x.pax = x.o.pax; x.rev = x.o.pax*x.o.blended; x.price = x.o.zarR; x.be = x.o.be;
+    x.sid = iso(x.start)+"."+codeOf(x.topic||x.o.name)+"Public";
+    if(x.start.getUTCFullYear()!==y) warn.push(x.o.name+" ("+x.key+") moved out of "+y+".");
+  });
+  sessions.sort(function(a,b){ return a.start-b.start; });
+  // months vs budget
+  var need = m.rows.reduce(function(a,o){ return a+(o.courses>0?o.need:0); },0);
+  var wt = C.spread==="even" ? [1,1,1,1,1,1,1,1,1,1,1,1] : w, sw = wt.reduce(function(a,b){return a+b;},0);
+  var mon = MONTHS.map(function(n,i){ return {i:i, name:n, w:wt[i], sess:0, cd:0, pax:0, rev:0, budget:sw>0?need*wt[i]/sw:0, list:[], res:[]}; });
+  sessions.forEach(function(x){ if(x.start.getUTCFullYear()!==y) return; var r = mon[x.start.getUTCMonth()]; r.sess++; r.cd+=x.o.days; r.pax+=x.pax; r.rev+=x.rev; r.list.push(x); });
+  res.forEach(function(r){ var d = pd(r.wk); if(d && d.getUTCFullYear()===y) mon[d.getUTCMonth()].res.push(r); });
+  var cum = 0; mon.forEach(function(r){ r.gap = r.rev - r.budget; cum += r.gap; r.cum = cum; });
+  return {year:y, sessions:sessions, months:mon, warn:warn, need:need, hol:hol};
+}
+function fmtD(d){ return d.getUTCDate()+" "+MONTHS[d.getUTCMonth()]; }
+function renderCal(m){
+  if(!S.cal) S.cal = calDefaults();
+  var K = buildCalendar(m); LAST.cal = K;
+  $("calYearLbl").textContent = K.year;
+  $("calWarn").innerHTML = K.warn.map(function(x){ return '<div class="warn">'+esc(x)+'</div>'; }).join("");
+  var tot = K.months.reduce(function(a,r){ a.s+=r.sess; a.cd+=r.cd; a.pax+=r.pax; a.rev+=r.rev; a.b+=r.budget; return a; }, {s:0,cd:0,pax:0,rev:0,b:0});
+  var short = K.months.filter(function(r){ return r.cum < -1; }).length;
+  $("calKpis").innerHTML = [
+    ["Sessions in "+K.year, tot.s, tot.cd+" course-days · "+Math.round(tot.pax)+" delegates"],
+    ["Revenue booked on the calendar", zar(tot.rev), "at the rounded prices in section 4"],
+    ["Budget the calendar must meet", zar(tot.b), "public revenue the plan needs ("+(S.cal.spread==="even"?"1/12 per month":"seasonality weights")+")"],
+    ["Months behind budget (cumulative)", short, short? "the running total dips below budget in these months" : "the running total stays on or ahead of budget"]
+  ].map(function(x){ return '<div class="kpi"><div class="k">'+esc(x[0])+'</div><div class="v">'+esc(x[1])+'</div><div class="s">'+esc(x[2])+'</div></div>'; }).join("");
+  $("calGrid").innerHTML = K.months.map(function(r){
+    var pc = r.budget>0 ? Math.min(100, 100*r.rev/r.budget) : 0;
+    return '<div class="cal-m"><h4>'+r.name+' '+K.year+' <span>'+zar(r.rev)+' / '+zar(r.budget)+'</span></h4><ul>'+
+      r.list.map(function(x){ var g = x.o.group==="DMC"?"gDMC":(x.o.group==="Specialist"?"gSpecialist":"gOwn"); return '<li><i class="dot '+g+'"></i><b>'+fmtD(x.start)+'</b><span>'+esc(x.topic && x.o.name.indexOf(x.topic)<0 ? x.topic+" · "+x.o.name : x.o.name)+' · '+x.o.days+'d</span></li>'; }).join("")+
+      r.res.map(function(x){ return '<li class="res"><i class="dot" style="background:#999"></i><b>wk '+fmtD(pd(x.wk))+'</b><span>'+esc(x.label)+' (reserved)</span></li>'; }).join("")+
+      (r.list.length||r.res.length ? "" : '<li class="res">No public courses</li>')+
+      '</ul><div class="bar"><i class="'+(r.rev<r.budget?"short":"")+'" style="width:'+pc.toFixed(0)+'%"></i></div></div>';
+  }).join("");
+  var tb = $("calTbl").tBodies[0];
+  tb.innerHTML = K.sessions.map(function(x){
+    return '<tr><td class="l"><input type="date" data-key="'+esc(x.key)+'" value="'+iso(x.start)+'"'+(x.moved?' title="Moved by you"':'')+'></td><td class="l">'+iso(x.end)+'</td><td class="l">'+esc(x.o.name)+'</td><td class="l">'+esc(x.topic)+'</td>'+
+      '<td>'+x.o.days+'</td><td>'+x.pax+'</td><td>'+(isFinite(x.be)?x.be:"–")+'</td><td>'+zar(x.price)+'</td><td>'+zar(x.rev)+'</td><td class="l">'+esc(x.sid)+(x.moved?' <span class="note">moved</span>':'')+'</td></tr>';
+  }).join("");
+  tb.querySelectorAll("input[type=date]").forEach(function(inp){
+    inp.addEventListener("change", function(){ S.cal.moves = S.cal.moves||{}; if(inp.value) S.cal.moves[inp.dataset.key] = inp.value; else delete S.cal.moves[inp.dataset.key]; save(); calc(); });
+  });
+  $("calMonTbl").tBodies[0].innerHTML = K.months.map(function(r){
+    return '<tr><td class="l">'+r.name+' '+K.year+'</td><td>'+(+r.w).toFixed(2)+'</td><td>'+r.sess+'</td><td>'+r.cd+'</td><td>'+Math.round(r.pax)+'</td><td>'+zar(r.rev)+'</td><td>'+zar(r.budget)+'</td>'+
+      '<td class="'+(r.gap<0?"neg":"pos")+'">'+zar(r.gap)+'</td><td class="'+(r.cum<0?"neg":"pos")+'">'+zar(r.cum)+'</td></tr>';
+  }).join("");
+  $("calMonTbl").tFoot.innerHTML = '<tr><td class="l">Year</td><td></td><td>'+tot.s+'</td><td>'+tot.cd+'</td><td>'+Math.round(tot.pax)+'</td><td>'+zar(tot.rev)+'</td><td>'+zar(tot.b)+'</td><td class="'+(tot.rev-tot.b<0?"neg":"pos")+'">'+zar(tot.rev-tot.b)+'</td><td></td></tr>';
+  var nm = Object.keys(S.cal.moves||{}).length;
+  $("calNote").textContent = nm ? nm+" date"+(nm>1?"s":"")+" changed by you" : "All dates follow the pattern";
+}
+function calCsv(){
+  var K = LAST && LAST.cal; if(!K) return "";
+  var h = ["Session ID","Start","End","Course","Topic","Group","Days","PAX","Break-even PAX","ZAR price","USD price","Revenue ZAR","Moved by hand"];
+  return [h.join(",")].concat(K.sessions.map(function(x){ return [q(x.sid),iso(x.start),iso(x.end),q(x.o.name),q(x.topic),q(x.o.group),x.o.days,x.pax,isFinite(x.be)?x.be:"",x.price,x.o.usdR,Math.round(x.rev),x.moved?"Yes":""].join(","); })).join("\n");
+}
+function calIcs(){
+  var K = LAST && LAST.cal; if(!K) return "";
+  var st = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+Z$/,"Z");
+  var L = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Modelware Systems//Training Budget "+VERSION+"//EN","CALSCALE:GREGORIAN","X-WR-CALNAME:Modelware public training "+K.year];
+  K.sessions.forEach(function(x){
+    var t = (x.topic && x.o.name.indexOf(x.topic)<0 ? x.topic+" – " : "")+x.o.name;
+    L.push("BEGIN:VEVENT","UID:"+x.sid.replace(/[^A-Za-z0-9.&-]/g,"")+"@training.modelware","DTSTAMP:"+st,
+      "DTSTART;VALUE=DATE:"+iso(x.start).replace(/-/g,""),"DTEND;VALUE=DATE:"+iso(addD(x.end,1)).replace(/-/g,""),
+      "SUMMARY:"+t.replace(/[,;\\]/g,function(c){return "\\"+c;}),"DESCRIPTION:"+(x.o.days+" days · "+x.pax+" PAX planned · break-even "+(isFinite(x.be)?x.be:"–")+" PAX · "+x.sid).replace(/[,;\\]/g,function(c){return "\\"+c;}),"END:VEVENT");
+  });
+  L.push("END:VCALENDAR");
+  return L.join("\r\n")+"\r\n";
+}
+function bindCal(){
+  [["calYear","year",true],["calSpread","spread"],["calTop3","top3"],["calTop2","top2"],["calBlock","block"],["calRes","res"]].forEach(function(b){
+    var el = $(b[0]);
+    el.addEventListener(el.tagName==="SELECT"?"change":"input", function(){ if(!S) return; S.cal = S.cal||calDefaults(); S.cal[b[1]] = b[2] ? Math.round(num(el.value)) : el.value; save(); calc(); });
+  });
+  $("btnCalCsv").addEventListener("click", function(){ if(LAST&&LAST.cal) download("training-calendar-"+LAST.cal.year+".csv", calCsv(), "text/csv"); });
+  $("btnCalIcs").addEventListener("click", function(){ if(LAST&&LAST.cal) download("training-calendar-"+LAST.cal.year+".ics", calIcs(), "text/calendar"); });
+  $("btnCalReset").addEventListener("click", function(){ if(!S) return; S.cal.moves = {}; save(); calc(); });
+  $("btnCalRepo").addEventListener("click", async function(){
+    if(!S || !LAST || !LAST.cal){ status("Load the data first.", true); return; }
+    readRepoForm();
+    var name = slug($("scnName").value.trim()||"current")+"-calendar-"+LAST.cal.year;
+    try{
+      status("Writing the calendar …");
+      await ghPutText(folderPath("exports/"+name+".csv"), calCsv()+"\n", "Training calendar "+LAST.cal.year+": "+name+" (app v"+VERSION+")");
+      await ghPutText(folderPath("exports/"+name+".ics"), calIcs(), "Training calendar "+LAST.cal.year+" (.ics): "+name+" (app v"+VERSION+")");
+      status("Wrote exports/"+name+".csv and .ics to "+REPO.repo+".");
+    }catch(e){ status("Calendar save failed: "+e.message, true); }
+  });
+}
+function initCal(){
+  if(!S.cal) S.cal = calDefaults();
+  $("calYear").value = S.cal.year; $("calSpread").value = S.cal.spread; $("calTop3").value = S.cal.top3; $("calTop2").value = S.cal.top2;
+  $("calBlock").value = S.cal.block; $("calRes").value = S.cal.res;
+}
+
 // ---------- actions ----------
 function download(name, text, type){
   var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text],{type:type})); a.download = name; a.click();
@@ -631,6 +895,7 @@ $("lineFilter").addEventListener("change", function(){ if(!S) return; renderLine
 function init(){
   SCALARS.forEach(function(k){ $(k).value = S[k]; });
   $("specDaily").checked = !!S.specDaily;
+  initCal();
   renderPlan(); renderSimProd(); renderLines(); renderRevenue(); calc();
 }
 
@@ -707,6 +972,7 @@ async function connect(){
     $("fxNote").textContent = d.fxNote || "Editable";
     $("curNote").textContent = d.curNote || "Turns per-PAX costs into a rate.";
     $("otherNote").textContent = d.otherNote || "In-house and contract delivery kept alongside the public plan.";
+    $("partnerNote").textContent = d.partnerNote || "Commission is paid only on these seats";
     $("intlNote").textContent = h.publicIntlShare ? "Public courses last year: "+Math.round(h.publicIntlShare*100)+"%" : "Edit for next year's expected mix";
     $("histNote").textContent = h.dmcPublic ? "Last year's public averages: DMC "+h.dmcPublic.avgPax+" PAX ("+h.dmcPublic.courses+" runs) · 3-day "+(h.spec3||{}).avgPax+" · 2-day "+(h.spec2||{}).avgPax : "";
     $("appBody").hidden = false;
@@ -756,6 +1022,7 @@ $("calcStamp").textContent = "–";
 $("gOwner").value = REPO.owner; $("gRepo").value = REPO.repo; $("gBranch").value = REPO.branch;
 $("gFolder").value = REPO.folder; $("gBase").value = REPO.base; $("gToken").value = REPO.token;
 bindScalars();
+bindCal();
 if(REPO.token){ connect(); } else { status("Enter your token and press Load data from repo."); }
 })();
 </script>

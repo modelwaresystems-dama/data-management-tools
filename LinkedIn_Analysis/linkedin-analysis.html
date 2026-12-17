@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.0">
-<meta name="build-date" content="2026-12-17T08:20+02:00">
+<meta name="version" content="1.3.0">
+<meta name="build-date" content="2026-12-17T08:40+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -68,6 +68,12 @@ a{color:var(--a)}
 dialog{border:1px solid var(--line);border-radius:12px;max-width:520px;width:calc(100% - 24px);background:#fff;color:var(--ink)}dialog::backdrop{background:rgba(0,0,0,.4)}
 dialog label{display:block;font-size:12px;font-weight:600;margin-top:8px}dialog label input{width:100%;margin-top:3px;min-height:38px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:16px}
 dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+#dataPanel>summary{cursor:pointer;background:#fff;border:1px solid var(--line);border-radius:8px;padding:9px 13px;font-size:13.5px;list-style:none}
+#dataPanel>summary::-webkit-details-marker{display:none}
+#dataPanel>summary::before{content:"▸ ";color:var(--muted)}#dataPanel[open]>summary::before{content:"▾ "}
+#dataPanel[open]>summary{margin-bottom:12px}
+#dataSum{color:var(--muted)}
+#filesBox{margin-top:8px;font-size:12px}#filesBox>summary{cursor:pointer;color:var(--muted)}
 #status{font-size:12px;color:var(--muted);margin-top:6px;min-height:16px}
 </style>
 </head>
@@ -80,6 +86,7 @@ dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
   <span class="stamp" id="loadStamp">No data loaded</span>
 </header>
 <main>
+  <details id="dataPanel"><summary><b>Data</b> <span id="dataSum">No data loaded</span></summary>
   <div class="privacy"><b>Private by design.</b> Files are read inside this browser tab only. Nothing is uploaded anywhere except, when you choose, your <b>private</b> GitHub repo (modelware_app_storage). The page never contacts LinkedIn and works only on the export files you give it.</div>
 
   <div id="drop" tabindex="0">
@@ -95,7 +102,8 @@ dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
    <button class="btn" id="ghOpen" type="button">Connection</button><button class="btn primary" id="ghSave" type="button">Save loaded files to repo</button><select id="ghSnap"><option value="">(no snapshots yet)</option></select><button class="btn" id="ghLoad" type="button">Load snapshot</button></div>
    <div class="note" id="ghStatus"></div></div>
   <div id="status"></div>
-  <div id="files"></div>
+  <details id="filesBox"><summary id="filesSum">Loaded files</summary><div id="files"></div></details>
+  </details>
 
   <nav id="tabs"></nav>
   <section id="view"></section>
@@ -269,7 +277,7 @@ function addCompanySheet(name,tbl){
 /* ---------- file loading ---------- */
 async function loadFiles(list,fromRepo){
   const files=[...list];if(!files.length)return;
-  if(!fromRepo)for(const f of files)S.originals.set(f.name,f);
+  if(!fromRepo){S.snapshot=null;for(const f of files)S.originals.set(f.name,f);}
   setStatus("Reading "+files.length+" file(s)…");
   for(const f of files){
     try{
@@ -306,13 +314,15 @@ function setStatus(t){$("#status").textContent=t;}
 
 $("#pickFiles").onclick=e=>{e.stopPropagation();$("#fileIn").click();};
 $("#pickFolder").onclick=e=>{e.stopPropagation();$("#dirIn").click();};
-$("#clearAll").onclick=e=>{e.stopPropagation();S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.loadedAt=null;S.originals.clear();cache.clear();render();};
+$("#clearAll").onclick=e=>{e.stopPropagation();S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.loadedAt=null;S.originals.clear();S.snapshot=null;cache.clear();render();};
 $("#fileIn").onchange=e=>{loadFiles(e.target.files);e.target.value="";};
 $("#dirIn").onchange=e=>{loadFiles([...e.target.files].filter(f=>/\.(csv|xlsx?)$/i.test(f.name)));e.target.value="";};
 $("#drop").onclick=()=>$("#fileIn").click();
 ["dragenter","dragover"].forEach(t=>$("#drop").addEventListener(t,e=>{e.preventDefault();$("#drop").classList.add("over");}));
 ["dragleave","drop"].forEach(t=>$("#drop").addEventListener(t,e=>{e.preventDefault();$("#drop").classList.remove("over");}));
-$("#drop").addEventListener("drop",e=>loadFiles(e.dataTransfer.files));
+$("#drop").addEventListener("drop",e=>{e.stopPropagation();loadFiles(e.dataTransfer.files);});
+// The data panel may be collapsed, so a drop anywhere on the page also loads files.
+document.addEventListener("dragover",e=>e.preventDefault());document.addEventListener("drop",e=>{e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files.length)loadFiles(e.dataTransfer.files);});
 
 /* ---------- charts (plain SVG) ---------- */
 const COLORS=["#0a66c2","#e8833a","#3a9d6f","#8a5cc2","#c2413a","#6b7a90"];
@@ -462,8 +472,9 @@ const PROFILE_KEYS=["profile","positions","skills","education","certifications",
 let current="overview";
 function render(){
   cache.clear();
+  updateSummary();
   $("#loadStamp").textContent=S.loadedAt?"Data loaded "+S.loadedAt.toLocaleString():"No data loaded";
-  $("#files").innerHTML=S.files.length?"Loaded: "+S.files.map(f=>`<span class="${f.kind&&!String(f.kind).startsWith("error")?"known":""}" title="${esc(f.kind||"not read")}">${esc(f.name)}</span>`).join(""):"";
+  $("#files").innerHTML=S.files.length?""+S.files.map(f=>`<span class="${f.kind&&!String(f.kind).startsWith("error")?"known":""}" title="${esc(f.kind||"not read")}">${esc(f.name)}</span>`).join(""):"";
   $("#tabs").innerHTML=TABS.map(([k,l,on])=>`<button data-k="${k}" class="${k===current?"on":""}" ${on()?"":"disabled"}>${l}</button>`).join("");
   $("#tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{current=b.dataset.k;render();});
   const v=VIEWS[current];
@@ -707,7 +718,7 @@ async function ghLoad(day){
   try{const files=(await ghList(GH.base+"/"+day)).filter(e=>e.type==="file"&&/\.(zip|csv|xlsx?)$/i.test(e.name));
     const out=[];for(const f of files){ghMsg("Downloading "+f.name+" ("+fmt(f.size/1048576)+" MB)…");const b=await ghRaw(f.path);out.push(new File([b],f.name));}
     S.tables.clear();S.company={metrics:new Map(),posts:new Map(),other:[]};S.files=[];S.originals.clear();
-    await loadFiles(out,true);ghMsg("Loaded snapshot "+day+" from the private repo ("+out.length+" file(s)).");}
+    S.snapshot=day;await loadFiles(out,true);ghMsg("Loaded snapshot "+day+" from the private repo ("+out.length+" file(s)).");}
   catch(e){ghMsg(e.message);}
 }
 {const c=cfgStored();$("#fOwner").value=c.owner;$("#fRepo").value=c.repo;$("#fBranch").value=c.branch;$("#fDir").value=c.dir;if(ghTok())$("#fTok").placeholder="Saved token in use (shared with ACPP)";useCfg(c);}
@@ -737,6 +748,20 @@ $("#ghSave").onclick=async e=>{e.stopPropagation();
 };
 // On open: if a token is stored and nothing is loaded, load the newest snapshot.
 (async()=>{const dirs=await ghRefresh();if(dirs.length&&!S.files.length)ghLoad(dirs[0]);})();
+
+/* ---------- collapsible data panel (state remembered in this browser) ---------- */
+const PANELKEY="li.ui.dataOpen";
+function updateSummary(){
+  const n=S.files.length,parts=[];
+  parts.push(n?fmt(n)+" file"+(n===1?"":"s")+" loaded":"no data loaded");
+  if(S.snapshot)parts.push("snapshot "+S.snapshot);else if(n)parts.push("from local files");
+  parts.push(ghTok()?"repo connected":"repo not connected");
+  if(S.loadedAt)parts.push("loaded "+S.loadedAt.toLocaleString());
+  $("#dataSum").textContent="· "+parts.join(" · ");
+  $("#filesSum").textContent="Loaded files ("+fmt(n)+")";
+}
+{const pref=store.get(PANELKEY);$("#dataPanel").open=pref==null?!ghTok():pref==="1";
+ $("#dataPanel").addEventListener("toggle",()=>store.set(PANELKEY,$("#dataPanel").open?"1":"0"));}
 
 render();
 </script>

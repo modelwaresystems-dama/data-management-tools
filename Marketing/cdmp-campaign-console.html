@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta name="mw-asset" content="true">
+<meta name="version" content="1.0.0">
+<meta name="updated" content="2026-12-17">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CDMP Campaign Console</title>
@@ -404,6 +406,7 @@ tr.msgrow td{background:#0e1a2b;padding:0}
     <div class="brand">
       <div class="eyebrow">Modelware Systems · DAMA SA</div>
       <h1>CDMP Campaign <b>Console</b></h1>
+      <div class="eyebrow" id="verBadge"></div>
     </div>
     <div class="metrics">
       <div class="metric"><div class="v mono" id="m-total">0</div><div class="l">Prospects</div></div>
@@ -427,10 +430,16 @@ tr.msgrow td{background:#0e1a2b;padding:0}
 <section class="view active wrap" id="view-data">
   <div style="margin-top:24px"></div>
   <h2 class="section-h">Your LinkedIn data</h2>
-  <p class="section-sub">The console ships with your current export already analysed. When you pull a fresh export from LinkedIn, drop the files below and the whole analysis re-runs in your browser — nothing leaves this page.</p>
+  <p class="section-sub">Prospects load from your private repo (panel below). When you pull a fresh export from LinkedIn, drop the files below and the whole analysis re-runs in your browser — nothing leaves this page.</p>
   <div class="data-grid">
     <div class="statcards" id="statcards"></div>
     <div>
+      <div class="panel" id="ghPanel" style="padding:14px;margin-bottom:12px">
+        <h4 style="margin:0 0 6px">Prospect data from your private repo</h4>
+        <p style="margin:0 0 8px">Contact data is no longer stored in this public page. It loads from modelware_app_storage/CDMP_Campaign_Console/prospects.json with your GitHub token (the same one the other Modelware apps use).</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="ghTok" type="password" placeholder="GitHub token" aria-label="GitHub token" style="flex:1;min-width:180px;padding:8px"><button id="ghTokSave" type="button">Save token &amp; load</button></div>
+        <div id="ghStatus" style="margin-top:6px;font-size:13px"></div>
+      </div>
       <div class="drop panel" id="drop">
         <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#8a97a8" stroke-width="1.6"><path d="M12 16V4m0 0 4 4m-4-4-4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         <h4>Drop new LinkedIn export</h4>
@@ -984,13 +993,32 @@ function setData(rows){
   refreshStats();buildPrevPicker();apply();
 }
 // initial: embedded slim prospects (with engagement flags), run through enrich
-(function initEmbedded(){
-  const RAW=JSON.parse(document.getElementById('data').textContent);
+/* Prospect data lives in the PRIVATE repo, never in this public page. */
+const GH={owner:"modelwaresystems-dama",repo:"modelware_app_storage",branch:"main",path:"CDMP_Campaign_Console/prospects.json",key:"mdaReadiness.ghpat"};
+const ghTok=()=>{try{return localStorage.getItem(GH.key)||"";}catch(e){return "";}};
+const ghMsg=t=>{const el=document.getElementById("ghStatus");if(el)el.textContent=t;};
+(function badge(){const v=document.querySelector('meta[name=version]').content,u=document.querySelector('meta[name=updated]').content;
+  document.getElementById("verBadge").textContent="v"+v+" · updated "+new Date(u+"T00:00:00").toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"});})();
+async function loadPrivate(){
+  if(!ghTok()){ghMsg("Add your GitHub token to load prospects, or drop a LinkedIn export below.");return;}
+  ghMsg("Loading prospects from the private repo…");
+  try{const r=await fetch("https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+GH.path+"?ref="+GH.branch,
+      {headers:{"Accept":"application/vnd.github.raw","X-GitHub-Api-Version":"2022-11-28","Authorization":"Bearer "+ghTok()},cache:"no-store"});
+    if(!r.ok)throw new Error("GitHub "+r.status+" reading "+GH.path);
+    initEmbedded(await r.json());ghMsg("Loaded "+DATA.length.toLocaleString()+" prospects from the private repo at "+new Date().toLocaleString()+".");}
+  catch(e){ghMsg(e.message);}
+}
+document.getElementById("ghTok").value=ghTok()?"••••••••":"";
+document.getElementById("ghTokSave").onclick=()=>{const v=document.getElementById("ghTok").value.trim();
+  if(v&&!/^•+$/.test(v)){try{localStorage.setItem(GH.key,v);}catch(x){}document.getElementById("ghTok").value="••••••••";}loadPrivate();};
+function initEmbedded(RAW){
   const base=RAW.map(r=>({n:r.n,c:r.c,p:r.p,u:r.u,e:r.e,d:r.d,
     hot:(r.f&1)>0,eng:(r.f&2)>0,pitched:(r.f&4)>0,following:(r.f&8)>0,ed:r.ed||null}));
   const enriched=base.map(enrich).filter(Boolean);
   setData(enriched);
-})();
+}
+initEmbedded(JSON.parse(document.getElementById('data').textContent));
+loadPrivate();
 
 /* ============ CONTENT TAB ============ */
 function buildTemplates(){

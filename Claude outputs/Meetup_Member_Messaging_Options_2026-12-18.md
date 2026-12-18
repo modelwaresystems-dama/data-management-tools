@@ -1,6 +1,6 @@
 # Reaching your Meetup members: what is possible in 2026
 
-Version 1.1.0 · Researched 2026-12-18 · Updated 2026-12-18 14:59 UTC · Project: Meetup Integration
+Version 1.2.0 · Researched 2026-12-18 · Updated 2026-12-18 15:01 UTC · Project: Meetup Integration
 
 ## The short answer
 
@@ -51,7 +51,7 @@ These change real work, so they are your call before anything is built.
 - A. *(Recommended)* Connect Gmail to this project so I can read the Meetup notifications directly.
 - B. Forward a few join emails (or export them) to a place I can reach, such as Google Drive.
 
-**D3. Add an email-and-consent join question to the group?** (presentation of the group, but changes what data you collect)
+**D3. Add an email-and-consent join question to the group?** — **Decided 2026-12-18: join question + Google Form.** Wording in `Meetup_OptIn_Wording_2026-12-18.md`.
 - A. *(Recommended)* Yes, optional question with explicit consent wording.
 - B. No, rely on the opt-in link in messages only.
 

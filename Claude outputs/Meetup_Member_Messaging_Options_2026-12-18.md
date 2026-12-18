@@ -1,6 +1,6 @@
 # Reaching your Meetup members: what is possible in 2026
 
-Version 1.0.0 · Researched 2026-12-18 · Project: Meetup Integration
+Version 1.1.0 · Researched 2026-12-18 · Updated 2026-12-18 14:59 UTC · Project: Meetup Integration
 
 ## The short answer
 
@@ -40,14 +40,14 @@ Meetup's help centre says only Pro organizers can see member emails, and only "t
 
 These change real work, so they are your call before anything is built.
 
-**D1. Which route to build?**
+**D1. Which route to build?** — **Decided 2026-12-18: A** (Contact Members + opt-in + Gmail roster).
 - A. *(Recommended)* Contact Members + opt-in link + Gmail roster. No new spend, stays inside the rules, and gives you a list you own over time.
 - B. Meetup Pro trial + API/export. Costs $47–55 per month per group, emails only for consenting RSVP'd members, still no messaging via API.
 - C. Gmail roster only, keep messaging inside Meetup. Smallest step; you get visibility but no list of your own.
 
 *For A/C:* it works with what you have and keeps the account safe. *Against:* your own list only grows as people opt in. *For B:* a sanctioned export. *Against:* monthly cost for a partial result.
 
-**D2. How do I read your join emails?** (needed for A and C)
+**D2. How do I read your join emails?** — **Resolved 2026-12-18:** Gmail is now connected; the roster is being built in a separate thread from the Gmail "Meetup" label.
 - A. *(Recommended)* Connect Gmail to this project so I can read the Meetup notifications directly.
 - B. Forward a few join emails (or export them) to a place I can reach, such as Google Drive.
 

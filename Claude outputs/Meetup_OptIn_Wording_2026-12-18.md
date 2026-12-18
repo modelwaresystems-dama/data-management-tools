@@ -1,10 +1,10 @@
 # Meetup opt-in wording: join question, Google Form and member message
 
-Version 1.0.0 · Drafted 2026-12-18 · Group: DAMA South Africa Data Management
+Version 1.1.0 · Drafted 2026-12-18 · Updated 2026-12-18 15:02 UTC · Group: DAMA South Africa Data Management
 
 Decided by Howard on 2026-12-18: members opt in through a **join question** (new joiners) and a **Google Form** linked from a **Contact Members** message (existing members). Howard posts the message and edits the join questions himself; this file holds the wording only.
 
-`[SENDER]` marks the organisation named as the sender and responsible party in the consent text. It is still an open decision (see below) and must be filled in before anything goes live.
+The sender and responsible party named in the consent text is **DAMA South Africa** (decided by Howard on 2026-12-18).
 
 ## 1. Join question (Manage group → Settings → New members → Questions)
 
@@ -28,7 +28,7 @@ Notes:
 4. Role (short answer, optional)
 5. Meetup profile name (short answer, optional; lets us match you to the group roster)
 6. Consent (checkbox, required):
-   > I agree that `[SENDER]` may email me event announcements and data management updates. I understand I can unsubscribe at any time.
+   > I agree that DAMA South Africa may email me event announcements and data management updates. I understand I can unsubscribe at any time.
 
 **Settings:** do not collect respondents' Google account emails automatically; responses go to a Google Sheet that only Howard can open.
 
@@ -47,9 +47,6 @@ Notes:
 > Kind regards,
 > Howard
 
-## Open decision
+## Decisions
 
-**D4. Who is the sender and responsible party named in the consent text?** (changes real work: it decides whose list this legally is under POPIA)
-- A. *(Recommended)* DAMA South Africa: the group's name, which is what members joined.
-- B. Modelware Systems: your company; members may find this surprising, so the form must say so plainly.
-- C. Both, named separately with a separate consent tick for each.
+**D4. Sender and responsible party in the consent text:** decided 2026-12-18, **DAMA South Africa**.

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.3.0">
-<meta name="build-date" content="2026-12-17T14:40+02:00">
+<meta name="version" content="1.3.1">
+<meta name="build-date" content="2026-12-18T16:05+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -205,19 +205,31 @@ function ghUrl(path){return "https://api.github.com/repos/"+encodeURIComponent(G
 function ghHead(accept){const h={"Accept":accept||"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};const t=ghTok();if(t)h.Authorization="Bearer "+t;return h;}
 const ghMsg=t=>{$("#ghStatus").textContent=t;};
 function utf8b64(s){const b=new TextEncoder().encode(s);let x="";for(let i=0;i<b.length;i+=0x8000)x+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(x);}
+function b64utf8(s){const bin=atob(String(s).replace(/\s/g,""));const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new TextDecoder().decode(u);}
+const isMeta=o=>!!o&&typeof o==="object"&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&"content" in o;
+/* One request where possible: the file details carry the file itself (base64) up to 1 MB.
+   The old two-request read could get the details back twice (cached), which loaded the
+   details as if they were the campaign and broke the page. */
 async function ghGetJson(path){
-  const meta=await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead(),cache:"no-store"});
+  const u=ghUrl(path)+"?ref="+encodeURIComponent(GH.branch);
+  const meta=await fetch(u,{headers:ghHead(),cache:"no-store"});
   if(meta.status===404)return null;if(!meta.ok)throw new Error("GitHub "+meta.status+" reading "+path);
   const m=await meta.json();
-  const raw=await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});
-  if(!raw.ok)throw new Error("GitHub "+raw.status+" reading "+path);
-  return {sha:m.sha,data:JSON.parse(await raw.text())};
+  let text;
+  if(isMeta(m)&&m.encoding==="base64"&&m.content)text=b64utf8(m.content);
+  else{const raw=await fetch(u+"&raw=1",{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});
+    if(!raw.ok)throw new Error("GitHub "+raw.status+" reading "+path);text=await raw.text();}
+  let data=JSON.parse(text);
+  if(isMeta(data)){if(data.encoding==="base64"&&data.content)data=JSON.parse(b64utf8(data.content));
+    else throw new Error("GitHub sent the file details instead of "+path+". Press Ctrl+F5 to refresh the page, then Reload from repo.");}
+  return {sha:m.sha,data};
 }
 async function load(){
   if(!ghTok()){ghMsg("Not connected. Use Connection.");return;}
   ghMsg("Loading "+GH.base+"/"+FILE+"…");
   try{const r=await ghGetJson(GH.base+"/"+FILE);
     if(!r){ghMsg("No "+FILE+" in "+GH.repo+"/"+GH.base+". Ask Claude to seed the campaign, or open a local JSON.");return;}
+    if(!r.data||typeof r.data!=="object"||!r.data.settings||!r.data.settings.start){ghMsg(FILE+" in "+GH.repo+"/"+GH.base+" is not a campaign file (no settings.start). Nothing was changed. Ask Claude to check it, or open a local JSON.");return;}
     autoOff=false;S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
     summary();render();loadPrices().then(()=>render());}
   catch(e){ghMsg(e.message);}
@@ -260,7 +272,7 @@ const dmsg=t=>{$("#dlgMsg").textContent=t;};
 $("#ghOpen").onclick=()=>{dmsg("");$("#dlg").showModal();};
 $("#dlgFiles").onclick=()=>{$("#dlg").close();$("#localIn").click();};
 $("#openLocal").onclick=()=>$("#localIn").click();
-$("#localIn").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{S=JSON.parse(await f.text());S.facts=S.facts||{};S.products=S.products||[];SHA=null;mark();ghMsg("Opened local file "+f.name+". Save writes it to the repo as "+FILE+".");summary();render();}catch(x){ghMsg("Not valid JSON: "+x.message);}e.target.value="";};
+$("#localIn").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const L=JSON.parse(await f.text());if(!L||!L.settings||!L.settings.start)throw new Error(f.name+" is not a campaign file (no settings.start)");S=L;S.facts=S.facts||{};S.products=S.products||[];SHA=null;mark();ghMsg("Opened local file "+f.name+". Save writes it to the repo as "+FILE+".");summary();render();}catch(x){ghMsg("Not valid JSON: "+x.message);}e.target.value="";};
 $("#forget").onclick=()=>{store.del(GK("pat"));store.del(OLDKEY);$("#fTok").value="";$("#fTok").placeholder="github_pat_…";useCfg(cfgNow());dmsg("Token removed from this browser.");};
 $("#ghGo").onclick=async()=>{const c=cfgNow(),t=$("#fTok").value.trim()||ghTok();if(!t){dmsg("Enter a token first.");return;}
   dmsg("Connecting…");const prev=store.get(GK("pat"));store.set(GK("pat"),t);useCfg(c);

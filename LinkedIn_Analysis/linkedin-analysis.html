@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.4.1">
-<meta name="build-date" content="2026-12-18T09:15+02:00">
+<meta name="version" content="1.5.0">
+<meta name="build-date" content="2026-12-18T11:20+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -754,7 +754,7 @@ const CM_DIR="linkedin_master";
 /* v1.4.1: "Try again" works in every state (it had no handler outside the loaded view), and connecting resets a stale "connect first" error. */
 document.addEventListener("click",e=>{if(e.target&&e.target.id==="cmReload"){CM.state="idle";render();}});
 function cmReset(){if(CM.state!=="ready"&&CM.state!=="loading"){CM.state="idle";if(current==="master")render();}}
-const CM={state:"idle",msg:"",dq:null,contacts:[],queue:[],seg:[],names:[],adjCount:0,pending:new Map(),loadedAt:null};
+const CM={state:"idle",msg:"",dq:null,contacts:[],queue:[],seg:[],names:[],adjCount:0,decided:new Set(),pending:new Map(),saving:false,timer:null,showDecided:false,loadedAt:null};
 function csvObjects(text){const g=parseCsv(text).filter(r=>r.length>1||r[0]);const h=g.shift()||[];return g.map(r=>{const o={};h.forEach((k,i)=>o[k]=r[i]==null?"":r[i]);return o;});}
 async function cmText(p){return await (await ghRaw(CM_DIR+"/"+p)).text();}
 async function cmLoad(){
@@ -766,28 +766,59 @@ async function cmLoad(){
     CM.queue=csvObjects(await cmText("reviews/review_queue.csv"));
     CM.seg=csvObjects(await cmText("master/contact_segments.csv"));
     CM.names=csvObjects(await cmText("master/contact_name_history.csv"));
-    try{CM.adjCount=csvObjects(await cmText("reviews/adjudications.csv")).length;}catch(e){CM.adjCount=0;}
+    try{const adj=csvObjects(await cmText("reviews/adjudications.csv"));CM.adjCount=adj.length;CM.decided=new Set(adj.map(a=>a.CandidateID));}catch(e){CM.adjCount=0;CM.decided=new Set();}
+    /* v1.5.0: anything already in adjudications.csv is decided, even before the repo rebuild has run */
+    CM.queue.forEach(r=>{if(CM.decided.has(r.CandidateID))r.Status="decided";});
     CM.state="ready";CM.msg="";CM.loadedAt=new Date();
   }catch(e){CM.state="error";CM.msg=e.message+". The Contact Master files may not be built yet.";}
   if(current==="master")render();
 }
-function cmDecide(id,d){if(CM.pending.get(id)===d)CM.pending.delete(id);else CM.pending.set(id,d);cmPendingUi();}
-function cmPendingUi(){const b=$("#cmSave");if(b){b.disabled=!CM.pending.size;b.textContent=CM.pending.size?"Save "+fmt(CM.pending.size)+" decision"+(CM.pending.size===1?"":"s"):"No decisions to save";}
-  document.querySelectorAll("[data-cm]").forEach(x=>x.classList.toggle("on",CM.pending.get(x.dataset.cm)===x.dataset.d));}
+/* v1.5.0 one-step review: a click is the decision. The row leaves the list at once and is saved
+   to the repo automatically 3 seconds after the last click (batched, so the rebuild runs once). */
+function cmDecide(id,d){const r=CM.queue.find(x=>x.CandidateID===id);if(!r||r.Status==="decided")return;
+  CM.pending.set(id,d);r.Status="decided";r._local=d;cmQueueRefresh();cmSchedule();}
+function cmUndo(id){const r=CM.queue.find(x=>x.CandidateID===id);if(!r||!CM.pending.has(id))return;CM.pending.delete(id);r.Status="open";delete r._local;cmQueueRefresh();cmSchedule();}
+function cmSchedule(){clearTimeout(CM.timer);cmStatus(CM.pending.size?"Saving "+fmt(CM.pending.size)+" decision"+(CM.pending.size===1?"":"s")+" in a moment…":"");if(CM.pending.size)CM.timer=setTimeout(cmSave,3000);}
+function cmStatus(t){CM.saveMsg=t;const st=$("#cmSaveMsg");if(st)st.textContent=t;}
 async function cmSave(){
-  if(!CM.pending.size)return;const st=$("#cmSaveMsg");st.textContent="Saving…";
+  if(!CM.pending.size)return;if(CM.saving){clearTimeout(CM.timer);CM.timer=setTimeout(cmSave,1500);return;}
+  CM.saving=true;const batch=new Map(CM.pending);CM.pending.clear();cmStatus("Saving "+fmt(batch.size)+" decision"+(batch.size===1?"":"s")+"…");
   try{const path=CM_DIR+"/reviews/adjudications.csv";
     const meta=await (await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead(),cache:"no-store"})).json();
     let text=await cmText("reviews/adjudications.csv");if(text&&!text.endsWith("\n"))text+="\n";
     const q=v=>/[",\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':String(v);
     const byId=new Map(CM.queue.map(r=>[r.CandidateID,r]));const at=new Date().toISOString();
-    for(const [id,d] of CM.pending){const r=byId.get(id);if(!r)continue;text+=[id,r.ContactA,r.ContactB,d,r.Evidence,"Howard",at].map(q).join(",")+"\n";}
-    await ghPut(path,new Blob([text]),"LinkedIn Contact Master: "+CM.pending.size+" review decision(s)",meta.sha);
-    CM.queue.forEach(r=>{if(CM.pending.has(r.CandidateID))r.Status="decided";});CM.adjCount+=CM.pending.size;
-    CM.saveMsg="Saved "+CM.pending.size+" decision(s) at "+new Date().toLocaleTimeString()+". The repo rebuilds the master automatically in about a minute; press Reload to see merged contacts.";
-    CM.pending.clear();render();
-  }catch(e){st.textContent="Save failed: "+e.message;}
+    for(const [id,d] of batch){const r=byId.get(id);if(!r)continue;text+=[id,r.ContactA,r.ContactB,d,r.Evidence,"Howard",at].map(q).join(",")+"\n";}
+    await ghPut(path,new Blob([text]),"LinkedIn Contact Master: "+batch.size+" review decision(s)",meta.sha);
+    batch.forEach((d,id)=>CM.decided.add(id));CM.adjCount+=batch.size;
+    cmStatus("Saved "+fmt(batch.size)+" decision"+(batch.size===1?"":"s")+" at "+new Date().toLocaleTimeString()+". Merged people show in the counts after the repo rebuilds (about a minute).");
+    cmQueueRefresh();
+  }catch(e){batch.forEach((d,id)=>{if(!CM.pending.has(id))CM.pending.set(id,d);});cmStatus("Save failed: "+e.message+". Your decisions are kept; retrying in 30 seconds.");clearTimeout(CM.timer);CM.timer=setTimeout(cmSave,30000);}
+  finally{CM.saving=false;}
 }
+window.addEventListener("beforeunload",e=>{if(CM.pending.size||CM.saving){e.preventDefault();e.returnValue="";}});
+function cmQueueRows(){return CM.showDecided?CM.queue:CM.queue.filter(r=>r.Status!=="decided");}
+function cmQueueHtml(){
+  const dBtn=(r,dd,l)=>`<button class="btn sm" data-cm="${esc(r.CandidateID)}" data-d="${dd}">${l}</button>`;
+  const lbl={same:"Same",different:"Different",insufficient:"Not sure",confirmed:"Same person",conflict:"Not the same"};
+  return table([
+    {key:"Kind",label:"Kind"},{key:"Score",label:"Score",num:true,sortVal:r=>+r.Score},
+    {key:"NameA",label:"Record A",html:r=>`<a href="${esc(r.URLA)}" target="_blank" rel="noopener">${esc(r.NameA)}</a>`},
+    {key:"NameB",label:"Record B",html:r=>r.URLB?`<a href="${esc(r.URLB)}" target="_blank" rel="noopener">${esc(r.NameB)}</a>`:""},
+    {key:"Evidence",label:"Evidence"},
+    {key:"Status",label:"Decision",html:r=>r.Status==="decided"?(CM.pending.has(r.CandidateID)?esc(lbl[r._local]||"decided")+` <button class="btn sm" data-undo="${esc(r.CandidateID)}">Undo</button>`:"decided"+(r._local?" ("+esc(lbl[r._local])+")":"")):(r.Kind==="name change"?dBtn(r,"confirmed","Same person")+dBtn(r,"conflict","Not the same"):dBtn(r,"same","Same")+dBtn(r,"different","Different")+dBtn(r,"insufficient","Not sure"))}],
+    cmQueueRows(),{sort:"Score",name:"review_queue",pageSize:50});
+}
+function cmCounts(){const open=CM.queue.filter(r=>r.Status!=="decided").length,dec=CM.queue.length-open;
+  const bulk=CM.queue.filter(r=>r.Status!=="decided"&&r.Kind==="possible URL change"&&+r.Score>=90).length;
+  return {open,dec,bulk};}
+function cmQueueRefresh(){const host=$("#cmQueue");if(!host)return;host.innerHTML=cmQueueHtml();
+  const c=cmCounts();const o=$("#cmOpenN");if(o)o.textContent=fmt(c.open);const sd=$("#cmShowDecLbl");if(sd)sd.textContent="Show decided ("+fmt(c.dec)+")";
+  const bk=$("#cmBulk");if(bk){bk.disabled=!c.bulk;bk.textContent="Mark all "+fmt(c.bulk)+" URL changes scoring 90+ as Same";}
+  const k=$("#cmKpiOpen");if(k)k.textContent=fmt(c.open);}
+document.addEventListener("click",e=>{const t=e.target;if(!t||!t.closest)return;
+  const b=t.closest("[data-cm]");if(b){cmDecide(b.dataset.cm,b.dataset.d);return;}
+  const u=t.closest("[data-undo]");if(u){cmUndo(u.dataset.undo);return;}});
 function cmPostCheck(t){
   const out=[];const words=t.split(/\s+/).filter(Boolean);
   const GLUE=["the","and","your","for","with","you","our","this","that","in","to","of","on","is","are","be","we","data","management","governance","quality","training","course","team","value","win","wins","best","left","valuable","help","all"];
@@ -811,34 +842,24 @@ VIEWS.master=function(){
     kpi(fmt(d.not_observed),"Not seen in the latest export","kept, never treated as removed"),
     kpi(pct(d.url_completeness),"Rows with a profile URL","rows without one are quarantined"),
     kpi(fmt(d.contacts_with_name_change),"Changed their name",fmt(d.name_changes_needing_review)+" need your review"),
-    kpi(fmt(open.length),"Open review items",fmt(CM.adjCount)+" decided so far"),
+    kpi(`<span id="cmKpiOpen">${fmt(open.length)}</span>`,"Open review items",fmt(CM.adjCount)+" decided so far"),
     kpi(overdue?"Due now":due.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}),"Next export refresh","monthly, and before any campaign (latest "+esc(latest)+")")];
   const snaps=d.snapshots.map(s=>Object.assign({},s,d.events_by_snapshot[s.SnapshotID]||{},{Unexplained:d.unexplained_reconciliation[s.SnapshotID]}));
   const evCols=["Baseline","New","NoChange","NameChanged","NameChangedNeedsReview","NotObserved","SourceException","URLChanged"].filter(e=>snaps.some(s=>s[e]));
   const segCount=(f)=>{const m=new Map();CM.seg.forEach(s=>m.set(s[f],(m.get(s[f])||0)+1));return [...m].sort((a,b)=>b[1]-a[1]);};
   const comp=new Map();CM.contacts.forEach(c=>{if(c.ContactStatus==="Active"&&c.CurrentCompany)comp.set(c.CurrentCompany,(comp.get(c.CurrentCompany)||0)+1);});
   const nameCount=new Map();CM.names.forEach(n=>nameCount.set(n.ContactID,(nameCount.get(n.ContactID)||0)+1));
-  const bulk=open.filter(r=>r.Kind==="possible URL change"&&+r.Score>=90);
-  const dBtn=(r,dd,l)=>`<button class="btn sm" data-cm="${esc(r.CandidateID)}" data-d="${dd}">${l}</button>`;
+  const cc=cmCounts();
   setTimeout(()=>{
-    document.querySelectorAll("[data-cm]").forEach(b=>b.onclick=()=>cmDecide(b.dataset.cm,b.dataset.d));
-    const s=$("#cmSave");if(s)s.onclick=cmSave;const rl=$("#cmReload2");if(rl)rl.onclick=()=>{CM.state="idle";render();};
-    const bk=$("#cmBulk");if(bk)bk.onclick=()=>{bulk.forEach(r=>CM.pending.set(r.CandidateID,"same"));cmPendingUi();};
+    const rl=$("#cmReload2");if(rl)rl.onclick=()=>{if(CM.pending.size||CM.saving){cmStatus("Saving your decisions first; press Reload again in a moment.");clearTimeout(CM.timer);cmSave();return;}CM.state="idle";render();};
+    const bk=$("#cmBulk");if(bk)bk.onclick=()=>{CM.queue.filter(r=>r.Status!=="decided"&&r.Kind==="possible URL change"&&+r.Score>=90).forEach(r=>{CM.pending.set(r.CandidateID,"same");r.Status="decided";r._local="same";});cmQueueRefresh();clearTimeout(CM.timer);cmSave();};
+    const sd=$("#cmShowDec");if(sd)sd.onchange=()=>{CM.showDecided=sd.checked;cmQueueRefresh();};
     const pc=$("#cmPost");if(pc)pc.oninput=()=>{$("#cmPostOut").innerHTML=pc.value.trim()?cmPostCheck(pc.value).map(([c,m])=>`<div class="${c==="warn"?"warnline":""}">${c==="warn"?"⚠ ":"✓ "}${esc(m)}</div>`).join(""):"";};
-    cmPendingUi();
-    // tables re-render on paging; keep decision buttons wired
-    new MutationObserver(()=>{document.querySelectorAll("[data-cm]").forEach(b=>b.onclick=()=>cmDecide(b.dataset.cm,b.dataset.d));cmPendingUi();}).observe($("#cmQueue"),{childList:true,subtree:true});
   },0);
   return `<div class="kpis">${k.join("")}</div>
-  <div class="card"><h3>Review queue</h3><div class="sub">Nothing merges unless you say so. “Same” joins two records into one person; “Different” and “Not sure” keep them apart. Possible URL changes are people missing from the latest export who reappear under a new profile URL with the same connected date and a similar name.</div>
-   <div class="tbar"><button class="btn" id="cmBulk" ${bulk.length?"":"disabled"}>Mark all ${fmt(bulk.length)} URL changes scoring 90+ as Same</button><button class="btn" id="cmSave" disabled>No decisions to save</button><button class="btn" id="cmReload2">Reload</button><span id="cmSaveMsg" class="sub">${esc(CM.saveMsg||"")}</span></div>
-   <div id="cmQueue">${table([
-    {key:"Kind",label:"Kind"},{key:"Score",label:"Score",num:true,sortVal:r=>+r.Score},
-    {key:"NameA",label:"Record A",html:r=>`<a href="${esc(r.URLA)}" target="_blank" rel="noopener">${esc(r.NameA)}</a>`},
-    {key:"NameB",label:"Record B",html:r=>r.URLB?`<a href="${esc(r.URLB)}" target="_blank" rel="noopener">${esc(r.NameB)}</a>`:""},
-    {key:"Evidence",label:"Evidence"},
-    {key:"Status",label:"Decision",html:r=>r.Status==="decided"?"decided":(r.Kind==="name change"?dBtn(r,"confirmed","Same person")+dBtn(r,"conflict","Not the same"):dBtn(r,"same","Same")+dBtn(r,"different","Different")+dBtn(r,"insufficient","Not sure"))}],
-    CM.queue,{sort:"Score",name:"review_queue",pageSize:50})}</div></div>
+  <div class="card"><h3>Review queue</h3><div class="sub"><b id="cmOpenN">${fmt(cc.open)}</b> left to review. One click decides: the row leaves the list and is saved to the repo automatically a few seconds later (Undo under "Show decided" while it waits). Nothing merges unless you say so. “Same” joins two records into one person; “Different” and “Not sure” keep them apart. Possible URL changes are people missing from the latest export who reappear under a new profile URL with the same connected date and a similar name.</div>
+   <div class="tbar"><button class="btn" id="cmBulk" ${cc.bulk?"":"disabled"}>Mark all ${fmt(cc.bulk)} URL changes scoring 90+ as Same</button><label class="sub"><input type="checkbox" id="cmShowDec" ${CM.showDecided?"checked":""}> <span id="cmShowDecLbl">Show decided (${fmt(cc.dec)})</span></label><button class="btn" id="cmReload2">Reload</button><span id="cmSaveMsg" class="sub">${esc(CM.saveMsg||"")}</span></div>
+   <div id="cmQueue">${cmQueueHtml()}</div></div>
   <div class="grid g2">
    ${card("Changes between exports","Every row in every export is accounted for; Unexplained must be 0.",table([{key:"SnapshotID",label:"Snapshot"},{key:"Rows",label:"Rows",num:true}].concat(evCols.map(e=>({key:e,label:e.replace(/([a-z])([A-Z])/g,"$1 $2"),num:true}))).concat([{key:"Unexplained",label:"Unexplained",num:true}]),snaps,{sort:"SnapshotID",dir:1,name:"snapshots"}))}
    ${card("What kind of name changes","Since the April export, on the same profile URL.",hbars(Object.entries(d.name_change_types||{}).sort((a,b)=>b[1]-a[1])))}

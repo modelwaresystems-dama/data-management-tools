@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.7.2">
-<meta name="build-date" content="2026-12-18T15:10+02:00">
+<meta name="version" content="1.8.0">
+<meta name="build-date" content="2026-12-18T15:20+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -76,6 +76,7 @@ dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 #filesBox{margin-top:8px;font-size:12px}#filesBox>summary{cursor:pointer;color:var(--muted)}
 #status{font-size:12px;color:var(--muted);margin-top:6px;min-height:16px}
 .btn.sm{padding:2px 8px;font-size:12px;margin:0 4px 2px 0}.btn.sm.on{background:var(--a);color:#fff;border-color:var(--a)}.warnline{color:#b45309}
+.newv{position:sticky;top:0;z-index:50;background:#fff7e6;border-bottom:1px solid #f0c36d;padding:8px 22px;font-size:13.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.newv button{border:1px solid var(--a);background:var(--a);color:#fff;border-radius:6px;padding:4px 12px;font:inherit;cursor:pointer}
 </style>
 </head>
 <body>
@@ -766,6 +767,7 @@ async function cmLoad(){
     CM.queue=csvObjects(await cmText("reviews/review_queue.csv"));
     CM.seg=csvObjects(await cmText("master/contact_segments.csv"));
     CM.names=csvObjects(await cmText("master/contact_name_history.csv"));
+    try{CM.checks=new Map(csvObjects(await cmText("reviews/link_checks.csv")).map(c=>[c.CandidateID,c]));}catch(e){CM.checks=new Map();}
     try{const adj=csvObjects(await cmText("reviews/adjudications.csv"));CM.adjCount=adj.length;CM.decided=new Set(adj.map(a=>a.CandidateID));}catch(e){CM.adjCount=0;CM.decided=new Set();}
     /* v1.5.0: anything already in adjudications.csv is decided, even before the repo rebuild has run */
     CM.queue.forEach(r=>{if(CM.decided.has(r.CandidateID))r.Status="decided";});
@@ -799,6 +801,8 @@ async function cmSave(){
 window.addEventListener("beforeunload",e=>{if(CM.pending.size||CM.saving){e.preventDefault();e.returnValue="";}});
 /* v1.6.0 evidence types: filter the queue by the kind of evidence, then answer the whole group at once. */
 const CM_EV=[
+  ["chk-redir","Old URL redirects to Record B (checked)","Opening the old URL in your browser landed on Record B's profile: LinkedIn itself says it is the same member."],
+  ["chk-gone","Old URL gone (checked)","Opening the old URL gave LinkedIn's 'page doesn't exist'. Neutral: decide on the names."],
   ["url","Same profile URL, name changed","LinkedIn kept the same profile URL; only the display name changed."],
   ["date-id","Same connected date + same LinkedIn ID ending","Old and new profile URL end in the same LinkedIn member code (e.g. ...-5a8a8235), so LinkedIn itself treats them as one member who renamed the URL. Strongest URL-change evidence."],
   ["date-fl","Same connected date + same first and last name","Missing person and new person connected on the same day, and first and last names match after removing titles, degrees and headlines."],
@@ -810,7 +814,9 @@ function cmNameTok(n){n=String(n||"").normalize("NFKD").replace(/[\u0300-\u036f]
   n=n.split(/ - | \| |,/)[0].replace(/\(.*?\)/g," ").replace(/\b(dr|prof|mr|mrs|ms|phd|cdmp|mba|meng|msc|bsc|pr|eng)\b\.?/g," ");
   return n.match(/[a-z]+/g)||[];}
 function cmEv(r){if(r._ev)return r._ev;let k;
-  if(r.Kind==="name change")k="url";
+  const ck=CM.checks&&CM.checks.get(r.CandidateID);
+  if(ck)k=ck.Result==="redirects-to-B"?"chk-redir":"chk-gone";
+  else if(r.Kind==="name change")k="url";
   else if(r.Kind==="same name")k=/same connected date/i.test(r.Evidence)?"name-date":"name";
   else if(cmUrlId(r.URLA)&&cmUrlId(r.URLA)===cmUrlId(r.URLB))k="date-id";
   else{const a=cmNameTok(r.NameA),b=cmNameTok(r.NameB);
@@ -931,6 +937,23 @@ function updateSummary(){
  $("#dataPanel").addEventListener("toggle",()=>store.set(PANELKEY,$("#dataPanel").open?"1":"0"));}
 
 render();
+/* v1.8.0: newer-version banner (same pattern as Asset Navigator v1.23.0 / CCT Fleet v4.44.0) */
+(function(){
+  if(!/^https?:/.test(location.protocol))return;
+  const cur=(document.querySelector('meta[name="version"]')||{}).content||"0.0.0";
+  const parts=v=>String(v).split(".").map(Number);
+  const newer=(a,b)=>{a=parts(a);b=parts(b);for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}return false;};
+  const re=new RegExp('<meta name="ver'+'sion" content="([^"]+)"');
+  function chk(){fetch(location.pathname+"?v="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.text():"").then(t=>{
+    const m=t.match(re);if(!m||!newer(m[1],cur)||document.getElementById("newv"))return;
+    const d=document.createElement("div");d.id="newv";d.className="newv";d.setAttribute("role","status");
+    d.appendChild(document.createTextNode("A newer version "));const b=document.createElement("b");b.textContent="v"+m[1];d.appendChild(b);
+    d.appendChild(document.createTextNode(" is deployed (you have v"+cur+")."));
+    const btn=document.createElement("button");btn.type="button";btn.textContent="Reload";
+    btn.addEventListener("click",()=>{if(typeof CM!=="undefined"&&(CM.pending.size||CM.saving)){btn.textContent="Saving decisions… press again";clearTimeout(CM.timer);cmSave();return;}location.replace(location.pathname+"?v="+Date.now()+location.hash);});
+    d.appendChild(btn);document.body.prepend(d);}).catch(()=>{});}
+  setTimeout(chk,4000);setInterval(chk,5*60*1000);window.addEventListener("focus",chk);
+})();
 </script>
 </body>
 </html>

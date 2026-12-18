@@ -1,14 +1,14 @@
 # Meetup opt-in wording: join question, Google Form and member message
 
-Version 1.1.0 · Drafted 2026-12-18 · Updated 2026-12-18 15:02 UTC · Group: DAMA South Africa Data Management
+Version 1.2.0 · Drafted 2026-12-18 · Updated 2026-12-18 15:07 UTC · Group: DAMA South Africa Data Management
 
 Decided by Howard on 2026-12-18: members opt in through a **join question** (new joiners) and a **Google Form** linked from a **Contact Members** message (existing members). Howard posts the message and edits the join questions himself; this file holds the wording only.
 
-The sender and responsible party named in the consent text is **DAMA South Africa** (decided by Howard on 2026-12-18).
+The sender and responsible party named in the consent text is **DAMA South Africa** (decided by Howard on 2026-12-18). Emails to the opt-in list are sent from **president@dama.org.za** (Howard, 2026-12-18).
 
 ## 1. Join question (Manage group → Settings → New members → Questions)
 
-> Would you like to receive our event news and data management updates by email as well as on Meetup? If yes, please type your email address and "I agree". You can unsubscribe at any time. (Optional)
+> Would you like to receive our event news and data management updates by email as well as on Meetup? If yes, please type your email address and "I agree" (emails come from president@dama.org.za). You can unsubscribe at any time. (Optional)
 
 Notes:
 - Keep it optional. Meetup does not let you require an email, and a forced answer is not freely given consent.
@@ -19,7 +19,7 @@ Notes:
 **Title:** Stay in touch with DAMA South Africa
 
 **Description:**
-> Join our email list for event announcements, DAMA SA news and data management resources. We will only use your details to send you these updates. You can unsubscribe at any time by replying "unsubscribe" or using the link in any email.
+> Join our email list for event announcements, DAMA SA news and data management resources. We will only use your details to send you these updates. You can unsubscribe at any time by replying "unsubscribe" to president@dama.org.za or using the link in any email. Our emails come from president@dama.org.za.
 
 **Fields:**
 1. Full name (short answer, required)
@@ -28,7 +28,7 @@ Notes:
 4. Role (short answer, optional)
 5. Meetup profile name (short answer, optional; lets us match you to the group roster)
 6. Consent (checkbox, required):
-   > I agree that DAMA South Africa may email me event announcements and data management updates. I understand I can unsubscribe at any time.
+   > I agree that DAMA South Africa may email me from president@dama.org.za event announcements and data management updates. I understand I can unsubscribe at any time.
 
 **Settings:** do not collect respondents' Google account emails automatically; responses go to a Google Sheet that only Howard can open.
 
@@ -48,5 +48,7 @@ Notes:
 > Howard
 
 ## Decisions
+
+**D5. Sending address:** decided 2026-12-18, **president@dama.org.za** for all opt-in list emails. The Contact Members message itself is sent by Meetup on Howard's behalf.
 
 **D4. Sender and responsible party in the consent text:** decided 2026-12-18, **DAMA South Africa**.

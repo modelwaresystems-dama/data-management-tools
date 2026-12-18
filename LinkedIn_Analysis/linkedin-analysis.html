@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.8.0">
-<meta name="build-date" content="2026-12-18T15:20+02:00">
+<meta name="version" content="1.8.1">
+<meta name="build-date" content="2026-12-18T15:45+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -383,14 +383,16 @@ function mountTable(id,cols,rows,opt){
   let view=rows;
   function apply(){
     const qq=q.toLowerCase();
-    view=qq?rows.filter(r=>cols.some(c=>String(c.csv?c.csv(r):r[c.key]??"").toLowerCase().includes(qq))):rows.slice();
+    const src=opt.live?rows.filter(opt.live):rows;
+    view=qq?src.filter(r=>cols.some(c=>String(c.csv?c.csv(r):r[c.key]??"").toLowerCase().includes(qq))):src.slice();
     if(sortK!=null){const c=cols.find(c=>c.key===sortK);if(c)view.sort((a,b)=>{let x=val(a,c),y=val(b,c);if(x instanceof Date)x=+x;if(y instanceof Date)y=+y;if(x==null||x==="")return 1;if(y==null||y==="")return -1;return (x>y?1:x<y?-1:0)*dir;});}
-    page=0;draw();}
+    page=Math.min(keepPage?page:0,Math.max(0,Math.ceil(view.length/ps)-1));keepPage=false;draw();}
+  let keepPage=false;host._refilter=()=>{keepPage=true;apply();};
   function draw(){
     th.innerHTML="<tr>"+cols.map(c=>`<th class="${c.num?"n":""}" data-k="${esc(c.key)}">${esc(c.label)}${sortK===c.key?(dir>0?" ▲":" ▼"):""}</th>`).join("")+"</tr>";
     const slice=view.slice(page*ps,(page+1)*ps);
     tb.innerHTML=slice.map(r=>"<tr>"+cols.map(c=>`<td class="${c.num?"n":""}${c.cls?" "+c.cls:""}">${c.html?c.html(r):esc(r[c.key] instanceof Date?ymd(r[c.key]):(c.num?fmt(r[c.key]):r[c.key]))}</td>`).join("")+"</tr>").join("")||`<tr><td colspan="${cols.length}" class="empty">No rows</td></tr>`;
-    host.querySelector(".cnt").textContent=fmt(view.length)+" of "+fmt(rows.length)+" rows";
+    host.querySelector(".cnt").textContent=fmt(view.length)+" of "+fmt(opt.live?rows.filter(opt.live).length:rows.length)+" rows";
     const pages=Math.max(1,Math.ceil(view.length/ps));host.querySelector(".pg").textContent="Page "+(page+1)+" / "+pages;
     th.querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(sortK===k)dir=-dir;else{sortK=k;dir=-1;}apply();});
   }
@@ -777,8 +779,12 @@ async function cmLoad(){
 }
 /* v1.5.0 one-step review: a click is the decision. The row leaves the list at once and is saved
    to the repo automatically 3 seconds after the last click (batched, so the rebuild runs once). */
-function cmDecide(id,d){const r=CM.queue.find(x=>x.CandidateID===id);if(!r||r.Status==="decided")return;
-  CM.pending.set(id,d);r.Status="decided";r._local=d;cmQueueRefresh();cmSchedule();}
+/* v1.8.1: a decision removes just that row, in place. The table is never re-mounted behind your back
+   (a re-mount mid-click swallowed clicks and reset the scroll position). */
+function cmDecide(id,d,btn){const r=CM.queue.find(x=>x.CandidateID===id);if(!r||r.Status==="decided")return;
+  CM.pending.set(id,d);r.Status="decided";r._local=d;
+  const t=document.querySelector("#cmQueue [id^=t]");if(t&&t._refilter){const tw=t.querySelector(".tw"),y=tw?tw.scrollTop:0;t._refilter();if(tw)tw.scrollTop=y;}
+  cmCountsUi();cmSchedule();}
 function cmUndo(id){const r=CM.queue.find(x=>x.CandidateID===id);if(!r||!CM.pending.has(id))return;CM.pending.delete(id);r.Status="open";delete r._local;cmQueueRefresh();cmSchedule();}
 function cmSchedule(){clearTimeout(CM.timer);cmStatus(CM.pending.size?"Saving "+fmt(CM.pending.size)+" decision"+(CM.pending.size===1?"":"s")+" in a moment…":"");if(CM.pending.size)CM.timer=setTimeout(cmSave,3000);}
 function cmStatus(t){CM.saveMsg=t;const st=$("#cmSaveMsg");if(st)st.textContent=t;}
@@ -786,15 +792,19 @@ async function cmSave(){
   if(!CM.pending.size)return;if(CM.saving){clearTimeout(CM.timer);CM.timer=setTimeout(cmSave,1500);return;}
   CM.saving=true;const batch=new Map(CM.pending);CM.pending.clear();cmStatus("Saving "+fmt(batch.size)+" decision"+(batch.size===1?"":"s")+"…");
   try{const path=CM_DIR+"/reviews/adjudications.csv";
-    const meta=await (await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch),{headers:ghHead(),cache:"no-store"})).json();
-    let text=await cmText("reviews/adjudications.csv");if(text&&!text.endsWith("\n"))text+="\n";
     const q=v=>/[",\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':String(v);
     const byId=new Map(CM.queue.map(r=>[r.CandidateID,r]));const at=new Date().toISOString();
-    for(const [id,d] of batch){const r=byId.get(id);if(!r)continue;text+=[id,r.ContactA,r.ContactB,d,r.Evidence,"Howard",at].map(q).join(",")+"\n";}
-    await ghPut(path,new Blob([text]),"LinkedIn Contact Master: "+batch.size+" review decision(s)",meta.sha);
+    let add="";for(const [id,d] of batch){const r=byId.get(id);if(!r)continue;add+=[id,r.ContactA,r.ContactB,d,r.Evidence,"Howard",at].map(q).join(",")+"\n";}
+    for(let attempt=1;;attempt++){
+      /* text and sha from ONE response, so an append can never overwrite a newer file */
+      const j=await (await fetch(ghUrl(path)+"?ref="+encodeURIComponent(GH.branch)+"&t="+Date.now(),{headers:ghHead(),cache:"no-store"})).json();
+      let text=new TextDecoder().decode(Uint8Array.from(atob(String(j.content||"").replace(/\s/g,"")),ch=>ch.charCodeAt(0)));if(text&&!text.endsWith("\n"))text+="\n";
+      try{await ghPut(path,new Blob([text+add]),"LinkedIn Contact Master: "+batch.size+" review decision(s)",j.sha);break;}
+      catch(e){if(attempt>=3||!/ 409 | 422 /.test(e.message+" "))throw e;await new Promise(z=>setTimeout(z,1500*attempt));}
+    }
     batch.forEach((d,id)=>CM.decided.add(id));CM.adjCount+=batch.size;
-    cmStatus("Saved "+fmt(batch.size)+" decision"+(batch.size===1?"":"s")+" at "+new Date().toLocaleTimeString()+". Merged people show in the counts after the repo rebuilds (about a minute).");
-    cmQueueRefresh();
+    cmStatus("Saved "+fmt(batch.size)+" decision"+(batch.size===1?"":"s")+" at "+new Date().toLocaleTimeString()+(CM.pending.size?"; "+fmt(CM.pending.size)+" more saving in a moment.":". Merged people show in the counts after the repo rebuilds (about a minute)."));
+    cmCountsUi();if(CM.showDecided){const t=document.querySelector("#cmQueue [id^=t]");if(t&&t._refilter)t._refilter();}
   }catch(e){batch.forEach((d,id)=>{if(!CM.pending.has(id))CM.pending.set(id,d);});cmStatus("Save failed: "+e.message+". Your decisions are kept; retrying in 30 seconds.");clearTimeout(CM.timer);CM.timer=setTimeout(cmSave,30000);}
   finally{CM.saving=false;}
 }
@@ -849,17 +859,18 @@ function cmQueueHtml(){
     {key:"_evl",label:"Evidence type",sortVal:r=>cmEvLabel(cmEv(r)),csv:r=>cmEvLabel(cmEv(r)),html:r=>esc(cmEvLabel(cmEv(r)))},
     {key:"Evidence",label:"Evidence"},
     {key:"Status",label:"Decision",html:r=>r.Status==="decided"?(CM.pending.has(r.CandidateID)?esc(lbl[r._local]||"decided")+` <button class="btn sm" data-undo="${esc(r.CandidateID)}">Undo</button>`:"decided"+(r._local?" ("+esc(lbl[r._local])+")":"")):(r.Kind==="name change"?dBtn(r,"confirmed","Same person")+dBtn(r,"conflict","Not the same"):dBtn(r,"same","Same")+dBtn(r,"different","Different")+dBtn(r,"insufficient","Not sure"))}],
-    cmQueueRows(),{sort:"Score",name:"review_queue",pageSize:50});
+    CM.queue,{sort:"Score",name:"review_queue",pageSize:50,live:r=>(CM.showDecided||r.Status!=="decided")&&(!CM.evFilter||cmEv(r)===CM.evFilter)});
 }
 function cmCounts(){const open=CM.queue.filter(r=>r.Status!=="decided").length,dec=CM.queue.length-open;
   const bulk=CM.queue.filter(r=>r.Status!=="decided"&&r.Kind==="possible URL change"&&+r.Score>=90).length;
   return {open,dec,bulk};}
-function cmQueueRefresh(){const host=$("#cmQueue");if(!host)return;host.innerHTML=cmQueueHtml();const eb=$("#cmEvBar");if(eb)eb.innerHTML=cmEvBar();
+function cmQueueRefresh(){const host=$("#cmQueue");if(!host)return;host.innerHTML=cmQueueHtml();cmCountsUi();}
+function cmCountsUi(){const eb=$("#cmEvBar");if(eb)eb.innerHTML=cmEvBar();
   const c=cmCounts();const o=$("#cmOpenN");if(o)o.textContent=fmt(c.open);const sd=$("#cmShowDecLbl");if(sd)sd.textContent="Show decided ("+fmt(c.dec)+")";
   const bk=$("#cmBulk");if(bk){bk.disabled=!c.bulk;bk.textContent="Mark all "+fmt(c.bulk)+" URL changes scoring 90+ as Same";}
   const k=$("#cmKpiOpen");if(k)k.textContent=fmt(c.open);}
 document.addEventListener("click",e=>{const t=e.target;if(!t||!t.closest)return;
-  const b=t.closest("[data-cm]");if(b){cmDecide(b.dataset.cm,b.dataset.d);return;}
+  const b=t.closest("[data-cm]");if(b){cmDecide(b.dataset.cm,b.dataset.d,b);return;}
   const u=t.closest("[data-undo]");if(u){cmUndo(u.dataset.undo);return;}});
 function cmPostCheck(t){
   const out=[];const words=t.split(/\s+/).filter(Boolean);

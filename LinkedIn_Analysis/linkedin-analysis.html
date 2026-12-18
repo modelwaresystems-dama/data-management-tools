@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.6.0">
-<meta name="build-date" content="2026-12-18T11:45+02:00">
+<meta name="version" content="1.7.0">
+<meta name="build-date" content="2026-12-18T13:40+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Analysis</title>
 <script src="lib/jszip.min.js"></script>
@@ -800,6 +800,7 @@ window.addEventListener("beforeunload",e=>{if(CM.pending.size||CM.saving){e.prev
 /* v1.6.0 evidence types: filter the queue by the kind of evidence, then answer the whole group at once. */
 const CM_EV=[
   ["url","Same profile URL, name changed","LinkedIn kept the same profile URL; only the display name changed."],
+  ["date-id","Same connected date + same LinkedIn ID ending","Old and new profile URL end in the same LinkedIn member code (e.g. ...-5a8a8235), so LinkedIn itself treats them as one member who renamed the URL. Strongest URL-change evidence."],
   ["date-fl","Same connected date + same first and last name","Missing person and new person connected on the same day, and first and last names match after removing titles, degrees and headlines."],
   ["date-f","Same connected date + same first name only","Same day, same first name, surname differs (marriage, spelling, short form)."],
   ["date-o","Same connected date + similar name only","Same day, names only loosely similar. Weakest URL-change evidence."],
@@ -811,11 +812,13 @@ function cmNameTok(n){n=String(n||"").normalize("NFKD").replace(/[\u0300-\u036f]
 function cmEv(r){if(r._ev)return r._ev;let k;
   if(r.Kind==="name change")k="url";
   else if(r.Kind==="same name")k=/same connected date/i.test(r.Evidence)?"name-date":"name";
+  else if(cmUrlId(r.URLA)&&cmUrlId(r.URLA)===cmUrlId(r.URLB))k="date-id";
   else{const a=cmNameTok(r.NameA),b=cmNameTok(r.NameB);
     if(a.length&&b.length&&a[0]===b[0]){const ra=a.slice(1).join(""),rb=b.slice(1).join("");
       k=(ra&&rb&&(ra===rb||b.includes(a[a.length-1])||a.includes(b[b.length-1])))?"date-fl":"date-f";}
     else k="date-o";}
   return r._ev=k;}
+function cmUrlId(u){const m=String(u||"").match(/-([0-9a-z]{6,})\/?$/i);return m&&/\d/.test(m[1])?m[1].toLowerCase():"";}
 function cmEvLabel(k){const e=CM_EV.find(x=>x[0]===k);return e?e[1]:k;}
 function cmEvBar(){const open=CM.queue.filter(r=>r.Status!=="decided");const n=k=>open.filter(r=>cmEv(r)===k).length;
   const chip=(k,l,c,t)=>`<button class="btn sm${CM.evFilter===k?" on":""}" data-ev="${k}" title="${esc(t||"")}">${esc(l)} (${fmt(c)})</button>`;
@@ -835,8 +838,8 @@ function cmQueueHtml(){
   const lbl={same:"Same",different:"Different",insufficient:"Not sure",confirmed:"Same person",conflict:"Not the same"};
   return table([
     {key:"Kind",label:"Kind"},{key:"Score",label:"Score",num:true,sortVal:r=>+r.Score},
-    {key:"NameA",label:"Record A",html:r=>`<a href="${esc(r.URLA)}" target="_blank" rel="noopener">${esc(r.NameA)}</a>`},
-    {key:"NameB",label:"Record B",html:r=>r.URLB?`<a href="${esc(r.URLB)}" target="_blank" rel="noopener">${esc(r.NameB)}</a>`:""},
+    {key:"NameA",label:"Record A (old URL if a URL change)",html:r=>`<a href="${esc(r.URLA)}" target="_blank" rel="noopener">${esc(r.NameA)}</a>`},
+    {key:"NameB",label:"Record B (current URL)",html:r=>r.URLB?`<a href="${esc(r.URLB)}" target="_blank" rel="noopener">${esc(r.NameB)}</a>`:""},
     {key:"_evl",label:"Evidence type",sortVal:r=>cmEvLabel(cmEv(r)),csv:r=>cmEvLabel(cmEv(r)),html:r=>esc(cmEvLabel(cmEv(r)))},
     {key:"Evidence",label:"Evidence"},
     {key:"Status",label:"Decision",html:r=>r.Status==="decided"?(CM.pending.has(r.CandidateID)?esc(lbl[r._local]||"decided")+` <button class="btn sm" data-undo="${esc(r.CandidateID)}">Undo</button>`:"decided"+(r._local?" ("+esc(lbl[r._local])+")":"")):(r.Kind==="name change"?dBtn(r,"confirmed","Same person")+dBtn(r,"conflict","Not the same"):dBtn(r,"same","Same")+dBtn(r,"different","Different")+dBtn(r,"insufficient","Not sure"))}],
@@ -890,7 +893,7 @@ VIEWS.master=function(){
     const pc=$("#cmPost");if(pc)pc.oninput=()=>{$("#cmPostOut").innerHTML=pc.value.trim()?cmPostCheck(pc.value).map(([c,m])=>`<div class="${c==="warn"?"warnline":""}">${c==="warn"?"⚠ ":"✓ "}${esc(m)}</div>`).join(""):"";};
   },0);
   return `<div class="kpis">${k.join("")}</div>
-  <div class="card"><h3>Review queue</h3><div class="sub"><b id="cmOpenN">${fmt(cc.open)}</b> left to review. One click decides: the row leaves the list and is saved to the repo automatically a few seconds later (Undo under "Show decided" while it waits). Nothing merges unless you say so. “Same” joins two records into one person; “Different” and “Not sure” keep them apart. Possible URL changes are people missing from the latest export who reappear under a new profile URL with the same connected date and a similar name.</div>
+  <div class="card"><h3>Review queue</h3><div class="sub"><b id="cmOpenN">${fmt(cc.open)}</b> left to review. One click decides: the row leaves the list and is saved to the repo automatically a few seconds later (Undo under "Show decided" while it waits). Nothing merges unless you say so. “Same” joins two records into one person; “Different” and “Not sure” keep them apart. Possible URL changes are people missing from the latest export who reappear under a new profile URL with the same connected date and a similar name. For these, Record A is the <b>old</b> URL: LinkedIn showing “This page doesn’t exist” there is expected and supports “Same”; open Record B to see the person now.</div>
    <div class="tbar"><button class="btn" id="cmBulk" ${cc.bulk?"":"disabled"}>Mark all ${fmt(cc.bulk)} URL changes scoring 90+ as Same</button><label class="sub"><input type="checkbox" id="cmShowDec" ${CM.showDecided?"checked":""}> <span id="cmShowDecLbl">Show decided (${fmt(cc.dec)})</span></label><button class="btn" id="cmReload2">Reload</button><span id="cmSaveMsg" class="sub">${esc(CM.saveMsg||"")}</span></div>
    <div id="cmEvBar">${cmEvBar()}</div>
    <div id="cmQueue">${cmQueueHtml()}</div></div>

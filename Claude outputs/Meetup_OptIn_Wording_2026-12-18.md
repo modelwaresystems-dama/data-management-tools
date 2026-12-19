@@ -1,12 +1,14 @@
 # Meetup opt-in wording: join question, Google Form and member message
 
-Version 1.2.0 · Drafted 2026-12-18 · Updated 2026-12-18 15:07 UTC · Group: DAMA South Africa Data Management
+Version 1.3.0 · Drafted 2026-12-18 · Updated 2026-12-19 05:20 UTC · Group: DAMA South Africa Data Management
 
 Decided by Howard on 2026-12-18: members opt in through a **join question** (new joiners) and a **Google Form** linked from a **Contact Members** message (existing members). Howard posts the message and edits the join questions himself; this file holds the wording only.
 
 The sender and responsible party named in the consent text is **DAMA South Africa** (decided by Howard on 2026-12-18). Emails to the opt-in list are sent from **president@dama.org.za** (Howard, 2026-12-18).
 
 ## 1. Join question (Manage group → Settings → New members → Questions)
+
+**Superseded 2026-12-19:** Meetup allows only 5 join questions and all are in use, so Howard put the opt-in link in the new-member welcome message instead.
 
 > Would you like to receive our event news and data management updates by email as well as on Meetup? If yes, please type your email address and "I agree" (emails come from president@dama.org.za). You can unsubscribe at any time. (Optional)
 
@@ -34,13 +36,13 @@ Notes:
 
 ## 3. Contact Members message (Manage group → Contact members → All members)
 
-**Subject:** Get DAMA South Africa updates in your inbox
+**Subject:** Season's greetings from DAMA South Africa
 
 > Hi everyone,
 >
-> Thank you for being part of DAMA South Africa Data Management. Meetup keeps your email address private, which is a good thing, but it means we can only reach you here.
+> Season's greetings from all of us at DAMA South Africa! As the year draws to a close, thank you to everyone who joined us at our events this year. Your questions, discussions and willingness to share your experience are what make this community worth belonging to. We wish you and your families a restful festive season and a happy new year.
 >
-> If you'd also like our event announcements, DAMA SA news and data management resources by email, you can sign up here: `[GOOGLE FORM LINK]`
+> Meetup keeps your email address private, which is a good thing, but it means we can only reach you here. If you'd also like our event announcements, DAMA SA news and data management resources by email, you can sign up here: https://forms.gle/c3enZ4Ef3AFSwzuv5
 >
 > It takes under a minute, it's entirely optional, and you can unsubscribe at any time. Nothing changes for your Meetup membership either way.
 >

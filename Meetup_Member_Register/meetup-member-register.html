@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.1">
-<meta name="build-date" content="2026-12-19T16:05+02:00">
+<meta name="version" content="1.2.0">
+<meta name="build-date" content="2026-12-19T17:22+02:00">
 <meta name="mw-asset" content="true">
 <title>Meetup Member Register</title>
 <style>
@@ -50,6 +50,10 @@ a{color:var(--a2)}
 dialog{border:1px solid var(--line);border-radius:10px;max-width:520px;width:92vw}
 dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px;margin-bottom:8px}
 .hidden{display:none}
+.rv{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.rv h4{margin:0 0 4px;font-size:14px}.rv .row{margin-top:6px}
+.rv .btn.on{background:var(--ok);color:#fff;border-color:var(--ok)}
+.src{font-size:11px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -65,11 +69,13 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
   <input type="file" id="localFiles" accept=".csv" multiple class="hidden">
 </header>
 <main>
-  <p class="note">This page holds no member data. It reads <b>members.csv</b>, <b>attendance.csv</b> and <b>opted_in_ids.csv</b> (member IDs of people on the DAMA SA email list, no emails) from your <b>private</b> repo (modelware_app_storage/Meetup_Members), or from CSV files you open from your computer. Nothing is uploaded anywhere and the page never contacts Meetup. Neither export contains email addresses: to message people, export a segment here and use Meetup's Contact members, or their LinkedIn link where they gave one.</p>
+  <p class="note">This page holds no member data. It reads <b>members.csv</b>, <b>attendance.csv</b> and <b>opted_in_ids.csv</b> (member IDs of people on the DAMA SA email list, no emails) from your <b>private</b> repo (modelware_app_storage/Meetup_Members), plus the confirmed attendance built there in <b>derived/</b> from your LinkedIn thank-you comments and Teams attendance reports. You can also open the CSV files from your computer. Nothing is uploaded anywhere and the page never contacts Meetup. Neither export contains email addresses: to message people, export a segment here and use Meetup's Contact members, or their LinkedIn link where they gave one.</p>
   <nav id="tabs">
     <button type="button" data-t="overview" class="on">Overview</button>
     <button type="button" data-t="members">Members</button>
     <button type="button" data-t="events">Events</button>
+    <button type="button" data-t="sessions">Attendance sources</button>
+    <button type="button" data-t="review">Review <span id="rvCount"></span></button>
   </nav>
   <section id="t-overview"></section>
   <section id="t-members" class="hidden">
@@ -80,6 +86,8 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
         <label>Joined from<input id="fJFrom" type="date"></label>
         <label>Joined to<input id="fJTo" type="date"></label>
         <label>Last visit before<input id="fVBefore" type="date"></label>
+        <label>Confirmed attendance<select id="fAtt"><option value="">Any</option><option value="none">Never confirmed</option><option value="1">Attended at least once</option><option value="3">3 or more</option><option value="10">10 or more</option></select></label>
+        <label>Last attended on or after<input id="fAttSince" type="date"></label>
         <label>Event RSVPs<select id="fRsvp"><option value="">Any</option><option value="none">Never RSVP'd Yes</option><option value="some">RSVP'd Yes at least once</option><option value="3">3 or more Yes RSVPs</option></select></label>
         <label>RSVP'd to event<select id="fEvent"><option value="">Any</option></select></label>
         <label>Join questions<select id="fAns"><option value="">Any</option><option value="yes">Answered</option><option value="no">Not answered</option></select></label>
@@ -101,11 +109,25 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
   <section id="t-events" class="hidden">
     <div class="tablewrap"><table id="eTable"><thead></thead><tbody></tbody></table></div>
   </section>
+  <section id="t-sessions" class="hidden">
+    <p class="note" id="sessNote"></p>
+    <div class="tablewrap"><table id="sTable"><thead></thead><tbody></tbody></table></div>
+  </section>
+  <section id="t-review" class="hidden">
+    <div class="card">
+      <p class="note">Names from attendance sources that the matching rules could not place on one Meetup member. Pick the member, or mark the name as not a Meetup member. Your decisions are saved to <b>review_decisions.csv</b> in the private repo, and the attendance rebuild there applies them to every session with that name (it runs by itself within a few minutes of saving). Saving needs a token with <b>Contents: read and write</b> on modelware_app_storage.</p>
+      <div class="row"><label class="note">Show<select id="rvFilter"><option value="amb">Ambiguous (several possible members)</option><option value="all">All names</option><option value="none">No member found</option></select></label>
+        <label class="note">Search<input id="rvQ" type="search" placeholder="name"></label>
+        <span class="spacer"></span><b id="rvPending"></b><button class="btn primary" id="rvSave" type="button">Save decisions</button></div>
+      <p class="note" id="rvMsg"></p>
+    </div>
+    <div id="rvList"></div>
+  </section>
 </main>
 
 <dialog id="dlg">
   <h3 style="margin-top:0">Connection to your private repo</h3>
-  <p class="note">Uses the same browser token as the ACPP board (fine-grained, Contents: read on modelware_app_storage). The token stays in this browser only.</p>
+  <p class="note">Uses the same browser token as the ACPP board (fine-grained, Contents: read on modelware_app_storage; read and write if you save review decisions). The token stays in this browser only.</p>
   <label>Owner<input id="fOwner"></label>
   <label>Repository<input id="fRepo"></label>
   <label>Branch<input id="fBranch"></label>
@@ -139,8 +161,10 @@ async function ghRaw(c,file){
 async function loadRepo(){
   if(!ghTok()){ghMsg("Not connected. Use Connection, or Open local CSVs.");return;}
   const c=cfg();ghMsg("Loading from "+c.repo+"/"+c.dir+"…");
-  try{const [m,a,o]=await Promise.all([ghRaw(c,"members.csv"),ghRaw(c,"attendance.csv").catch(()=>""),ghRaw(c,"opted_in_ids.csv").catch(()=>"")]);
-    ingest(m,a,o);ghMsg("Loaded "+c.repo+"/"+c.dir+" ("+c.branch+") at "+new Date().toLocaleTimeString());}
+  try{const [m,a,o,ma,se,rv,meta,dec]=await Promise.all([ghRaw(c,"members.csv"),ghRaw(c,"attendance.csv").catch(()=>""),ghRaw(c,"opted_in_ids.csv").catch(()=>""),
+      ghRaw(c,"derived/member_attendance.csv").catch(()=>""),ghRaw(c,"derived/events.csv").catch(()=>""),ghRaw(c,"derived/review.csv").catch(()=>""),
+      ghRaw(c,"derived/build_meta.json").catch(()=>""),ghRaw(c,"review_decisions.csv").catch(()=>"")]);
+    DER={ma,se,rv,meta,dec};ingest(m,a,o);ghMsg("Loaded "+c.repo+"/"+c.dir+" ("+c.branch+") at "+new Date().toLocaleTimeString());}
   catch(e){ghMsg(e.message);}
 }
 $("#reloadBtn").onclick=loadRepo;
@@ -151,7 +175,8 @@ $("#ghGo").onclick=()=>{const t=$("#fTok").value.trim();if(t)store.set(GK("pat")
   store.set(GK("owner"),$("#fOwner").value.trim()||"modelwaresystems-dama");store.set(GK("repo"),$("#fRepo").value.trim()||"modelware_app_storage");
   store.set(GK("branch"),$("#fBranch").value.trim()||"main");store.set(DIRKEY,$("#fDir").value.trim()||"Meetup_Members");$("#dlg").close();loadRepo();};
 $("#localFiles").onchange=async e=>{const fs=[...e.target.files];let m="",a="";
-  let o="";for(const f of fs){const t=await f.text();const head=t.slice(0,400);if(/Event ID/.test(head)&&/RSVP Status/.test(head))a=t;else if(/Joined Group on/.test(head))m=t;else if(/^\uFEFF?member_id,opted_in_at/.test(head))o=t;}
+  let o="";DER={ma:"",se:"",rv:"",meta:"",dec:""};for(const f of fs){const t=await f.text();const head=t.slice(0,400);if(/Event ID/.test(head)&&/RSVP Status/.test(head))a=t;else if(/Joined Group on/.test(head))m=t;else if(/^\uFEFF?member_id,opted_in_at/.test(head))o=t;
+    else if(/^\uFEFF?member_id,attended/.test(head))DER.ma=t;else if(/^\uFEFF?session_id,source/.test(head))DER.se=t;else if(/^\uFEFF?name,sessions/.test(head))DER.rv=t;}
   if(!m){ghMsg("No member export found among the files (needs a 'Joined Group on' column).");return;}
   ingest(m,a,o);ghMsg("Loaded local files at "+new Date().toLocaleTimeString()+(a?"":" (no attendance file)"));e.target.value="";};
 
@@ -174,9 +199,13 @@ const httpUrl=s=>{const m=/(https?:\/\/[^\s"'<>]+)/i.exec(s||"");return m?m[1]:"
 /* ---------- model ---------- */
 let M=[],EV=[],EVSPAN="",sortK="joined",sortDir=-1;
 const QCOLS={yrs:"Q: How many years of Data management related experience do you have",ka:"Q: What is the DMBoK Knowledge Area most applicable to your current Role",paid:"Q: Are you a current paid-up member of DAMA SA",cdmp:"Q: Are you a Certified Data Management Professional (CDMP) and at what level",li:"Q: Do you have a LinkedIn Profile URL"};
-let OPT=new Map();
+let OPT=new Map(),DER={ma:"",se:"",rv:"",meta:"",dec:""},SESS=[],RV=[],META=null,DECIDED=new Map(),PENDING=new Map();
+const nkey=s=>String(s||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z\s]/g," ").replace(/\s+/g," ").trim();
 function ingest(mText,aText,oText){
   OPT=new Map((oText?parseCSV(oText):[]).map(r=>[r.member_id,r.opted_in_at]));
+  const ATT=new Map((DER.ma?parseCSV(DER.ma):[]).map(r=>[r.member_id,r]));
+  SESS=DER.se?parseCSV(DER.se):[];RV=DER.rv?parseCSV(DER.rv):[];try{META=DER.meta?JSON.parse(DER.meta):null}catch{META=null}
+  DECIDED=new Map((DER.dec?parseCSV(DER.dec):[]).map(r=>[nkey(r.name),r]));
   const att=aText?parseCSV(aText):[];const byM=new Map(),evs=new Map();
   for(const r of att){const id=r["Member ID"],eid=r["Event ID"],d=(r["Event Local Date and Time"]||"");
     if(!evs.has(eid))evs.set(eid,{id:eid,title:(r["Event Title"]||"").replace(/\u00a0/g," ").trim(),date:pDate(d),when:d,yes:0,no:0,guests:0,attended:0});
@@ -192,13 +221,16 @@ function ingest(mText,aText,oText){
       yesExp:+r["All time 'Yes' RSVPs"]||0,attendedExp:+r["Events attended"]||0,noShows:+r["No shows"]||0,
       yes:+r["All time 'Yes' RSVPs"]||0,recent:ev.length,events:ev,lastRsvp:evDates[0]||null,
       url:httpUrl(r["URL of Member Profile"]),role:r["Role"]||"",photo:r["Photo"]==="Yes",
+      att:+(ATT.get(id)||{}).attended||0,attTeams:+(ATT.get(id)||{}).teams||0,attLi:+(ATT.get(id)||{}).linkedin||0,lastAtt:(ATT.get(id)||{}).last_attended?new Date((ATT.get(id)).last_attended+"T00:00:00Z"):null,
       yrs:r[QCOLS.yrs]||"",ka:r[QCOLS.ka]||"",paid:r[QCOLS.paid]||"",cdmp:r[QCOLS.cdmp]||"",li,answered:answers.length>0,opted:OPT.has(id),optedAt:OPT.get(id)||"",
       hay:(r["Name"]+" "+r["Location"]+" "+answers.join(" ")).toLowerCase()};});
   const locs=new Map();M.forEach(m=>locs.set(m.loc,(locs.get(m.loc)||0)+1));
   $("#fLoc").innerHTML='<option value="">Any</option>'+[...locs].sort((a,b)=>b[1]-a[1]).map(([l,n])=>`<option value="${esc(l)}">${esc(l||"(blank)")} (${n})</option>`).join("");
   $("#fEvent").innerHTML='<option value="">Any</option>'+EV.map(e=>`<option value="${esc(e.id)}">${esc(iso(e.date))} ${esc(e.title)} (${e.yes})</option>`).join("");
-  renderOverview();renderMembers();renderEvents();
+  MBYID=new Map(M.map(m=>[m.id,m]));
+  renderOverview();renderMembers();renderEvents();renderSessions();renderReview();
 }
+let MBYID=new Map();
 
 /* ---------- overview ---------- */
 function bars(map){const mx=Math.max(1,...map.map(x=>x[1]));return map.map(([k,n])=>`<div class="bar"><span title="${esc(k)}">${esc(k)}</span><div><i style="width:${(n/mx*100).toFixed(1)}%"></i></div><span>${n.toLocaleString()}</span></div>`).join("");}
@@ -212,6 +244,8 @@ function renderOverview(){
   const attMarked=EV.reduce((s,e)=>s+e.attended,0),rsvps=EV.reduce((s,e)=>s+e.yes,0);
   $("#t-overview").innerHTML=`<div class="kpis">
    <div class="kpi"><b>${M.length.toLocaleString()}</b><span>members</span></div>
+   <div class="kpi"><b>${M.filter(m=>m.att>0).length.toLocaleString()}</b><span>confirmed attending at least once</span></div>
+   <div class="kpi"><b>${M.filter(m=>m.lastAtt&&(now-m.lastAtt)<365*864e5).length.toLocaleString()}</b><span>attended in the last 12 months</span></div>
    <div class="kpi"><b>${thisY.toLocaleString()}</b><span>joined in ${y}</span></div>
    <div class="kpi"><b>${(M.length-never).toLocaleString()}</b><span>RSVP'd Yes at least once (all time)</span></div>
    <div class="kpi"><b>${never.toLocaleString()}</b><span>never RSVP'd Yes</span></div>
@@ -221,7 +255,8 @@ function renderOverview(){
    <div class="kpi"><b>${M.filter(m=>m.opted).length.toLocaleString()}</b><span>on the DAMA SA email list (opted in)</span></div>
    <div class="kpi"><b>${EV.length.toLocaleString()}</b><span>events in attendance export${EVSPAN?" ("+esc(EVSPAN)+")":""}</span></div></div>
    ${EV.length?`<p class="note">RSVP and attendance totals per member come from the member export and cover all time. The attendance export only covers ${esc(EVSPAN)}: it drives the Events tab, the "RSVP'd to event" filter and Last RSVP.</p>`:""}
-   ${EV.length&&attMarked<rsvps*0.05?`<p class="warn">Check-ins are almost never recorded in Meetup (${attMarked} marked attended against ${rsvps.toLocaleString()} Yes RSVPs). Read "RSVP'd Yes" as interest, not proof of attendance.</p>`:""}
+   ${EV.length&&attMarked<rsvps*0.05?`<p class="warn">Check-ins are almost never recorded in Meetup (${attMarked} marked attended against ${rsvps.toLocaleString()} Yes RSVPs). Read "RSVP'd Yes" as interest, not proof of attendance. Use <b>Confirmed attendance</b> instead.</p>`:""}
+   ${META?`<p class="note">Confirmed attendance comes from ${META.linkedin_sessions} LinkedIn thank-you comments and ${META.teams_sessions} Teams reports (built ${esc(META.built_at)} UTC, build script v${esc(META.version)}). ${META.matched.toLocaleString()} of ${META.names.toLocaleString()} names are matched to a member; ${RV.length.toLocaleString()} names wait in Review. A Teams report replaces the LinkedIn list for the same event.</p>`:`<p class="warn">No confirmed attendance loaded yet (derived/ in the private repo).</p>`}
    ${EV.length?"":`<p class="warn">No attendance file loaded: the Events tab, event filter and Last RSVP are empty.</p>`}
    <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
     <div class="card"><h3>Joined per year</h3>${bars([...joinY].sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))}</div>
@@ -230,14 +265,16 @@ function renderOverview(){
 }
 
 /* ---------- members ---------- */
-const COLS=[["name","Name"],["loc","Location"],["joined","Joined"],["visit","Last visit"],["yes","Yes RSVPs (all time)",1],["attendedExp","Attended (Meetup)",1],["recent","Yes RSVPs in attendance file",1],["lastRsvp","Last RSVP"],["yrs","Yrs exp"],["cdmp","CDMP"],["ka","Knowledge area"],["li","LinkedIn"],["opted","Email list"]];
+const COLS=[["name","Name"],["loc","Location"],["joined","Joined"],["visit","Last visit"],["att","Attended (confirmed)",1],["lastAtt","Last attended"],["yes","Yes RSVPs (all time)",1],["attendedExp","Attended (Meetup)",1],["recent","Yes RSVPs in attendance file",1],["lastRsvp","Last RSVP"],["yrs","Yrs exp"],["cdmp","CDMP"],["ka","Knowledge area"],["li","LinkedIn"],["opted","Email list"]];
 const dv=id=>{const v=$(id).value;return v?new Date(v+"T00:00:00Z"):null;};
 function filtered(){
+  const at=$("#fAtt").value,as=dv("#fAttSince");
   const q=$("#fQ").value.trim().toLowerCase(),loc=$("#fLoc").value,jf=dv("#fJFrom"),jt=dv("#fJTo"),vb=dv("#fVBefore"),rs=$("#fRsvp").value,ev=$("#fEvent").value,an=$("#fAns").value,cd=$("#fCdmp").value,li=$("#fLi").value,op=$("#fOpt").value;
   const locSel=$("#fLoc").selectedIndex>0;
   return M.filter(m=>(!q||m.hay.includes(q))&&(!locSel||m.loc===loc)&&(!jf||(m.joined&&m.joined>=jf))&&(!jt||(m.joined&&m.joined<=jt))&&(!vb||(m.visit&&m.visit<vb))
     &&(!rs||(rs==="none"?m.yes===0:rs==="some"?m.yes>0:m.yes>=3))&&(!ev||m.events.includes(ev))&&(!an||(an==="yes")===m.answered)
-    &&(!cd||(cd==="cert"?/associate|practitioner|master|^yes/i.test(m.cdmp):/^(no|not)/i.test(m.cdmp)))&&(!li||m.li)&&(!op||(op==="yes")===m.opted));
+    &&(!cd||(cd==="cert"?/associate|practitioner|master|^yes/i.test(m.cdmp):/^(no|not)/i.test(m.cdmp)))&&(!li||m.li)&&(!op||(op==="yes")===m.opted)
+    &&(!at||(at==="none"?m.att===0:m.att>=+at))&&(!as||(m.lastAtt&&m.lastAtt>=as)));
 }
 const clamp=t=>t?`<div class="clamp" title="${esc(t)}">${esc(t)}</div>`:"";
 function renderMembers(){
@@ -246,15 +283,15 @@ function renderMembers(){
   const rows=filtered().sort((a,b)=>{const x=a[sortK],y=b[sortK];if(x===y)return 0;if(x==null||x==="")return 1;if(y==null||y==="")return -1;return (x>y?1:-1)*sortDir;});
   $("#count").textContent=rows.length.toLocaleString()+" of "+M.length.toLocaleString()+" members";
   const CAP=1500;
-  $("#mTable tbody").innerHTML=rows.slice(0,CAP).map(m=>`<tr><td>${m.url?`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>`:esc(m.name)}${m.role!=="MEMBER"?` <span class="badge">${esc(m.role)}</span>`:""}</td><td>${esc(m.loc)}</td><td class="d">${iso(m.joined)}</td><td class="d">${iso(m.visit)}</td><td class="num">${m.yes}</td><td class="num">${m.attendedExp}</td><td class="num">${m.recent}</td><td class="d">${iso(m.lastRsvp)}</td><td>${clamp(m.yrs)}</td><td>${clamp(m.cdmp)}</td><td>${clamp(m.ka)}</td><td>${m.li?`<a href="${esc(m.li)}" target="_blank" rel="noopener">profile</a>`:""}</td><td>${m.opted?`<span class="badge" style="color:var(--ok);background:#eaf6ef;border-color:#bfe3cd" title="${esc("Opted in "+m.optedAt)}">Opted in</span>`:""}</td></tr>`).join("");
+  $("#mTable tbody").innerHTML=rows.slice(0,CAP).map(m=>`<tr><td>${m.url?`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>`:esc(m.name)}${m.role!=="MEMBER"?` <span class="badge">${esc(m.role)}</span>`:""}</td><td>${esc(m.loc)}</td><td class="d">${iso(m.joined)}</td><td class="d">${iso(m.visit)}</td><td class="num" title="${m.att?esc("Teams "+m.attTeams+", LinkedIn thank-you "+m.attLi):""}">${m.att||""}</td><td class="d">${iso(m.lastAtt)}</td><td class="num">${m.yes}</td><td class="num">${m.attendedExp}</td><td class="num">${m.recent}</td><td class="d">${iso(m.lastRsvp)}</td><td>${clamp(m.yrs)}</td><td>${clamp(m.cdmp)}</td><td>${clamp(m.ka)}</td><td>${m.li?`<a href="${esc(m.li)}" target="_blank" rel="noopener">profile</a>`:""}</td><td>${m.opted?`<span class="badge" style="color:var(--ok);background:#eaf6ef;border-color:#bfe3cd" title="${esc("Opted in "+m.optedAt)}">Opted in</span>`:""}</td></tr>`).join("");
   $("#capNote").textContent=rows.length>CAP?"Showing the first "+CAP.toLocaleString()+" rows. Narrow the filters, or export the segment for all "+rows.length.toLocaleString()+".":"";
 }
-["#fQ","#fLoc","#fJFrom","#fJTo","#fVBefore","#fRsvp","#fEvent","#fAns","#fCdmp","#fLi","#fOpt"].forEach(id=>{$(id).addEventListener("input",renderMembers);});
+["#fAtt","#fAttSince","#fQ","#fLoc","#fJFrom","#fJTo","#fVBefore","#fRsvp","#fEvent","#fAns","#fCdmp","#fLi","#fOpt"].forEach(id=>{$(id).addEventListener("input",renderMembers);});
 $("#clearF").onclick=()=>{document.querySelectorAll(".filters input,.filters select").forEach(e=>e.value="");renderMembers();};
 const csvCell=v=>{const s=String(v==null?"":v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
 $("#exportSeg").onclick=()=>{const rows=filtered();if(!rows.length)return;
-  const h=["Name","Member ID","Location","Joined","Last visit","Yes RSVPs (all time)","Attended (Meetup)","Last RSVP","Profile URL","LinkedIn URL","Years experience","CDMP","Knowledge area","Paid-up DAMA SA","Opted in to email"];
-  const out=[h.join(",")].concat(rows.map(m=>[m.name,m.id,m.loc,iso(m.joined),iso(m.visit),m.yes,m.attendedExp,iso(m.lastRsvp),m.url,m.li,m.yrs,m.cdmp,m.ka,m.paid,m.opted?"yes":""].map(csvCell).join(",")));
+  const h=["Name","Member ID","Location","Joined","Last visit","Attended (confirmed)","Last attended","Yes RSVPs (all time)","Attended (Meetup)","Last RSVP","Profile URL","LinkedIn URL","Years experience","CDMP","Knowledge area","Paid-up DAMA SA","Opted in to email"];
+  const out=[h.join(",")].concat(rows.map(m=>[m.name,m.id,m.loc,iso(m.joined),iso(m.visit),m.att,iso(m.lastAtt),m.yes,m.attendedExp,iso(m.lastRsvp),m.url,m.li,m.yrs,m.cdmp,m.ka,m.paid,m.opted?"yes":""].map(csvCell).join(",")));
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\uFEFF"+out.join("\r\n")],{type:"text/csv"}));a.download="meetup-segment-"+new Date().toISOString().slice(0,10)+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);};
 $("#copyLinks").onclick=async()=>{const t=filtered().map(m=>m.url).filter(Boolean).join("\n");try{await navigator.clipboard.writeText(t);$("#copyLinks").textContent="Copied "+t.split("\n").length;}catch{$("#copyLinks").textContent="Copy failed";}setTimeout(()=>$("#copyLinks").textContent="Copy profile links",2500);};
 
@@ -265,8 +302,55 @@ function renderEvents(){
   $("#eTable tbody").querySelectorAll("button[data-ev]").forEach(b=>b.onclick=()=>{document.querySelectorAll(".filters input,.filters select").forEach(e=>e.value="");$("#fEvent").value=b.dataset.ev;show("members");renderMembers();});
 }
 
+/* ---------- attendance sources ---------- */
+function renderSessions(){
+  $("#sessNote").textContent=SESS.length?SESS.length+" attended sessions found. Each LinkedIn thank-you comment is tied to the Meetup event whose Yes list holds most of its names (event up to 60 days before the comment); where none clearly fits, the session still counts, without a Meetup event.":"No attendance sources loaded.";
+  $("#sTable thead").innerHTML="<tr><th>Event date</th><th>Source</th><th>Meetup event</th><th class='num'>Names</th><th class='num'>Matched</th><th>How it was linked</th><th>Counted</th><th>Post / file</th></tr>";
+  $("#sTable tbody").innerHTML=[...SESS].reverse().map(s=>`<tr><td class="d">${esc(s.date)}</td><td>${s.source==="teams"?"Teams report":"LinkedIn thank-you"}<div class="src">${esc(s.posted)}</div></td><td>${esc(s.event)||'<span class="note">not on Meetup / not linked</span>'}</td><td class="num">${esc(s.names)}</td><td class="num">${esc(s.matched)}</td><td>${esc(s.linked_by)}</td><td>${esc(s.counted)}</td><td>${/^https:\/\/www\.linkedin\.com\//.test(s.link)?`<a href="${esc(s.link)}" target="_blank" rel="noopener">post</a>`:esc(s.link)}</td></tr>`).join("");
+}
+
+/* ---------- review ---------- */
+function renderReview(){
+  const f=$("#rvFilter").value,q=$("#rvQ").value.trim().toLowerCase();
+  const open=RV.filter(r=>!DECIDED.has(nkey(r.name)));
+  $("#rvCount").textContent=open.length?"("+open.length.toLocaleString()+")":"";
+  const rows=open.filter(r=>(f==="all"||(f==="amb"?r.reason==="ambiguous":r.reason!=="ambiguous"))&&(!q||r.name.toLowerCase().includes(q))).slice(0,150);
+  $("#rvPending").textContent=PENDING.size?PENDING.size+" not saved":"";
+  $("#rvList").innerHTML=rows.length?rows.map(r=>{const k=nkey(r.name),p=PENDING.get(k),c=(r.candidates||"").split(" ").filter(Boolean);
+    return `<div class="rv"><h4>${esc(r.name)} <span class="src">${esc(r.sessions)} session${r.sessions==="1"?"":"s"}, ${esc(r.first)} to ${esc(r.last)}</span></h4><div class="src">${esc(r.events)}</div>
+    <div class="row">${c.map(id=>{const m=MBYID.get(id);return m?`<button class="btn ${p===id?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="${esc(id)}" title="${esc("Joined "+iso(m.joined)+", last visit "+iso(m.visit)+", "+m.yes+" Yes RSVPs")}">${esc(m.name)} · ${esc(m.loc||"no location")} · joined ${esc(iso(m.joined))}</button>${m.url?` <a class="src" href="${esc(m.url)}" target="_blank" rel="noopener">profile</a>`:""}`:"";}).join(" ")}
+    <button class="btn ${p==="none"?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="none">Not a Meetup member</button>
+    <input placeholder="or member ID" inputmode="numeric" style="width:130px" data-k="${esc(k)}" data-n="${esc(r.name)}" value="${p&&p!=="none"&&!c.includes(p)?esc(p):""}"></div></div>`;}).join(""):'<p class="note">Nothing to review with this filter.</p>';
+  $("#rvList").querySelectorAll("button[data-k]").forEach(b=>b.onclick=()=>{const k=b.dataset.k;if(PENDING.get(k)===b.dataset.id)PENDING.delete(k);else PENDING.set(k,b.dataset.id);NAMEOF.set(k,b.dataset.n);renderReview();});
+  $("#rvList").querySelectorAll("input[data-k]").forEach(i=>i.onchange=()=>{const k=i.dataset.k,v=i.value.trim();if(/^\d+$/.test(v)){PENDING.set(k,v);NAMEOF.set(k,i.dataset.n);}else if(!v)PENDING.delete(k);renderReview();});
+}
+const NAMEOF=new Map();
+["#rvFilter","#rvQ"].forEach(id=>$(id).addEventListener("input",renderReview));
+const b64=t=>{const u=new TextEncoder().encode(t);let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s);};
+$("#rvSave").onclick=async()=>{
+  if(!PENDING.size){$("#rvMsg").textContent="No decisions to save.";return;}
+  if(!ghTok()){$("#rvMsg").textContent="Connect to the private repo first.";return;}
+  const c=cfg(),path=(c.dir.replace(/\/+$/,"")+"/review_decisions.csv").split("/").map(encodeURIComponent).join("/");
+  const u="https://api.github.com/repos/"+encodeURIComponent(c.owner)+"/"+encodeURIComponent(c.repo)+"/contents/"+path;
+  const H={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Authorization":"Bearer "+ghTok()};
+  $("#rvMsg").textContent="Saving…";
+  try{
+    let sha=null,cur="name,member_id,decided_at\n";
+    const g=await fetch(u+"?ref="+encodeURIComponent(c.branch),{headers:H,cache:"no-store"});
+    if(g.ok){const j=await g.json();sha=j.sha;cur=new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));}
+    else if(g.status!==404)throw new Error("GitHub "+g.status+" reading review_decisions.csv");
+    const keep=parseCSV(cur).filter(r=>!PENDING.has(nkey(r.name)));const now=new Date().toISOString();
+    const rows=keep.map(r=>[r.name,r.member_id,r.decided_at]).concat([...PENDING].map(([k,id])=>[NAMEOF.get(k)||k,id,now]));
+    const text="name,member_id,decided_at\n"+rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
+    const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:"Meetup attendance review: "+PENDING.size+" decision(s)",content:b64(text),branch:c.branch,...(sha?{sha}:{})})});
+    if(!p.ok)throw new Error("GitHub "+p.status+" saving"+(p.status===403||p.status===404?" (token needs Contents: write)":p.status===409?" (changed meanwhile, try again)":""));
+    PENDING.forEach((id,k)=>DECIDED.set(k,{name:NAMEOF.get(k)||k,member_id:id}));const n=PENDING.size;PENDING.clear();
+    $("#rvMsg").textContent="Saved "+n+" decision(s) at "+new Date().toLocaleTimeString()+". The rebuild in the private repo applies them; reload in a few minutes to see updated counts.";renderReview();
+  }catch(e){$("#rvMsg").textContent=e.message;}
+};
+
 /* ---------- tabs ---------- */
-function show(t){document.querySelectorAll("nav#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["overview","members","events"].forEach(x=>$("#t-"+x).classList.toggle("hidden",x!==t));}
+function show(t){document.querySelectorAll("nav#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["overview","members","events","sessions","review"].forEach(x=>$("#t-"+x).classList.toggle("hidden",x!==t));}
 document.querySelectorAll("nav#tabs button").forEach(b=>b.onclick=()=>show(b.dataset.t));
 renderOverview();loadRepo();
 </script>

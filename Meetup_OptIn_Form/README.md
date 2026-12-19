@@ -1,6 +1,6 @@
 # Meetup opt-in Google Form
 
-Version 1.2.0 · 2026-12-19 05:30 UTC
+Version 1.3.0 · 2026-12-19 08:40 UTC
 
 `create-optin-form.gs` is a one-time Google Apps Script that builds two Google Forms for
 DAMA South Africa, both writing to one private Google Sheet (separate tabs):
@@ -52,3 +52,17 @@ Copy addresses from the `Clean send list` tab. Anyone who replied "unsubscribe" 
 must be added to the unsubscribe form (or its tab) first, so the formula drops them too.
 
 No member data lives in this repository.
+
+
+## Change the Meetup field to a profile link (update-form.gs, decision 9A)
+
+Run `update-form.gs` once in the same way (function `updateMeetupField`). It renames question 5 to
+"Meetup profile link", keeps it optional, and only accepts answers that look like a Meetup profile link. That gives the
+opt-in sync an exact member ID. Existing responses are not changed.
+
+## Automatic matching and welcome email
+
+An hourly GitHub Action in the private repo (modelware_app_storage, `Meetup_OptIn_Sync/`) links each opt-in to
+its Meetup member, keeps a "Needs review" tab in the response sheet, and sends the welcome email once it is switched on.
+Setup steps are in that folder's README. The welcome wording is section 4 of
+`Claude outputs/Meetup_OptIn_Wording_2026-12-18.md`.

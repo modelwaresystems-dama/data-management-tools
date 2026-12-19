@@ -7,7 +7,7 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style><title>Modelware AI Evaluation Control Plane</title><meta name="generator" content="Modelware Spine"></head><body><title>Modelware AI Evaluation Control Plane</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="version" content="1.3.1">
+<meta name="version" content="1.3.2">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
 <style>
@@ -226,6 +226,15 @@ textarea.data{width:100%;min-height:120px;background:var(--sunk);color:var(--fg)
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
+/* v1.3.2 (19 Dec 2026, register 18bea15f E2): lens names follow the AI Evaluation Framework v2. Workbooks with the old
+   names still load: each name maps to its code, and the code to the v2 name shown on screen. */
+var LENS_V2=[['BQ','Business & Value'],['DEQ','Decision & Control'],['DAQ','Data & Semantic'],['SEA','System & Engineering'],['RGQ','Evidence & Accountability']];
+var LENS_ALIAS={'business quality':'BQ','business & value':'BQ','business & value assurance':'BQ','decision quality':'DEQ','decision & control':'DEQ','decision & human-control assurance':'DEQ',
+  'data quality':'DAQ','data & semantic':'DAQ','information, data & semantic assurance':'DAQ','system & engineering assurance':'SEA','system & engineering':'SEA',
+  'records & governance quality':'RGQ','records quality':'RGQ','evidence & accountability':'RGQ','evidence & accountability assurance':'RGQ'};
+function lensCode(n){var k=String(n||'').trim().toLowerCase();return LENS_ALIAS[k]||(/^(BQ|DEQ|DAQ|SEA|RGQ)$/i.test(k)?k.toUpperCase():k);}
+function lensName(n){var c=lensCode(n);for(var i=0;i<LENS_V2.length;i++)if(LENS_V2[i][0]===c)return LENS_V2[i][1];return String(n||'');}
+
 "use strict";
 var DATA = {"canvas":{"headers":[],"keys":[],"rows":[]},"contract":{"headers":[],"keys":[],"rows":[]},"req":{"headers":[],"keys":[],"rows":[]},"spec":{"headers":[],"keys":[],"rows":[]},"run":{"headers":[],"keys":[],"rows":[]},"controls":{"headers":[],"keys":[],"rows":[]},"raci":{"headers":[],"keys":[],"rows":[]},"evidence":{"headers":[],"keys":[],"rows":[]},"audit":{"headers":[],"keys":[],"rows":[]},"cddq":{"headers":[],"keys":[],"rows":[]},"drift":{"headers":[],"keys":[],"rows":[]},"gating":{"headers":[],"keys":[],"rows":[]},"balance":{"headers":[],"keys":[],"rows":[]},"sunset":{"headers":[],"keys":[],"rows":[]},"wakamoso":{"headers":[],"keys":[],"rows":[]},"_meta":{"source":"","dashboardRecordedPassRate":null,"dashboardRecordedPassCount":null,"lineageCert":""}};
 
@@ -407,11 +416,11 @@ function viewDashboard(){
     kpi('CDDQ breakers fired',fired,'data products halted',fired?'bad':'good')+
   '</div>';
   // lens summary (recomputed)
-  var lenses=['Business Quality','Decision Quality','Data Quality','System & Engineering Assurance','Records & Governance Quality'];
+  var lenses=LENS_V2.map(function(x){return x[1];});
   html+='<h3 class="sub"><span class="dot"></span>Assurance lens verification (recomputed)</h3><div class="tablewrap"><table class="grid"><thead><tr>'+
     '<th>Assurance lens</th><th>Tests</th><th>Computed pass</th><th>Computed fail</th><th>Recorded pass</th><th>Discrepancies</th></tr></thead><tbody>';
   lenses.forEach(function(L){
-    var lr=rs.filter(function(r){return r.Assurance_Lens===L;});
+    var lr=rs.filter(function(r){return lensCode(r.Assurance_Lens)===lensCode(L);});
     var p=lr.filter(function(r){return recompute(r.Observed_Metric_Value,r.Operating_Threshold)==='PASS';}).length;
     var rp=lr.filter(function(r){return String(r.Recorded_Status).toUpperCase()==='PASS';}).length;
     var dd=lr.filter(function(r){return recompute(r.Observed_Metric_Value,r.Operating_Threshold)!==String(r.Recorded_Status).toUpperCase();}).length;
@@ -424,12 +433,12 @@ function viewDashboard(){
   var diverge=[];
   rows('cddq').filter(function(r){return String(r.Execution_Status).toUpperCase().indexOf('FIRED')>-1;}).forEach(function(r){
     var u=dp2uc[r.Data_Product_ID];
-    var daq=rs.filter(function(x){return x.AI_Use_Case_ID===u&&x.Assurance_Lens==='Data Quality';})[0];
+    var daq=rs.filter(function(x){return x.AI_Use_Case_ID===u&&lensCode(x.Assurance_Lens)==='DAQ';})[0];
     if(daq&&recompute(daq.Observed_Metric_Value,daq.Operating_Threshold)==='PASS')diverge.push({dp:r.Data_Product_ID,u:u,obs:daq.Observed_Metric_Value,cddq:r.Observed_Pass_Rate});
   });
   if(diverge.length){
     html+='<div class="banner info"><span class="bi">⚠</span><div><b>Read the two data-quality signals separately — the source sheets disagree.</b> '+
-      'The Data-Quality lens above is a faithful recompute of the run log (21C); the “CDDQ breakers fired” tile comes from the assertion suite (25A). They diverge for '+
+      'The Data &amp; Semantic lens above is a faithful recompute of the run log (21C); the “CDDQ breakers fired” tile comes from the assertion suite (25A). They diverge for '+
       diverge.map(function(d){return '<span class="mono">'+esc(d.dp)+' ('+esc(d.u)+')</span>';}).join(', ')+': the run-log DAQ SLO reads <span class="mono">'+esc(diverge[0].obs)+' → PASS</span>, while the CDDQ suite fired a circuit breaker on the same product (observed '+esc(diverge[0].cddq)+'). '+
       'The Ternary Gate reconciles this by overriding the lens to FAIL; this table deliberately does not, so the raw contradiction stays visible rather than papered over.</div></div>';
   }
@@ -477,7 +486,7 @@ function runRegister(){
     html+='<tr>'+
       '<td><span class="idcell">'+esc(r.Eval_Run_ID)+'</span></td>'+
       '<td class="mono">'+esc(r.AI_Use_Case_ID)+'</td>'+
-      '<td>'+esc(r.Assurance_Lens)+'</td>'+
+      '<td>'+esc(lensName(r.Assurance_Lens))+'</td>'+
       '<td class="mono">'+esc(r.Observed_Metric_Value)+'</td>'+
       '<td class="mono">'+esc(r.Operating_Threshold)+'</td>'+
       '<td>'+statusPill(comp)+'</td>'+
@@ -593,14 +602,13 @@ async function runAudit(){
 /* ---- ternary gate live engine (Ep3) ---- */
 function viewGate(){
   return '<div class="eyebrow">Episode 3 · Live engine · deterministic ternary gatekeeper</div><h2 class="sec">Ternary Release Gate</h2>'+
-  '<p class="lead">For each use case the gate synthesises the five lens results from the run log — overriding Data Quality to FAIL where a CDDQ breaker has fired for the consuming data product — and issues a binding verdict: <b>Full Deploy</b>, <b>Restricted Pilot (100% HITL)</b>, or <b>Hard Rejection</b>. No binary rubber-stamp.</p>'+
+  '<p class="lead">For each use case the gate synthesises the five lens results from the run log — overriding Data &amp; Semantic to FAIL where a CDDQ breaker has fired for the consuming data product — and issues a binding verdict: <b>Full Deploy</b>, <b>Restricted Pilot (100% HITL)</b>, or <b>Hard Rejection</b>. No binary rubber-stamp.</p>'+
   '<div id="gateOut"></div>';
 }
 function gateCompute(){
   var dc=rows('contract'),uc2dp={};dc.forEach(function(r){uc2dp[String(r.Consuming_AI_Use_Case).split(':')[0].trim()]=r.Data_Product_ID;});
   var fired=new Set(rows('cddq').filter(function(r){return String(r.Execution_Status).toUpperCase().indexOf('FIRED')>-1;}).map(function(r){return r.Data_Product_ID;}));
-  var LMAP={'Business Quality':'BQ','Decision Quality':'DEQ','Data Quality':'DAQ','System & Engineering Assurance':'SEA','Records & Governance Quality':'RGQ'};
-  var byUC={};rows('run').forEach(function(r){var u=r.AI_Use_Case_ID;(byUC[u]=byUC[u]||{})[LMAP[r.Assurance_Lens]]=recompute(r.Observed_Metric_Value,r.Operating_Threshold);});
+  var byUC={};rows('run').forEach(function(r){var u=r.AI_Use_Case_ID;(byUC[u]=byUC[u]||{})[lensCode(r.Assurance_Lens)]=recompute(r.Observed_Metric_Value,r.Operating_Threshold);});
   var cv=rows('canvas'),names={};cv.forEach(function(r){names[r.AI_Use_Case_ID]=r.AI_Use_Case_Name;});
   var out=[];
   Object.keys(byUC).sort().forEach(function(u){
@@ -628,7 +636,7 @@ function renderGate(){
       '<div class="verdict '+o.cls+'"><span class="vv">'+esc(o.verdict)+'</span>'+
       '<span class="vs">'+(o.fails.length?('Failing lens: '+o.fails.join(', ')+(o.ovr?' (DAQ * = CDDQ circuit-breaker override)':'')):'All five lenses pass; zero audit discrepancies.')+'</span></div></div>';
   });
-  return '<p class="hint" style="margin-bottom:10px">* Data-Quality lens overridden to FAIL by a fired CDDQ circuit breaker on the consuming data product.</p>'+html;
+  return '<p class="hint" style="margin-bottom:10px">* Data &amp; Semantic (DAQ) lens overridden to FAIL by a fired CDDQ circuit breaker on the consuming data product.</p>'+html;
 }
 
 /* ---- drift live engine (Ep4) ---- */

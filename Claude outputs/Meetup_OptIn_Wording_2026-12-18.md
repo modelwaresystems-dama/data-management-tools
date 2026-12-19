@@ -1,6 +1,6 @@
 # Meetup opt-in wording: join question, Google Form and member message
 
-Version 1.3.0 · Drafted 2026-12-18 · Updated 2026-12-19 05:20 UTC · Group: DAMA South Africa Data Management
+Version 1.4.0 · Drafted 2026-12-18 · Updated 2026-12-19 09:00 UTC · Group: DAMA South Africa Data Management
 
 Decided by Howard on 2026-12-18: members opt in through a **join question** (new joiners) and a **Google Form** linked from a **Contact Members** message (existing members). Howard posts the message and edits the join questions himself; this file holds the wording only.
 
@@ -48,6 +48,41 @@ Notes:
 >
 > Kind regards,
 > Howard
+
+## 4. Welcome email (sent automatically by the opt-in sync, once approved)
+
+Status: **DRAFT, not approved.** Nothing gets sent until Howard sets the script property `WELCOME_ENABLED` to `true` in the opt-in sync Apps Script (see `Meetup_OptIn_Form/README.md`, "Opt-in sync"). Setting it is the approval. The sync reads the subject and body between the markers below, so keep the markers, the `Subject:` line and the ```text fence. `{first_name}` and `{unsubscribe_link}` are filled in for each person.
+
+Sender (decision 12A, 2026-12-19, replacing 5B): **president@dama.org.za**, sent through howarddiesel@gmail.com as a Gmail "Send mail as" address, shown as "DAMA South Africa". This keeps the consent text true. It goes only to people who opt in after go-live (decision 10A), and it is sent the moment they submit the form (decision 11A).
+
+<!-- welcome-email:start -->
+Subject: Welcome to the DAMA South Africa email list
+
+```text
+Hi {first_name},
+
+Thank you for joining the DAMA South Africa email list. You'll now hear from us
+by email about upcoming events, DAMA SA news and data management resources, as
+well as on Meetup.
+
+A few things to know:
+- We email about once or twice a month, usually ahead of an event.
+- Our events stay on Meetup: https://www.meetup.com/dama-sa-data-management-meetup/
+- Questions or ideas for a session? Just reply to this email.
+
+We're glad to have you with us.
+
+Kind regards,
+Howard Diesel
+President, DAMA South Africa
+
+--
+You are receiving this because you signed up for DAMA South Africa email updates.
+To unsubscribe, use this form: {unsubscribe_link}
+or reply "unsubscribe" to this email.
+DAMA South Africa · president@dama.org.za
+```
+<!-- welcome-email:end -->
 
 ## Decisions
 

@@ -1,6 +1,6 @@
 # Meetup opt-in wording: join question, Google Form and member message
 
-Version 1.4.0 · Drafted 2026-12-18 · Updated 2026-12-19 08:40 UTC · Group: DAMA South Africa Data Management
+Version 1.4.0 · Drafted 2026-12-18 · Updated 2026-12-19 09:00 UTC · Group: DAMA South Africa Data Management
 
 Decided by Howard on 2026-12-18: members opt in through a **join question** (new joiners) and a **Google Form** linked from a **Contact Members** message (existing members). Howard posts the message and edits the join questions himself; this file holds the wording only.
 
@@ -51,9 +51,9 @@ Notes:
 
 ## 4. Welcome email (sent automatically by the opt-in sync, once approved)
 
-Status: **DRAFT, not approved.** Nothing gets sent until Howard sets `WELCOME_ENABLED=true` in modelware_app_storage (see `Meetup_OptIn_Sync/README.md`). Setting it is the approval. The sync reads the subject and body between the markers below, so keep the markers, the `Subject:` line and the ```text fence. `{first_name}` and `{unsubscribe_link}` are filled in for each person.
+Status: **DRAFT, not approved.** Nothing gets sent until Howard sets the script property `WELCOME_ENABLED` to `true` in the opt-in sync Apps Script (see `Meetup_OptIn_Form/README.md`, "Opt-in sync"). Setting it is the approval. The sync reads the subject and body between the markers below, so keep the markers, the `Subject:` line and the ```text fence. `{first_name}` and `{unsubscribe_link}` are filled in for each person.
 
-Sender (decision 5B, 2026-12-19): howarddiesel@gmail.com, shown as "DAMA South Africa", with Reply-To president@dama.org.za. It goes only to people who opt in after go-live (decision 10A).
+Sender (decision 12A, 2026-12-19, replacing 5B): **president@dama.org.za**, sent through howarddiesel@gmail.com as a Gmail "Send mail as" address, shown as "DAMA South Africa". This keeps the consent text true. It goes only to people who opt in after go-live (decision 10A), and it is sent the moment they submit the form (decision 11A).
 
 <!-- welcome-email:start -->
 Subject: Welcome to the DAMA South Africa email list

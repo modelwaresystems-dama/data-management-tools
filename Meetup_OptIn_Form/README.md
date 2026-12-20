@@ -72,6 +72,8 @@ opt-in sync an exact member ID. Existing responses are not changed.
 
 Email addresses never leave Google. If a run fails, it emails you the error.
 
+Since v1.1.0 (20 Dec 2026) it also counts people who tick the optional email-list box on the webinar certificate claim form (`Webinar_Certificates/`) as opt-ins.
+
 ### Setup (about 15 minutes, once)
 
 1. **GitHub token.** Open https://github.com/settings/personal-access-tokens/new and create a fine-grained token with access to the **modelware_app_storage** repository only, with **Contents: Read and write**. Give it an expiry you'll remember, and copy it.

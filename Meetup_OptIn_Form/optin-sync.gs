@@ -1,7 +1,7 @@
 /**
  * DAMA South Africa: opt-in sync (runs inside Google, on every form submission)
  *
- * Version 1.0.0 · 2026-12-19 10:45 SAST
+ * Version 1.1.0 · 2026-12-20 13:30 SAST (1.1.0: also reads opt-ins ticked on the certificate claim form)
  * Decisions: register "Link opt-ins to Meetup members" 1B 3B 4B 6A 8B 9A 10A 11A 12A.
  *
  * Every time someone submits the opt-in OR the unsubscribe form, this script:
@@ -20,10 +20,10 @@
  * Setup: see Meetup_OptIn_Form/README.md, section "Opt-in sync". Secrets live in
  * Project Settings → Script properties, never in this file.
  */
-var SYNC_VERSION = '1.0.0';
+var SYNC_VERSION = '1.1.0';
 var SHEET_ID = '1i59IEHlB3ynS03Cs0dXU1SrpifNrdg1pVuceTPLdYc0';
 var TAB_OPTIN = 'Form responses 1', TAB_UNSUB = 'Form responses 2';
-var TAB_REVIEW = 'Needs review', TAB_LOG = 'Sync log';
+var TAB_REVIEW = 'Needs review', TAB_LOG = 'Sync log', TAB_CLAIMS = 'Certificate claims';
 var REVIEW_HEADER = ['Email address', 'Full name', 'Meetup answer', 'Opted in', 'Why it needs you',
   'Candidates (member ID: location, joined)', 'Member ID (type here)', 'Status'];
 var LOG_HEADER = ['Email address', 'Full name', 'Opted in', 'Member ID', 'How matched', 'Status', 'Welcomed at'];
@@ -130,6 +130,26 @@ function buildSync_(optinRows, unsubRows, reviewRows, logRows, R, fmtDate) {
   });
   return { log: log, review: review, people: people };
 }
+/**
+ * 1.1.0: people who ticked the optional email-list box on the certificate claim form count as
+ * opt-ins. Their claim rows are reshaped to the opt-in tab's columns and appended.
+ */
+function mergeClaimOptins_(optinRows, claimRows) {
+  if (!claimRows || claimRows.length < 2 || !optinRows || !optinRows.length) return optinRows;
+  var oh = optinRows[0], ch = claimRows[0];
+  var iConsent = colIdx_(ch, ['email list']);
+  if (iConsent < 0) return optinRows;
+  var pick = [['timestamp', colIdx_(ch, ['timestamp'])], ['email', colIdx_(ch, ['email address'])],
+    ['full name', colIdx_(ch, ['full name'])], ['meetup', colIdx_(ch, ['meetup'])], ['consent', iConsent]];
+  var extra = [];
+  for (var r = 1; r < claimRows.length; r++) {
+    if (!cellAt_(claimRows[r], iConsent)) continue;
+    var row = oh.map(function () { return ''; });
+    pick.forEach(function (p) { var oi = colIdx_(oh, [p[0]]); if (oi >= 0 && p[1] >= 0) row[oi] = claimRows[r][p[1]]; });
+    extra.push(row);
+  }
+  return optinRows.concat(extra);
+}
 function parseTemplate_(text) {
   var m = /<!--\s*welcome-email:start\s*-->([\s\S]*?)<!--\s*welcome-email:end\s*-->/.exec(text);
   if (!m) throw new Error('Welcome email markers not found in the wording doc');
@@ -171,7 +191,9 @@ function runSync_() {
   var logSh = ss.getSheetByName(TAB_LOG) || ss.insertSheet(TAB_LOG);
   var values = function (sh) { return sh.getLastRow() ? sh.getDataRange().getValues() : []; };
   var R = indexRoster_(Utilities.parseCsv(ghGet_(ROSTER_PATH).text.replace(/^\uFEFF/, '')));
-  var res = buildSync_(values(ss.getSheetByName(TAB_OPTIN)), values(ss.getSheetByName(TAB_UNSUB)),
+  var claimsSh = ss.getSheetByName(TAB_CLAIMS);
+  var optins = mergeClaimOptins_(values(ss.getSheetByName(TAB_OPTIN)), claimsSh ? values(claimsSh) : []);
+  var res = buildSync_(optins, values(ss.getSheetByName(TAB_UNSUB)),
     values(reviewSh).map(function (r) { return r.map(String); }), values(logSh), R, fmt);
 
   var welcomed = sendWelcomes_(res);                 // fills "Welcomed at" in res.log
@@ -246,4 +268,4 @@ function ghPutIfChanged_(path, text) {
   if (r.getResponseCode() >= 300) throw new Error('GitHub ' + r.getResponseCode() + ' writing ' + path + ': ' + r.getContentText().slice(0, 200));
 }
 
-if (typeof module !== 'undefined') module.exports = { norm_: norm_, matchOne_: matchOne_, indexRoster_: indexRoster_, buildSync_: buildSync_, parseTemplate_: parseTemplate_, LINK_RE: LINK_RE };
+if (typeof module !== 'undefined') module.exports = { norm_: norm_, matchOne_: matchOne_, indexRoster_: indexRoster_, buildSync_: buildSync_, mergeClaimOptins_: mergeClaimOptins_, parseTemplate_: parseTemplate_, LINK_RE: LINK_RE };

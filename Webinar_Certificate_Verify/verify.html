@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="version" content="1.0.0">
+<meta name="build-date" content="2026-12-20T13:45+02:00">
+<meta name="mw-asset" content="true">
+<title>Verify a DAMA South Africa certificate</title>
+<style>
+:root{--bg:#f6f7f9;--ink:#1d2433;--muted:#5d6678;--line:#e2e5eb;--a:#c8102e;--ok:#2f8a5b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--a);color:#fff;padding:18px 20px}
+header h1{margin:0;font-size:clamp(22px,4vw,30px);line-height:1.15}
+header p{margin:4px 0 0;opacity:.9;font-size:14px}
+main{max-width:640px;margin:0 auto;padding:24px 18px 48px}
+label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input{flex:1;min-width:220px;font:inherit;font-size:18px;letter-spacing:.04em;padding:10px 12px;border:1px solid var(--line);border-radius:8px;text-transform:uppercase}
+input:focus-visible,button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid var(--a);background:var(--a);color:#fff;cursor:pointer;min-height:44px}
+.res{margin-top:22px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.res.ok{border-left:6px solid var(--ok)}.res.no{border-left:6px solid var(--a)}
+.res h2{margin:0 0 6px;font-size:20px}
+.res dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0 0}.res dt{color:var(--muted)}.res dd{margin:0;font-weight:600}
+.foot{margin-top:28px;font-size:13px;color:var(--muted)}
+.badge{display:inline-block;font-size:12px;border:1px solid rgba(255,255,255,.7);border-radius:999px;padding:1px 9px;margin-left:6px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header><h1>Verify a certificate <span class="badge" id="ver"></span></h1><p>DAMA South Africa webinar certificates of attendance</p></header>
+<main>
+  <form id="f">
+    <label for="id">Certificate ID, as printed on the certificate</label>
+    <div class="row"><input id="id" placeholder="DSA-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"><button type="submit">Check</button></div>
+  </form>
+  <div id="out" aria-live="polite"></div>
+  <p class="foot">The list behind this page holds no readable names: each certificate's details are encrypted with its own ID, so a record can only be read by someone who already holds the certificate. Questions: president@dama.org.za. <span id="stamp"></span></p>
+</main>
+<script>
+{
+const $=s=>document.querySelector(s);
+const m=document.querySelector('meta[name="version"]').content,b=document.querySelector('meta[name="build-date"]').content;
+$("#ver").textContent="v"+m;$("#stamp").textContent="Page v"+m+", built "+b.replace("T"," ")+".";
+const enc=new TextEncoder(),hex=buf=>[...new Uint8Array(buf)].map(x=>x.toString(16).padStart(2,"0")).join("");
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const clean=s=>String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/^DSA/,"");
+const fmt=s=>{const d=new Date(s+"T12:00:00Z");return isNaN(d)?s:d.toLocaleDateString("en-ZA",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});};
+function show(ok,title,rows){const o=$("#out");o.innerHTML="";const d=document.createElement("div");d.className="res "+(ok?"ok":"no");
+  const h=document.createElement("h2");h.textContent=title;d.appendChild(h);
+  if(rows){const dl=document.createElement("dl");rows.forEach(([k,v])=>{const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;dl.append(dt,dd);});d.appendChild(dl);}
+  else{const p=document.createElement("p");p.textContent="No certificate with this ID. Check the ID for typing mistakes, or email president@dama.org.za.";d.appendChild(p);}
+  o.appendChild(d);}
+let LIST=null;
+async function check(raw){
+  const c=clean(raw);if(c.length!==12){show(false,"That doesn't look like a certificate ID");$("#out p").textContent="IDs look like DSA-7K3M-Q9TX-2BFW: twelve letters and digits after DSA.";return;}
+  const id="DSA-"+c.slice(0,4)+"-"+c.slice(4,8)+"-"+c.slice(8);$("#id").value=id;
+  try{
+    if(!LIST){const r=await fetch("certificates.json",{cache:"no-store"});if(!r.ok)throw new Error("list "+r.status);LIST=await r.json();}
+    const h=hex(await crypto.subtle.digest("SHA-256",enc.encode("id|"+id)));
+    const e=(LIST.certs||[]).find(x=>x.h===h);
+    if(!e){show(false,"Not found");return;}
+    const key=await crypto.subtle.importKey("raw",await crypto.subtle.digest("SHA-256",enc.encode("dama-sa-cert|"+id)),"AES-GCM",false,["decrypt"]);
+    const rec=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(e.iv)},key,unb64(e.ct))));
+    show(true,"Genuine certificate",[["Awarded to",rec.n],["Webinar",rec.w],["Date",fmt(rec.d)],["Hours",String(rec.h)],["Issued",fmt(rec.i)],["Issued by","DAMA South Africa"],["Certificate ID",id]]);
+    if(location.hash.slice(1)!==id)history.replaceState(null,"","#"+id);
+  }catch(err){show(false,"Could not check right now");$("#out p").textContent="The certificate list could not be read ("+err.message+"). Try again in a minute.";}
+}
+$("#f").addEventListener("submit",ev=>{ev.preventDefault();check($("#id").value);});
+const start=()=>{const h=decodeURIComponent(location.hash.slice(1));if(h){$("#id").value=h;check(h);}};
+addEventListener("hashchange",start);start();
+}
+</script>
+</body>
+</html>

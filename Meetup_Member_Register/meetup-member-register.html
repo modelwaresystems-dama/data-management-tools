@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.1">
-<meta name="build-date" content="2026-12-20T10:30+02:00">
+<meta name="version" content="1.3.0">
+<meta name="build-date" content="2026-12-20T13:45+02:00">
 <meta name="mw-asset" content="true">
 <title>Meetup Member Register</title>
 <style>
@@ -54,6 +54,10 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
 .rv h4{margin:0 0 4px;font-size:14px}.rv .row{margin-top:6px}
 .rv .btn.on{background:var(--ok);color:#fff;border-color:var(--ok)}
 .src{font-size:11px;color:var(--muted)}
+.pill{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}
+.pill.ok{color:var(--ok);background:#eaf6ef;border-color:#bfe3cd}.pill.rv{color:var(--warn);background:#fff7ed;border-color:#fed7aa}.pill.wt{color:var(--muted);background:#f3f4f6}
+td input.hrs{width:62px}td input.ttl{width:100%;min-width:180px}
+h2.sec{font-size:15px;margin:18px 0 8px}
 </style>
 </head>
 <body>
@@ -76,6 +80,7 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
     <button type="button" data-t="events">Events</button>
     <button type="button" data-t="sessions">Attendance sources</button>
     <button type="button" data-t="review">Review <span id="rvCount"></span></button>
+    <button type="button" data-t="certs">Certificates <span id="ctCount"></span></button>
   </nav>
   <section id="t-overview"></section>
   <section id="t-members" class="hidden">
@@ -123,6 +128,23 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
     </div>
     <div id="rvList"></div>
   </section>
+  <section id="t-certs" class="hidden">
+    <div class="card">
+      <p class="note">Webinar attendance certificates (decisions 20 Dec 2026). People claim on the Google claim form; the claim script checks each claim against confirmed attendance and lists it here <b>without the email</b>. Nothing is sent until you issue or reject it here. Within 15 minutes the script emails the PDF (or a "could not confirm" note) from president@dama.org.za. <b>Meets the rule</b> = Teams 45+ minutes where a Teams report exists, otherwise your LinkedIn thank-you list, and the attendance code where you set one. Issuing also adds the certificate to the public verify page, encrypted so only someone holding the certificate ID can read it; that needs the token to have <b>Contents: write</b> on data-management-tools too.</p>
+      <div class="row"><label class="note">Show<select id="ctFilter"><option value="open">Waiting for you</option><option value="ok">Waiting, meets the rule</option><option value="done">Issued or rejected</option><option value="all">All claims</option></select></label>
+        <span class="spacer"></span><button class="btn" id="ctSelOk" type="button">Select all that meet the rule</button>
+        <button class="btn primary" id="ctIssue" type="button">Issue selected</button><button class="btn" id="ctReject" type="button">Reject selected</button></div>
+      <p class="note" id="ctMsg"></p>
+    </div>
+    <div class="tablewrap"><table id="ctTable"><thead></thead><tbody></tbody></table></div>
+    <h2 class="sec">Attendance codes</h2>
+    <div class="card">
+      <p class="note">Set a code before each webinar and announce it in the second half (decision 3C). Claims for that date need the code. A row here also puts an upcoming webinar on the claim form, and <b>Hours</b> overrides the length printed on its certificates (otherwise the Teams meeting length, rounded down to the half hour, or 1.5). Codes stay in the private repo (session_codes.csv).</p>
+      <div class="row"><input id="cdDate" type="date" aria-label="Webinar date"><input id="cdTitle" placeholder="Webinar title" style="flex:1;min-width:200px"><input id="cdCode" placeholder="Code, e.g. DELTA" style="width:140px"><input id="cdHours" placeholder="Hours" inputmode="decimal" style="width:80px"><button class="btn primary" id="cdSave" type="button">Save code</button></div>
+      <p class="note" id="cdMsg"></p>
+      <div class="tablewrap" style="max-height:30vh"><table id="cdTable"><thead><tr><th>Date</th><th>Webinar</th><th>Code</th><th class="num">Hours</th><th></th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
 </main>
 
 <dialog id="dlg">
@@ -164,6 +186,8 @@ async function loadRepo(){
   try{const [m,a,o,ma,se,rv,meta,dec]=await Promise.all([ghRaw(c,"members.csv"),ghRaw(c,"attendance.csv").catch(()=>""),ghRaw(c,"opted_in_ids.csv").catch(()=>""),
       ghRaw(c,"derived/member_attendance.csv").catch(()=>""),ghRaw(c,"derived/events.csv").catch(()=>""),ghRaw(c,"derived/review.csv").catch(()=>""),
       ghRaw(c,"derived/build_meta.json").catch(()=>""),ghRaw(c,"review_decisions.csv").catch(()=>"")]);
+    const [cl,ce,cs,cc]=await Promise.all(["certificate_claims.csv","webinar_certificates.csv","certificate_sent.csv","session_codes.csv"].map(f=>ghRaw(c,f).catch(()=>"")));
+    CT={claims:cl?parseCSV(cl):[],certs:ce?parseCSV(ce):[],sent:cs?parseCSV(cs):[],codes:cc?parseCSV(cc):[]};
     DER={ma,se,rv,meta,dec};ingest(m,a,o);ghMsg("Loaded "+c.repo+"/"+c.dir+" ("+c.branch+") at "+new Date().toLocaleTimeString());}
   catch(e){ghMsg(e.message);}
 }
@@ -199,7 +223,7 @@ const httpUrl=s=>{const m=/(https?:\/\/[^\s"'<>]+)/i.exec(s||"");return m?m[1]:"
 /* ---------- model ---------- */
 let M=[],EV=[],EVSPAN="",sortK="joined",sortDir=-1;
 const QCOLS={yrs:"Q: How many years of Data management related experience do you have",ka:"Q: What is the DMBoK Knowledge Area most applicable to your current Role",paid:"Q: Are you a current paid-up member of DAMA SA",cdmp:"Q: Are you a Certified Data Management Professional (CDMP) and at what level",li:"Q: Do you have a LinkedIn Profile URL"};
-let OPT=new Map(),DER={ma:"",se:"",rv:"",meta:"",dec:""},SESS=[],RV=[],META=null,DECIDED=new Map(),PENDING=new Map();
+let CT={claims:[],certs:[],sent:[],codes:[]},OPT=new Map(),DER={ma:"",se:"",rv:"",meta:"",dec:""},SESS=[],RV=[],META=null,DECIDED=new Map(),PENDING=new Map();
 const nkey=s=>String(s||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z\s]/g," ").replace(/\s+/g," ").trim();
 function ingest(mText,aText,oText){
   OPT=new Map((oText?parseCSV(oText):[]).map(r=>[r.member_id,r.opted_in_at]));
@@ -228,7 +252,9 @@ function ingest(mText,aText,oText){
   $("#fLoc").innerHTML='<option value="">Any</option>'+[...locs].sort((a,b)=>b[1]-a[1]).map(([l,n])=>`<option value="${esc(l)}">${esc(l||"(blank)")} (${n})</option>`).join("");
   $("#fEvent").innerHTML='<option value="">Any</option>'+EV.map(e=>`<option value="${esc(e.id)}">${esc(iso(e.date))} ${esc(e.title)} (${e.yes})</option>`).join("");
   MBYID=new Map(M.map(m=>[m.id,m]));
-  renderOverview();renderMembers();renderEvents();renderSessions();renderReview();
+  const certBy=new Map();CT.certs.filter(x=>x.status==="issued"&&x.member_id).forEach(x=>certBy.set(x.member_id,(certBy.get(x.member_id)||0)+1));
+  M.forEach(m=>m.certs=certBy.get(m.id)||0);
+  renderOverview();renderMembers();renderEvents();renderSessions();renderReview();renderCerts();
 }
 let MBYID=new Map();
 
@@ -265,7 +291,7 @@ function renderOverview(){
 }
 
 /* ---------- members ---------- */
-const COLS=[["name","Name"],["loc","Location"],["joined","Joined"],["visit","Last visit"],["att","Attended (confirmed)",1],["lastAtt","Last attended"],["yes","Yes RSVPs (all time)",1],["attendedExp","Attended (Meetup)",1],["recent","Yes RSVPs in attendance file",1],["lastRsvp","Last RSVP"],["yrs","Yrs exp"],["cdmp","CDMP"],["ka","Knowledge area"],["li","LinkedIn"],["opted","Email list"]];
+const COLS=[["name","Name"],["loc","Location"],["joined","Joined"],["visit","Last visit"],["att","Attended (confirmed)",1],["lastAtt","Last attended"],["yes","Yes RSVPs (all time)",1],["attendedExp","Attended (Meetup)",1],["recent","Yes RSVPs in attendance file",1],["lastRsvp","Last RSVP"],["yrs","Yrs exp"],["cdmp","CDMP"],["ka","Knowledge area"],["li","LinkedIn"],["opted","Email list"],["certs","Certificates",1]];
 const dv=id=>{const v=$(id).value;return v?new Date(v+"T00:00:00Z"):null;};
 function filtered(){
   const at=$("#fAtt").value,as=dv("#fAttSince");
@@ -283,7 +309,7 @@ function renderMembers(){
   const rows=filtered().sort((a,b)=>{const x=a[sortK],y=b[sortK];if(x===y)return 0;if(x==null||x==="")return 1;if(y==null||y==="")return -1;return (x>y?1:-1)*sortDir;});
   $("#count").textContent=rows.length.toLocaleString()+" of "+M.length.toLocaleString()+" members";
   const CAP=1500;
-  $("#mTable tbody").innerHTML=rows.slice(0,CAP).map(m=>`<tr><td>${m.url?`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>`:esc(m.name)}${m.role!=="MEMBER"?` <span class="badge">${esc(m.role)}</span>`:""}</td><td>${esc(m.loc)}</td><td class="d">${iso(m.joined)}</td><td class="d">${iso(m.visit)}</td><td class="num" title="${m.att?esc("Teams "+m.attTeams+", LinkedIn thank-you "+m.attLi):""}">${m.att||""}</td><td class="d">${iso(m.lastAtt)}</td><td class="num">${m.yes}</td><td class="num">${m.attendedExp}</td><td class="num">${m.recent}</td><td class="d">${iso(m.lastRsvp)}</td><td>${clamp(m.yrs)}</td><td>${clamp(m.cdmp)}</td><td>${clamp(m.ka)}</td><td>${m.li?`<a href="${esc(m.li)}" target="_blank" rel="noopener">profile</a>`:""}</td><td>${m.opted?`<span class="badge" style="color:var(--ok);background:#eaf6ef;border-color:#bfe3cd" title="${esc("Opted in "+m.optedAt)}">Opted in</span>`:""}</td></tr>`).join("");
+  $("#mTable tbody").innerHTML=rows.slice(0,CAP).map(m=>`<tr><td>${m.url?`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>`:esc(m.name)}${m.role!=="MEMBER"?` <span class="badge">${esc(m.role)}</span>`:""}</td><td>${esc(m.loc)}</td><td class="d">${iso(m.joined)}</td><td class="d">${iso(m.visit)}</td><td class="num" title="${m.att?esc("Teams "+m.attTeams+", LinkedIn thank-you "+m.attLi):""}">${m.att||""}</td><td class="d">${iso(m.lastAtt)}</td><td class="num">${m.yes}</td><td class="num">${m.attendedExp}</td><td class="num">${m.recent}</td><td class="d">${iso(m.lastRsvp)}</td><td>${clamp(m.yrs)}</td><td>${clamp(m.cdmp)}</td><td>${clamp(m.ka)}</td><td>${m.li?`<a href="${esc(m.li)}" target="_blank" rel="noopener">profile</a>`:""}</td><td>${m.opted?`<span class="badge" style="color:var(--ok);background:#eaf6ef;border-color:#bfe3cd" title="${esc("Opted in "+m.optedAt)}">Opted in</span>`:""}</td><td class="num">${m.certs||""}</td></tr>`).join("");
   $("#capNote").textContent=rows.length>CAP?"Showing the first "+CAP.toLocaleString()+" rows. Narrow the filters, or export the segment for all "+rows.length.toLocaleString()+".":"";
 }
 ["#fAtt","#fAttSince","#fQ","#fLoc","#fJFrom","#fJTo","#fVBefore","#fRsvp","#fEvent","#fAns","#fCdmp","#fLi","#fOpt"].forEach(id=>{$(id).addEventListener("input",renderMembers);});
@@ -354,8 +380,105 @@ $("#rvSave").onclick=async()=>{
   }catch(e){$("#rvMsg").textContent=e.message;}
 };
 
+/* ---------- certificates (1.3.0) ---------- */
+const VERIFY={owner:"modelwaresystems-dama",repo:"data-management-tools",branch:"main",path:"Webinar_Certificate_Verify/certificates.json"};
+const CT_SEL=new Set(),CT_EDIT=new Map();
+const fromB64=t=>new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));
+/* read-modify-write one file through the GitHub contents API, retrying when another commit lands first */
+async function ghUpdate(o,mutate,msg){
+  const u="https://api.github.com/repos/"+encodeURIComponent(o.owner)+"/"+encodeURIComponent(o.repo)+"/contents/"+o.path.split("/").map(encodeURIComponent).join("/");
+  const H={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Authorization":"Bearer "+ghTok()};
+  for(let attempt=1;;attempt++){
+    let sha=null,cur="";const g=await fetch(u+"?ref="+encodeURIComponent(o.branch),{headers:H,cache:"no-store"});
+    if(g.ok){const j=await g.json();sha=j.sha;cur=fromB64(j.content);}else if(g.status!==404)throw new Error("GitHub "+g.status+" reading "+o.repo+"/"+o.path+(g.status===403?" (token has no access to "+o.repo+")":""));
+    const text=mutate(cur);if(text===cur)return;
+    const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:msg,content:b64(text),branch:o.branch,...(sha?{sha}:{})})});
+    if(p.ok)return;
+    if((p.status===409||p.status===422)&&attempt<5){await new Promise(r=>setTimeout(r,1500*attempt));continue;}
+    throw new Error("GitHub "+p.status+" saving "+o.repo+"/"+o.path+(p.status===403||p.status===404?" (token needs Contents: write on "+o.repo+")":""));
+  }
+}
+const privFile=f=>{const c=cfg();return{owner:c.owner,repo:c.repo,branch:c.branch,path:c.dir.replace(/\/+$/,"")+"/"+f};};
+const CERT_H=["cert_id","claim_id","name","member_id","webinar_date","webinar_title","hours","status","evidence","decided_at"];
+const toCSV=(h,rows)=>h.join(",")+"\n"+rows.map(r=>h.map(k=>csvCell(r[k])).join(",")).join("\n")+(rows.length?"\n":"");
+function newCertId(){const A="23456789ABCDEFGHJKMNPQRSTUVWXYZ",b=crypto.getRandomValues(new Uint32Array(12));let s="";b.forEach(x=>s+=A[x%A.length]);return"DSA-"+s.slice(0,4)+"-"+s.slice(4,8)+"-"+s.slice(8);}
+const hex=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+const bytesB64=u=>{let s="";new Uint8Array(u).forEach(b=>s+=String.fromCharCode(b));return btoa(s);};
+/* verify entry: h = SHA-256("id|"+ID); record AES-GCM encrypted with key SHA-256("dama-sa-cert|"+ID), so the public file reveals nothing without the ID */
+async function verifyEntry(c){
+  const enc=new TextEncoder(),h=hex(await crypto.subtle.digest("SHA-256",enc.encode("id|"+c.cert_id)));
+  const key=await crypto.subtle.importKey("raw",await crypto.subtle.digest("SHA-256",enc.encode("dama-sa-cert|"+c.cert_id)),"AES-GCM",false,["encrypt"]);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(JSON.stringify({n:c.name,w:c.webinar_title,d:c.webinar_date,h:+c.hours,i:c.decided_at.slice(0,10)})));
+  return{h,iv:bytesB64(iv),ct:bytesB64(ct)};
+}
+async function publishVerify(issued){
+  const entries=await Promise.all(issued.map(verifyEntry));
+  await ghUpdate(VERIFY,cur=>{let j={updated:"",certs:[]};try{if(cur)j=JSON.parse(cur);}catch{}
+    const have=new Set(j.certs.map(e=>e.h)),add=entries.filter(e=>!have.has(e.h));if(!add.length)return cur;
+    j.certs=j.certs.concat(add);j.updated=new Date().toISOString();return JSON.stringify(j,null,0).replace(/\},\{/g,"},\n{")+"\n";},
+    "Webinar certificates: "+issued.length+" added to the verify list");
+}
+function ctState(cl){const d=CT.certs.find(x=>x.claim_id===cl.claim_id),s=CT.sent.find(x=>x.claim_id===cl.claim_id);return{d,s};}
+function renderCerts(){
+  const f=$("#ctFilter").value;
+  const rows=[...CT.claims].reverse().filter(cl=>{const{d}=ctState(cl);return f==="all"||(f==="done"?!!d:!d&&(f==="open"||cl.status==="matched"));});
+  const open=CT.claims.filter(cl=>!ctState(cl).d).length;$("#ctCount").textContent=open?"("+open+")":"";
+  $("#ctTable thead").innerHTML="<tr><th></th><th>Submitted</th><th>Name</th><th>Webinar</th><th>Check</th><th>Member</th><th class='num'>Hours</th><th>Status</th></tr>";
+  const pill=st=>st==="matched"?'<span class="pill ok">meets the rule</span>':st==="waiting"?'<span class="pill wt">no attendance data yet</span>':'<span class="pill rv">needs you</span>';
+  $("#ctTable tbody").innerHTML=rows.length?rows.map(cl=>{const{d,s}=ctState(cl),e=CT_EDIT.get(cl.claim_id)||{},m=MBYID.get(cl.member_id);
+    const status=d?(d.status==="issued"?"Issued "+esc(d.cert_id):"Rejected")+(s?'<div class="src">emailed '+esc(s.sent_at)+'</div>':'<div class="src">email goes out within 15 min</div>'):"";
+    return `<tr><td>${d?"":`<input type="checkbox" data-c="${esc(cl.claim_id)}" ${CT_SEL.has(cl.claim_id)?"checked":""} aria-label="Select claim">`}</td><td class="d">${esc(cl.submitted_at)}</td>
+    <td>${esc(cl.name)}${cl.meetup?`<div class="src">${esc(cl.meetup)}</div>`:""}</td>
+    <td>${d?esc(d.webinar_title):`<input class="ttl" data-t="${esc(cl.claim_id)}" value="${esc(e.title!=null?e.title:cl.webinar_title)}" aria-label="Title on the certificate">`}<div class="src">${esc(cl.webinar_date)}</div></td>
+    <td>${pill(cl.status)}<div class="src">${esc(cl.evidence)}</div></td>
+    <td>${m?(m.url?`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a>`:esc(m.name))+`<div class="src">attended ${m.att}</div>`:'<span class="note">not linked</span>'}</td>
+    <td class="num">${d?esc(d.hours):`<input class="hrs" data-h="${esc(cl.claim_id)}" inputmode="decimal" value="${esc(e.hours!=null?e.hours:cl.hours)}" aria-label="Hours">`}</td><td>${status}</td></tr>`;}).join(""):'<tr><td colspan="8">No claims'+(CT.claims.length?" with this filter":" yet")+'.</td></tr>';
+  $("#ctTable tbody").querySelectorAll("input[data-c]").forEach(i=>i.onchange=()=>{i.checked?CT_SEL.add(i.dataset.c):CT_SEL.delete(i.dataset.c);});
+  $("#ctTable tbody").querySelectorAll("input[data-t]").forEach(i=>i.oninput=()=>{const e=CT_EDIT.get(i.dataset.t)||{};e.title=i.value;CT_EDIT.set(i.dataset.t,e);});
+  $("#ctTable tbody").querySelectorAll("input[data-h]").forEach(i=>i.oninput=()=>{const e=CT_EDIT.get(i.dataset.h)||{};e.hours=i.value;CT_EDIT.set(i.dataset.h,e);});
+  $("#cdTable tbody").innerHTML=CT.codes.length?[...CT.codes].sort((a,b)=>a.date<b.date?1:-1).map(c=>`<tr><td class="d">${esc(c.date)}</td><td>${esc(c.title)}</td><td>${esc(c.code)}</td><td class="num">${esc(c.hours)}</td><td><button class="btn" type="button" data-del="${esc(c.date)}">Remove</button></td></tr>`).join(""):'<tr><td colspan="5" class="note">No codes yet.</td></tr>';
+  $("#cdTable tbody").querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>saveCodes(rows=>rows.filter(r=>r.date!==b.dataset.del),"Removed the code for "+b.dataset.del));
+}
+$("#ctFilter").addEventListener("input",renderCerts);
+$("#ctSelOk").onclick=()=>{CT.claims.forEach(cl=>{if(cl.status==="matched"&&!ctState(cl).d)CT_SEL.add(cl.claim_id);});renderCerts();};
+async function decide(status){
+  const pick=CT.claims.filter(cl=>CT_SEL.has(cl.claim_id)&&!ctState(cl).d);
+  if(!pick.length){$("#ctMsg").textContent="Tick at least one claim first.";return;}
+  if(!ghTok()){$("#ctMsg").textContent="Connect to the private repo first.";return;}
+  const now=new Date().toISOString(),bad=[];
+  const rows=pick.map(cl=>{const e=CT_EDIT.get(cl.claim_id)||{},h=+String(e.hours!=null?e.hours:cl.hours).replace(",",".");
+    if(status==="issued"&&!(h>0&&h<=12))bad.push(cl.name);
+    return{cert_id:status==="issued"?newCertId():"",claim_id:cl.claim_id,name:cl.name,member_id:cl.member_id,webinar_date:cl.webinar_date,
+      webinar_title:(e.title!=null?e.title:cl.webinar_title).trim(),hours:status==="issued"?h:"",status,evidence:cl.evidence,decided_at:now};});
+  if(bad.length){$("#ctMsg").textContent="Hours must be a number between 0.5 and 12 for: "+bad.join(", ");return;}
+  $("#ctMsg").textContent="Saving "+rows.length+"…";
+  try{
+    await ghUpdate(privFile("webinar_certificates.csv"),cur=>{const have=cur?parseCSV(cur):[],ids=new Set(have.map(r=>r.claim_id));
+      return toCSV(CERT_H,have.concat(rows.filter(r=>!ids.has(r.claim_id))));},"Webinar certificates: "+rows.length+" "+status);
+    CT.certs=CT.certs.concat(rows);rows.forEach(r=>CT_SEL.delete(r.claim_id));
+    let note="";
+    if(status==="issued"){try{await publishVerify(CT.certs.filter(r=>r.status==="issued"));}catch(e){note=" The verify page was not updated: "+e.message+". Issue again later (or press Issue with nothing new) once the token can write to data-management-tools; certificates still go out.";}}
+    $("#ctMsg").textContent=(status==="issued"?"Issued ":"Rejected ")+rows.length+" at "+new Date().toLocaleTimeString()+". The claim script emails them within 15 minutes."+note;
+    M.forEach(m=>m.certs=CT.certs.filter(x=>x.status==="issued"&&x.member_id===m.id).length);renderCerts();renderMembers();
+  }catch(e){$("#ctMsg").textContent=e.message;}
+}
+$("#ctIssue").onclick=()=>decide("issued");
+$("#ctReject").onclick=()=>decide("rejected");
+async function saveCodes(fn,okMsg){
+  if(!ghTok()){$("#cdMsg").textContent="Connect to the private repo first.";return;}
+  $("#cdMsg").textContent="Saving…";
+  try{let after=[];await ghUpdate(privFile("session_codes.csv"),cur=>{after=fn(cur?parseCSV(cur):[]);return toCSV(["date","title","code","hours"],after);},"Attendance codes: "+okMsg);
+    CT.codes=after;$("#cdMsg").textContent=okMsg+". The claim form lists it within 15 minutes.";renderCerts();}
+  catch(e){$("#cdMsg").textContent=e.message;}
+}
+$("#cdSave").onclick=()=>{const date=$("#cdDate").value,title=$("#cdTitle").value.trim(),code=$("#cdCode").value.trim(),hours=$("#cdHours").value.trim().replace(",",".");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!code){$("#cdMsg").textContent="A date and a code are needed.";return;}
+  if(hours&&!(+hours>0&&+hours<=12)){$("#cdMsg").textContent="Hours must be a number, e.g. 1.5.";return;}
+  saveCodes(rows=>rows.filter(r=>r.date!==date).concat([{date,title,code,hours}]),"Saved the code for "+date);};
+
 /* ---------- tabs ---------- */
-function show(t){document.querySelectorAll("nav#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["overview","members","events","sessions","review"].forEach(x=>$("#t-"+x).classList.toggle("hidden",x!==t));}
+function show(t){document.querySelectorAll("nav#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["overview","members","events","sessions","review","certs"].forEach(x=>$("#t-"+x).classList.toggle("hidden",x!==t));}
 document.querySelectorAll("nav#tabs button").forEach(b=>b.onclick=()=>show(b.dataset.t));
 renderOverview();loadRepo();
 </script>

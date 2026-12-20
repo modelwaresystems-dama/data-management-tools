@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.4.1">
-<meta name="build-date" content="2026-12-20T14:55+02:00">
+<meta name="version" content="1.5.0">
+<meta name="build-date" content="2026-12-20T15:35+02:00">
 <meta name="mw-asset" content="true">
 <title>Meetup Member Register</title>
 <style>
@@ -349,8 +349,11 @@ function rvRows(){
   return RV.filter(r=>!DECIDED.has(nkey(r.name))&&(f==="all"||r.tier===f)&&(!q||r.name.toLowerCase().includes(q)));
 }
 function liHtml(r){
-  const xs=(r.linkedin||"").split(";").filter(Boolean).map(x=>{const [u,lab]=x.split("|");return /^https:\/\/www\.linkedin\.com\/in\//.test(u)?`<a class="fx" href="${esc(u)}" target="_blank" rel="noopener" title="Your LinkedIn connection">LinkedIn${lab?": "+esc(lab):""}</a>`:"";}).join("");
-  return xs||`<a class="fx" href="https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(r.name)}" target="_blank" rel="noopener" title="Not one of your connections">search LinkedIn</a>`;
+  const xs=(r.linkedin||"").split(";").filter(Boolean).map(x=>{const [u,lab]=x.split("|");return /^https:\/\/www\.linkedin\.com\/in\//.test(u)?`<a class="fx" href="${esc(u)}" target="_blank" rel="noopener" title="${lab==="added by you"?"Added by you in Review":"Your LinkedIn connection"}">LinkedIn${lab?": "+esc(lab):""}</a>`:"";}).join("");
+  if(xs)return xs;
+  const k=nkey(r.name),v=LIPEND.get(k)||LIADDED.get(k)||"";
+  return `<a class="fx" href="https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(r.name)}" target="_blank" rel="noopener" title="Not one of your connections">search LinkedIn</a>
+    <input class="liIn" placeholder="paste their LinkedIn profile URL" style="width:300px;font-size:12px" data-k="${esc(k)}" data-n="${esc(r.name)}" value="${esc(v)}">${LIADDED.has(k)&&!LIPEND.has(k)?'<span class="src"> saved</span>':""}`;
 }
 function candHtml(r,k,p){
   return (r.cand_detail||"").split(";").filter(Boolean).map(d=>{const [id,sc,fx]=d.split(":");const m=MBYID.get(id);if(!m)return "";
@@ -364,7 +367,7 @@ function renderReview(){
   const rows=all.slice(RVPAGE*BATCH,RVPAGE*BATCH+BATCH);
   $("#rvBatch").textContent=all.length?`Batch ${RVPAGE+1} of ${pages}`:"";$("#rvPrev").disabled=RVPAGE===0;$("#rvNext").disabled=RVPAGE>=pages-1;
   $("#rvAcceptHigh").disabled=!rows.some(r=>r.tier==="High"&&!r.auto);
-  $("#rvPending").textContent=PENDING.size?PENDING.size+" not saved":"";
+  $("#rvPending").textContent=(PENDING.size+LIPEND.size)?(PENDING.size+LIPEND.size)+" not saved":"";
   $("#rvList").innerHTML=rows.length?rows.map(r=>{const k=nkey(r.name),p=PENDING.get(k),c=(r.candidates||"").split(" ").filter(Boolean);
     const head=r.auto?`<span class="tier High">auto: ${esc(r.auto.reason)}</span>`:`<span class="tier ${esc(r.tier)}">${esc(r.tier)} ${esc(r.score)}</span>`;
     return `<div class="rv"><h4>${esc(r.name)}${head} <span class="src">${esc(r.sessions)} session${r.sessions==="1"?"":"s"}${r.first?", "+esc(r.first)+" to "+esc(r.last):""}</span></h4><div>${liHtml(r)}</div>${r.events?`<div class="src">${esc(r.events)}</div>`:""}
@@ -372,38 +375,49 @@ function renderReview(){
     <button class="btn ${p==="none"?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="none">Not a Meetup member</button>
     <input placeholder="or member ID" inputmode="numeric" style="width:130px" data-k="${esc(k)}" data-n="${esc(r.name)}" value="${p&&p!=="none"&&!c.includes(p)?esc(p):""}"></div></div>`;}).join(""):'<p class="note">Nothing to review with this filter.</p>';
   $("#rvList").querySelectorAll("button[data-k]").forEach(b=>b.onclick=()=>{const k=b.dataset.k;if(PENDING.get(k)===b.dataset.id)PENDING.delete(k);else PENDING.set(k,b.dataset.id);NAMEOF.set(k,b.dataset.n);renderReview();});
-  $("#rvList").querySelectorAll("input[data-k]").forEach(i=>i.onchange=()=>{const k=i.dataset.k,v=i.value.trim();if(/^\d+$/.test(v)){PENDING.set(k,v);NAMEOF.set(k,i.dataset.n);}else if(!v)PENDING.delete(k);renderReview();});
+  $("#rvList").querySelectorAll("input.liIn").forEach(i=>i.onchange=()=>{const k=i.dataset.k,v=i.value.trim();
+    const m=v.match(/linkedin\.com\/in\/([^/?#\s]+)/i);
+    if(m){LIPEND.set(k,"https://www.linkedin.com/in/"+m[1].replace(/\/+$/,""));NAMEOF.set(k,i.dataset.n);}else{LIPEND.delete(k);if(v)$("#rvMsg").textContent="That isn't a LinkedIn profile link (it needs linkedin.com/in/…).";}
+    renderReview();});
+  $("#rvList").querySelectorAll("input[data-k]:not(.liIn)").forEach(i=>i.onchange=()=>{const k=i.dataset.k,v=i.value.trim();if(/^\d+$/.test(v)){PENDING.set(k,v);NAMEOF.set(k,i.dataset.n);}else if(!v)PENDING.delete(k);renderReview();});
 }
 $("#rvPrev").onclick=()=>{RVPAGE--;renderReview();window.scrollTo(0,$("#t-review").offsetTop);};
 $("#rvNext").onclick=()=>{RVPAGE++;renderReview();window.scrollTo(0,$("#t-review").offsetTop);};
 $("#rvAcceptHigh").onclick=()=>{const all=rvRows();all.slice(RVPAGE*BATCH,RVPAGE*BATCH+BATCH).forEach(r=>{if(r.tier==="High"&&!r.auto){const top=(r.candidates||"").split(" ")[0];if(top){const k=nkey(r.name);PENDING.set(k,top);NAMEOF.set(k,r.name);}}});renderReview();};
-const NAMEOF=new Map();
+const NAMEOF=new Map(),LIPEND=new Map(),LIADDED=new Map();
 ["#rvFilter","#rvQ"].forEach(id=>$(id).addEventListener("input",()=>{RVPAGE=0;renderReview();}));
 const b64=t=>{const u=new TextEncoder().encode(t);let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s);};
-$("#rvSave").onclick=async()=>{
-  if(!PENDING.size){$("#rvMsg").textContent="No decisions to save.";return;}
-  if(!ghTok()){$("#rvMsg").textContent="Connect to the private repo first.";return;}
-  const c=cfg(),path=(c.dir.replace(/\/+$/,"")+"/review_decisions.csv").split("/").map(encodeURIComponent).join("/");
+/* Upsert rows keyed by name into a CSV in the private repo. 409/422: another commit (usually the rebuild Action)
+   moved the branch or the file between read and write, so re-read and retry. */
+async function upsertCsv(file,cols,pend,rowOf,label){
+  const c=cfg(),path=(c.dir.replace(/\/+$/,"")+"/"+file).split("/").map(encodeURIComponent).join("/");
   const u="https://api.github.com/repos/"+encodeURIComponent(c.owner)+"/"+encodeURIComponent(c.repo)+"/contents/"+path;
   const H={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Authorization":"Bearer "+ghTok()};
+  for(let attempt=1;;attempt++){
+    let sha=null,cur=cols.join(",")+"\n";
+    const g=await fetch(u+"?ref="+encodeURIComponent(c.branch),{headers:H,cache:"no-store"});
+    if(g.ok){const j=await g.json();sha=j.sha;cur=new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));}
+    else if(g.status!==404)throw new Error("GitHub "+g.status+" reading "+file);
+    const now=new Date().toISOString();
+    const rows=parseCSV(cur).filter(r=>!pend.has(nkey(r.name))).map(r=>cols.map(k=>r[k]||"")).concat([...pend].map(([k,v])=>rowOf(k,v,now)));
+    const text=cols.join(",")+"\n"+rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
+    const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:label+": "+pend.size+" row(s)",content:b64(text),branch:c.branch,...(sha?{sha}:{})})});
+    if(p.ok)return;
+    if((p.status===409||p.status===422)&&attempt<5){$("#rvMsg").textContent="The repo changed while saving, retrying ("+attempt+")…";await new Promise(r=>setTimeout(r,1500*attempt));continue;}
+    throw new Error("GitHub "+p.status+" saving "+file+(p.status===403||p.status===404?" (token needs Contents: write)":p.status===409?" (the repo kept changing, try again in a minute)":""));
+  }
+}
+$("#rvSave").onclick=async()=>{
+  if(!PENDING.size&&!LIPEND.size){$("#rvMsg").textContent="Nothing to save.";return;}
+  if(!ghTok()){$("#rvMsg").textContent="Connect to the private repo first.";return;}
   $("#rvMsg").textContent="Saving…";
   try{
-    /* 409/422: another commit (usually the rebuild Action) moved the branch or the file between read and write. Re-read and retry. */
-    for(let attempt=1;;attempt++){
-      let sha=null,cur="name,member_id,decided_at\n";
-      const g=await fetch(u+"?ref="+encodeURIComponent(c.branch),{headers:H,cache:"no-store"});
-      if(g.ok){const j=await g.json();sha=j.sha;cur=new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));}
-      else if(g.status!==404)throw new Error("GitHub "+g.status+" reading review_decisions.csv");
-      const keep=parseCSV(cur).filter(r=>!PENDING.has(nkey(r.name)));const now=new Date().toISOString();
-      const rows=keep.map(r=>[r.name,r.member_id,r.decided_at]).concat([...PENDING].map(([k,id])=>[NAMEOF.get(k)||k,id,now]));
-      const text="name,member_id,decided_at\n"+rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
-      const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:"Meetup attendance review: "+PENDING.size+" decision(s)",content:b64(text),branch:c.branch,...(sha?{sha}:{})})});
-      if(p.ok)break;
-      if((p.status===409||p.status===422)&&attempt<5){$("#rvMsg").textContent="The repo changed while saving, retrying ("+attempt+")…";await new Promise(r=>setTimeout(r,1500*attempt));continue;}
-      throw new Error("GitHub "+p.status+" saving"+(p.status===403||p.status===404?" (token needs Contents: write)":p.status===409?" (the repo kept changing, try again in a minute)":""));
-    }
-    PENDING.forEach((id,k)=>DECIDED.set(k,{name:NAMEOF.get(k)||k,member_id:id}));const n=PENDING.size;PENDING.clear();
-    $("#rvMsg").textContent="Saved "+n+" decision(s) at "+new Date().toLocaleTimeString()+". The rebuild in the private repo applies them; reload in a few minutes to see updated counts.";renderReview();
+    const n=PENDING.size,l=LIPEND.size;
+    if(n){await upsertCsv("review_decisions.csv",["name","member_id","decided_at"],PENDING,(k,id,now)=>[NAMEOF.get(k)||k,id,now],"Meetup attendance review");
+      PENDING.forEach((id,k)=>DECIDED.set(k,{name:NAMEOF.get(k)||k,member_id:id}));PENDING.clear();}
+    if(l){await upsertCsv("linkedin_profiles.csv",["name","linkedin_url","added_at"],LIPEND,(k,url,now)=>[NAMEOF.get(k)||k,url,now],"LinkedIn profiles added in Review");
+      LIPEND.forEach((url,k)=>LIADDED.set(k,url));LIPEND.clear();}
+    $("#rvMsg").textContent="Saved "+(n?n+" decision(s)":"")+(n&&l?" and ":"")+(l?l+" LinkedIn profile(s)":"")+" at "+new Date().toLocaleTimeString()+". The rebuild in the private repo applies them; reload in a few minutes to see updated counts.";renderReview();
   }catch(e){$("#rvMsg").textContent=e.message;}
 };
 

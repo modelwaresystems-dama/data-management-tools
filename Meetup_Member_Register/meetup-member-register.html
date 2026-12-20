@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.3.0">
-<meta name="build-date" content="2026-12-20T13:45+02:00">
+<meta name="version" content="1.4.0">
+<meta name="build-date" content="2026-12-20T13:55+02:00">
 <meta name="mw-asset" content="true">
 <title>Meetup Member Register</title>
 <style>
@@ -54,6 +54,10 @@ dialog label{display:flex;flex-direction:column;font-size:12px;color:var(--muted
 .rv h4{margin:0 0 4px;font-size:14px}.rv .row{margin-top:6px}
 .rv .btn.on{background:var(--ok);color:#fff;border-color:var(--ok)}
 .src{font-size:11px;color:var(--muted)}
+.tier{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px}
+.tier.High{background:#eaf6ef;color:var(--ok)}.tier.Medium{background:#fff7ed;color:var(--warn)}.tier.Low{background:#f3f4f6;color:var(--muted)}
+.fx{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 7px;margin:2px 3px 0 0;color:var(--muted)}
+.cand{display:inline-block;margin:4px 8px 4px 0;vertical-align:top}.cand .sc{font-weight:700;font-size:12px;margin-left:4px}
 .pill{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}
 .pill.ok{color:var(--ok);background:#eaf6ef;border-color:#bfe3cd}.pill.rv{color:var(--warn);background:#fff7ed;border-color:#fed7aa}.pill.wt{color:var(--muted);background:#f3f4f6}
 td input.hrs{width:62px}td input.ttl{width:100%;min-width:180px}
@@ -120,10 +124,11 @@ h2.sec{font-size:15px;margin:18px 0 8px}
   </section>
   <section id="t-review" class="hidden">
     <div class="card">
-      <p class="note">Names from attendance sources that the matching rules could not place on one Meetup member. Pick the member, or mark the name as not a Meetup member. Your decisions are saved to <b>review_decisions.csv</b> in the private repo, and the attendance rebuild there applies them to every session with that name (it runs by itself within a few minutes of saving). Saving needs a token with <b>Contents: read and write</b> on modelware_app_storage.</p>
-      <div class="row"><label class="note">Show<select id="rvFilter"><option value="amb">Ambiguous (several possible members)</option><option value="all">All names</option><option value="none">No member found</option></select></label>
+      <p class="note">Names from attendance sources that the matching rules could not place on one Meetup member. Pick the member, or mark the name as not a Meetup member. Your decisions are saved to <b>review_decisions.csv</b> in the private repo, and the attendance rebuild there applies them to every session with that name (it runs by itself within a few minutes of saving). Saving needs a token with <b>Contents: read and write</b> on modelware_app_storage. Names come in batches of 25, ordered by confidence x sessions, so the first batches settle most of the attendance at stake. Names with no Meetup candidate and one-word names are not here: they count as attendance under "not on Meetup". Near-certain matches were accepted automatically; check them under "Auto-matched".</p>
+      <div class="row"><label class="note">Show<select id="rvFilter"><option value="all">All names to review</option><option value="High">High confidence</option><option value="Medium">Medium confidence</option><option value="Low">Low confidence</option><option value="auto">Auto-matched (check)</option></select></label>
         <label class="note">Search<input id="rvQ" type="search" placeholder="name"></label>
-        <span class="spacer"></span><b id="rvPending"></b><button class="btn primary" id="rvSave" type="button">Save decisions</button></div>
+        <span class="spacer"></span><button class="btn" id="rvPrev" type="button">Previous batch</button><b id="rvBatch"></b><button class="btn" id="rvNext" type="button">Next batch</button>
+        <b id="rvPending"></b><button class="btn" id="rvAcceptHigh" type="button" title="Pick the top candidate for every High-confidence name in this batch">Accept High in batch</button><button class="btn primary" id="rvSave" type="button">Save batch</button></div>
       <p class="note" id="rvMsg"></p>
     </div>
     <div id="rvList"></div>
@@ -186,9 +191,10 @@ async function loadRepo(){
   try{const [m,a,o,ma,se,rv,meta,dec]=await Promise.all([ghRaw(c,"members.csv"),ghRaw(c,"attendance.csv").catch(()=>""),ghRaw(c,"opted_in_ids.csv").catch(()=>""),
       ghRaw(c,"derived/member_attendance.csv").catch(()=>""),ghRaw(c,"derived/events.csv").catch(()=>""),ghRaw(c,"derived/review.csv").catch(()=>""),
       ghRaw(c,"derived/build_meta.json").catch(()=>""),ghRaw(c,"review_decisions.csv").catch(()=>"")]);
+    DER.auto=await ghRaw(c,"derived/auto_matches.csv").catch(()=>"");
     const [cl,ce,cs,cc]=await Promise.all(["certificate_claims.csv","webinar_certificates.csv","certificate_sent.csv","session_codes.csv"].map(f=>ghRaw(c,f).catch(()=>"")));
     CT={claims:cl?parseCSV(cl):[],certs:ce?parseCSV(ce):[],sent:cs?parseCSV(cs):[],codes:cc?parseCSV(cc):[]};
-    DER={ma,se,rv,meta,dec};ingest(m,a,o);ghMsg("Loaded "+c.repo+"/"+c.dir+" ("+c.branch+") at "+new Date().toLocaleTimeString());}
+    DER={ma,se,rv,meta,dec,auto:DER.auto||""};ingest(m,a,o);ghMsg("Loaded "+c.repo+"/"+c.dir+" ("+c.branch+") at "+new Date().toLocaleTimeString());}
   catch(e){ghMsg(e.message);}
 }
 $("#reloadBtn").onclick=loadRepo;
@@ -200,7 +206,7 @@ $("#ghGo").onclick=()=>{const t=$("#fTok").value.trim();if(t)store.set(GK("pat")
   store.set(GK("branch"),$("#fBranch").value.trim()||"main");store.set(DIRKEY,$("#fDir").value.trim()||"Meetup_Members");$("#dlg").close();loadRepo();};
 $("#localFiles").onchange=async e=>{const fs=[...e.target.files];let m="",a="";
   let o="";DER={ma:"",se:"",rv:"",meta:"",dec:""};for(const f of fs){const t=await f.text();const head=t.slice(0,400);if(/Event ID/.test(head)&&/RSVP Status/.test(head))a=t;else if(/Joined Group on/.test(head))m=t;else if(/^\uFEFF?member_id,opted_in_at/.test(head))o=t;
-    else if(/^\uFEFF?member_id,attended/.test(head))DER.ma=t;else if(/^\uFEFF?session_id,source/.test(head))DER.se=t;else if(/^\uFEFF?name,sessions/.test(head))DER.rv=t;}
+    else if(/^\uFEFF?member_id,attended/.test(head))DER.ma=t;else if(/^\uFEFF?session_id,source/.test(head))DER.se=t;else if(/^\uFEFF?name,sessions/.test(head))DER.rv=t;else if(/^\uFEFF?name,member_id,member_name/.test(head))DER.auto=t;}
   if(!m){ghMsg("No member export found among the files (needs a 'Joined Group on' column).");return;}
   ingest(m,a,o);ghMsg("Loaded local files at "+new Date().toLocaleTimeString()+(a?"":" (no attendance file)"));e.target.value="";};
 
@@ -223,12 +229,12 @@ const httpUrl=s=>{const m=/(https?:\/\/[^\s"'<>]+)/i.exec(s||"");return m?m[1]:"
 /* ---------- model ---------- */
 let M=[],EV=[],EVSPAN="",sortK="joined",sortDir=-1;
 const QCOLS={yrs:"Q: How many years of Data management related experience do you have",ka:"Q: What is the DMBoK Knowledge Area most applicable to your current Role",paid:"Q: Are you a current paid-up member of DAMA SA",cdmp:"Q: Are you a Certified Data Management Professional (CDMP) and at what level",li:"Q: Do you have a LinkedIn Profile URL"};
-let CT={claims:[],certs:[],sent:[],codes:[]},OPT=new Map(),DER={ma:"",se:"",rv:"",meta:"",dec:""},SESS=[],RV=[],META=null,DECIDED=new Map(),PENDING=new Map();
+let CT={claims:[],certs:[],sent:[],codes:[]},OPT=new Map(),DER={ma:"",se:"",rv:"",meta:"",dec:""},SESS=[],RV=[],AUTO=[],RVPAGE=0,META=null,DECIDED=new Map(),PENDING=new Map();
 const nkey=s=>String(s||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z\s]/g," ").replace(/\s+/g," ").trim();
 function ingest(mText,aText,oText){
   OPT=new Map((oText?parseCSV(oText):[]).map(r=>[r.member_id,r.opted_in_at]));
   const ATT=new Map((DER.ma?parseCSV(DER.ma):[]).map(r=>[r.member_id,r]));
-  SESS=DER.se?parseCSV(DER.se):[];RV=DER.rv?parseCSV(DER.rv):[];try{META=DER.meta?JSON.parse(DER.meta):null}catch{META=null}
+  SESS=DER.se?parseCSV(DER.se):[];RV=DER.rv?parseCSV(DER.rv):[];AUTO=DER.auto?parseCSV(DER.auto):[];RVPAGE=0;try{META=DER.meta?JSON.parse(DER.meta):null}catch{META=null}
   DECIDED=new Map((DER.dec?parseCSV(DER.dec):[]).map(r=>[nkey(r.name),r]));
   const att=aText?parseCSV(aText):[];const byM=new Map(),evs=new Map();
   for(const r of att){const id=r["Member ID"],eid=r["Event ID"],d=(r["Event Local Date and Time"]||"");
@@ -336,22 +342,39 @@ function renderSessions(){
 }
 
 /* ---------- review ---------- */
-function renderReview(){
+const BATCH=25;   /* register 45dX4ReELcC7Pd7e8grMz4: r4A batches of 25, r5A confidence x sessions, r6A score + factor chips */
+function rvRows(){
   const f=$("#rvFilter").value,q=$("#rvQ").value.trim().toLowerCase();
+  if(f==="auto")return AUTO.filter(r=>!DECIDED.has(nkey(r.name))&&(!q||r.name.toLowerCase().includes(q))).map(r=>({name:r.name,sessions:r.sessions,auto:r,cand_detail:r.member_id+":0:auto, "+r.reason,candidates:r.member_id,tier:"High",score:""}));
+  return RV.filter(r=>!DECIDED.has(nkey(r.name))&&(f==="all"||r.tier===f)&&(!q||r.name.toLowerCase().includes(q)));
+}
+function candHtml(r,k,p){
+  return (r.cand_detail||"").split(";").filter(Boolean).map(d=>{const [id,sc,fx]=d.split(":");const m=MBYID.get(id);if(!m)return "";
+    const chips=(fx||"").split("|").filter(Boolean).map(x=>`<span class="fx">${esc(x)}</span>`).join("");
+    return `<span class="cand"><button class="btn ${p===id?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="${esc(id)}" title="${esc("Joined "+iso(m.joined)+", last visit "+iso(m.visit)+", "+m.yes+" Yes RSVPs")}">${esc(m.name)} · ${esc(m.loc||"no location")} · joined ${esc(iso(m.joined))}${+sc?`<span class="sc">${esc(sc)}</span>`:""}</button>${m.url?` <a class="src" href="${esc(m.url)}" target="_blank" rel="noopener">profile</a>`:""}<br>${chips}</span>`;}).join("");
+}
+function renderReview(){
   const open=RV.filter(r=>!DECIDED.has(nkey(r.name)));
   $("#rvCount").textContent=open.length?"("+open.length.toLocaleString()+")":"";
-  const rows=open.filter(r=>(f==="all"||(f==="amb"?r.reason==="ambiguous":r.reason!=="ambiguous"))&&(!q||r.name.toLowerCase().includes(q))).slice(0,150);
+  const all=rvRows(),pages=Math.max(1,Math.ceil(all.length/BATCH));RVPAGE=Math.min(Math.max(0,RVPAGE),pages-1);
+  const rows=all.slice(RVPAGE*BATCH,RVPAGE*BATCH+BATCH);
+  $("#rvBatch").textContent=all.length?`Batch ${RVPAGE+1} of ${pages}`:"";$("#rvPrev").disabled=RVPAGE===0;$("#rvNext").disabled=RVPAGE>=pages-1;
+  $("#rvAcceptHigh").disabled=!rows.some(r=>r.tier==="High"&&!r.auto);
   $("#rvPending").textContent=PENDING.size?PENDING.size+" not saved":"";
   $("#rvList").innerHTML=rows.length?rows.map(r=>{const k=nkey(r.name),p=PENDING.get(k),c=(r.candidates||"").split(" ").filter(Boolean);
-    return `<div class="rv"><h4>${esc(r.name)} <span class="src">${esc(r.sessions)} session${r.sessions==="1"?"":"s"}, ${esc(r.first)} to ${esc(r.last)}</span></h4><div class="src">${esc(r.events)}</div>
-    <div class="row">${c.map(id=>{const m=MBYID.get(id);return m?`<button class="btn ${p===id?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="${esc(id)}" title="${esc("Joined "+iso(m.joined)+", last visit "+iso(m.visit)+", "+m.yes+" Yes RSVPs")}">${esc(m.name)} · ${esc(m.loc||"no location")} · joined ${esc(iso(m.joined))}</button>${m.url?` <a class="src" href="${esc(m.url)}" target="_blank" rel="noopener">profile</a>`:""}`:"";}).join(" ")}
+    const head=r.auto?`<span class="tier High">auto: ${esc(r.auto.reason)}</span>`:`<span class="tier ${esc(r.tier)}">${esc(r.tier)} ${esc(r.score)}</span>`;
+    return `<div class="rv"><h4>${esc(r.name)}${head} <span class="src">${esc(r.sessions)} session${r.sessions==="1"?"":"s"}${r.first?", "+esc(r.first)+" to "+esc(r.last):""}</span></h4>${r.events?`<div class="src">${esc(r.events)}</div>`:""}
+    <div class="row">${candHtml(r,k,p)}
     <button class="btn ${p==="none"?"on":""}" type="button" data-k="${esc(k)}" data-n="${esc(r.name)}" data-id="none">Not a Meetup member</button>
     <input placeholder="or member ID" inputmode="numeric" style="width:130px" data-k="${esc(k)}" data-n="${esc(r.name)}" value="${p&&p!=="none"&&!c.includes(p)?esc(p):""}"></div></div>`;}).join(""):'<p class="note">Nothing to review with this filter.</p>';
   $("#rvList").querySelectorAll("button[data-k]").forEach(b=>b.onclick=()=>{const k=b.dataset.k;if(PENDING.get(k)===b.dataset.id)PENDING.delete(k);else PENDING.set(k,b.dataset.id);NAMEOF.set(k,b.dataset.n);renderReview();});
   $("#rvList").querySelectorAll("input[data-k]").forEach(i=>i.onchange=()=>{const k=i.dataset.k,v=i.value.trim();if(/^\d+$/.test(v)){PENDING.set(k,v);NAMEOF.set(k,i.dataset.n);}else if(!v)PENDING.delete(k);renderReview();});
 }
+$("#rvPrev").onclick=()=>{RVPAGE--;renderReview();window.scrollTo(0,$("#t-review").offsetTop);};
+$("#rvNext").onclick=()=>{RVPAGE++;renderReview();window.scrollTo(0,$("#t-review").offsetTop);};
+$("#rvAcceptHigh").onclick=()=>{const all=rvRows();all.slice(RVPAGE*BATCH,RVPAGE*BATCH+BATCH).forEach(r=>{if(r.tier==="High"&&!r.auto){const top=(r.candidates||"").split(" ")[0];if(top){const k=nkey(r.name);PENDING.set(k,top);NAMEOF.set(k,r.name);}}});renderReview();};
 const NAMEOF=new Map();
-["#rvFilter","#rvQ"].forEach(id=>$(id).addEventListener("input",renderReview));
+["#rvFilter","#rvQ"].forEach(id=>$(id).addEventListener("input",()=>{RVPAGE=0;renderReview();}));
 const b64=t=>{const u=new TextEncoder().encode(t);let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s);};
 $("#rvSave").onclick=async()=>{
   if(!PENDING.size){$("#rvMsg").textContent="No decisions to save.";return;}

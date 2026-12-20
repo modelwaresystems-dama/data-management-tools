@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.0">
-<meta name="build-date" content="2026-12-19T17:22+02:00">
+<meta name="version" content="1.2.1">
+<meta name="build-date" content="2026-12-20T10:30+02:00">
 <meta name="mw-asset" content="true">
 <title>Meetup Member Register</title>
 <style>
@@ -335,15 +335,20 @@ $("#rvSave").onclick=async()=>{
   const H={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Authorization":"Bearer "+ghTok()};
   $("#rvMsg").textContent="Saving…";
   try{
-    let sha=null,cur="name,member_id,decided_at\n";
-    const g=await fetch(u+"?ref="+encodeURIComponent(c.branch),{headers:H,cache:"no-store"});
-    if(g.ok){const j=await g.json();sha=j.sha;cur=new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));}
-    else if(g.status!==404)throw new Error("GitHub "+g.status+" reading review_decisions.csv");
-    const keep=parseCSV(cur).filter(r=>!PENDING.has(nkey(r.name)));const now=new Date().toISOString();
-    const rows=keep.map(r=>[r.name,r.member_id,r.decided_at]).concat([...PENDING].map(([k,id])=>[NAMEOF.get(k)||k,id,now]));
-    const text="name,member_id,decided_at\n"+rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
-    const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:"Meetup attendance review: "+PENDING.size+" decision(s)",content:b64(text),branch:c.branch,...(sha?{sha}:{})})});
-    if(!p.ok)throw new Error("GitHub "+p.status+" saving"+(p.status===403||p.status===404?" (token needs Contents: write)":p.status===409?" (changed meanwhile, try again)":""));
+    /* 409/422: another commit (usually the rebuild Action) moved the branch or the file between read and write. Re-read and retry. */
+    for(let attempt=1;;attempt++){
+      let sha=null,cur="name,member_id,decided_at\n";
+      const g=await fetch(u+"?ref="+encodeURIComponent(c.branch),{headers:H,cache:"no-store"});
+      if(g.ok){const j=await g.json();sha=j.sha;cur=new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,"")),ch=>ch.charCodeAt(0)));}
+      else if(g.status!==404)throw new Error("GitHub "+g.status+" reading review_decisions.csv");
+      const keep=parseCSV(cur).filter(r=>!PENDING.has(nkey(r.name)));const now=new Date().toISOString();
+      const rows=keep.map(r=>[r.name,r.member_id,r.decided_at]).concat([...PENDING].map(([k,id])=>[NAMEOF.get(k)||k,id,now]));
+      const text="name,member_id,decided_at\n"+rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
+      const p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify({message:"Meetup attendance review: "+PENDING.size+" decision(s)",content:b64(text),branch:c.branch,...(sha?{sha}:{})})});
+      if(p.ok)break;
+      if((p.status===409||p.status===422)&&attempt<5){$("#rvMsg").textContent="The repo changed while saving, retrying ("+attempt+")…";await new Promise(r=>setTimeout(r,1500*attempt));continue;}
+      throw new Error("GitHub "+p.status+" saving"+(p.status===403||p.status===404?" (token needs Contents: write)":p.status===409?" (the repo kept changing, try again in a minute)":""));
+    }
     PENDING.forEach((id,k)=>DECIDED.set(k,{name:NAMEOF.get(k)||k,member_id:id}));const n=PENDING.size;PENDING.clear();
     $("#rvMsg").textContent="Saved "+n+" decision(s) at "+new Date().toLocaleTimeString()+". The rebuild in the private repo applies them; reload in a few minutes to see updated counts.";renderReview();
   }catch(e){$("#rvMsg").textContent=e.message;}

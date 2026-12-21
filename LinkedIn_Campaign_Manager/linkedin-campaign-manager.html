@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.3.1">
-<meta name="build-date" content="2026-12-18T16:05+02:00">
+<meta name="version" content="1.4.0">
+<meta name="build-date" content="2026-12-21T12:30+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -333,10 +333,21 @@ function howBlock(c,i){
     return `<label class="f">${esc(x.label)}${x.type==="textarea"?`<textarea data-act="fact" data-key="${esc(x.key)}">${esc(val)}</textarea>`:`<input type="${x.type==="number"?"number":"text"}" data-act="fact" data-key="${esc(x.key)}" value="${esc(val)}">`}</label>${v.source?`<div class="note">Source: ${esc(v.source)}${v.by==="claude"?" (Claude)":v.by?" ("+esc(person(v.by))+")":""}</div>`:""}`;}).join("");
   const missing=c.products?productsMissing(c.products):"";
   return `<details class="how" ${!c.done&&(c.fields||c.products)?"open":""}><summary>How and where</summary><div class="hb">${esc(c.how||"")}${links?"<br>"+links:""}${f}
-   ${c.products?`<div style="margin-top:6px"><button class="btn small" type="button" data-go-products="1">Open the prices table</button> ${missing}</div>`:""}</div></details>`;
+   ${c.products==="engage"?engageTable():c.products?`<div style="margin-top:6px"><button class="btn small" type="button" data-go-products="1">Open the prices table</button> ${missing}</div>`:""}</div></details>`;
+}
+/* In-house engagement rate per course (v1.4.0, Howard 21 Dec 2026): replaces the corporate day rate.
+   Kept in the Training Budget app and published with the prices (engagement[]); read-only here. */
+const engList=()=>((PRICES&&PRICES.engagement)||[]);
+const engSet=()=>engList().filter(e=>e.fee>0&&e.maxPax>0);
+function engageTable(){
+  if(!PRICES)return "";
+  const E=engList();
+  if(!E.length)return `<p class="note">No engagement rates published yet. Open the Training Budget app, section 4b, enter the fees, then press Publish prices for other apps.</p>`;
+  return `<div class="scroll" style="margin-top:6px"><table><tr><th>Course</th><th>Engagement fee</th><th>Up to delegates</th><th>Per delegate</th><th>Public run earns</th><th>Public run costs</th></tr>${E.map(e=>`<tr><td>${esc(e.name)}</td><td>${e.fee?R(e.fee):"not set"}</td><td>${e.maxPax?esc(e.maxPax):"–"}</td><td>${e.fee&&e.maxPax?R(Math.round(e.fee/e.maxPax)):"–"}</td><td>${e.publicRevenuePerCourse!=null?R(e.publicRevenuePerCourse):"–"}</td><td>${e.costPerCourse!=null?R(e.costPerCourse):"–"}${e.fee&&e.costPerCourse!=null&&e.fee<e.costPerCourse?' <span class="pill bad">fee below cost</span>':""}</td></tr>`).join("")}</table></div>`;
 }
 function productsMissing(k){
   if(!PRICES)return `<span class="pill warn">${esc(pricesErr||"loading prices from the Training Budget app…")}</span>`;
+  if(k==="engage"){const E=engList(),n=engSet().length;return `<span class="pill ${E.length&&n===E.length?"ok":"warn"}">${n} of ${E.length} engagement rates set in the Training Budget</span>`;}
   return `<span class="pill ok">from Training Budget, published ${esc(new Date(PRICES.published).toLocaleDateString("en-ZA"))}</span>`;}
 function taskRows(list){
   return list.map(t=>{const hold=t.paid&&S.settings.budgetMode==="organic";
@@ -532,7 +543,8 @@ function editLead(l,isNew){
     <label class="f">Type<select id="l_seg"><option value="individual" ${l.segment==="individual"?"selected":""}>Individual learner</option><option value="corporate" ${l.segment==="corporate"?"selected":""}>Corporate</option></select></label></div>
    <div class="row"><label class="f">Campaign<select id="l_camp">${S.campaigns.map(c=>`<option value="${c.id}" ${l.campaign===c.id?"selected":""}>${esc(c.code+" "+c.short)}</option>`).join("")}</select></label>
     <label class="f">Source channel<select id="l_src">${CHANNELS.map(c=>`<option ${l.source===c?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
-    <label class="f">Product interest<input id="l_prod" value="${esc(l.product)}"></label></div>
+    <label class="f">Product interest<input id="l_prod" value="${esc(l.product)}"></label>
+    <label class="f" id="l_engW" ${l.segment==="corporate"?"":"hidden"}>In-house course (engagement rate)<select id="l_eng"><option value="">–</option>${engList().map(e=>`<option value="${esc(e.name)}" ${l.engageCourse===e.name?"selected":""}>${esc(e.name)}${e.fee?" · "+R(e.fee):" · rate not set"}</option>`).join("")}</select></label></div>
    <div class="row"><label class="f">Stage<select id="l_stage">${stagesFor(l).map(s=>`<option ${l.stage===s?"selected":""}>${esc(s)}</option>`).join("")}</select></label>
     <label class="f">Value (R, excl. VAT)<input id="l_val" type="number" min="0" value="${esc(l.value||"")}"></label>
     <label class="f">Next step<input id="l_next" value="${esc(l.nextStep)}"></label><label class="f">Next date<input id="l_nd" type="date" value="${esc(l.nextDate)}"></label></div>
@@ -541,12 +553,16 @@ function editLead(l,isNew){
    ${l.history.length?`<p class="note">History: ${l.history.map(h=>esc(h.at+" "+h.stage)).join(" → ")}</p>`:""}`,()=>{
     const nm=$("#l_name").value.trim();if(!nm){$("#l_name").style.borderColor="var(--bad)";return false;}
     const seg=$("#l_seg").value,st=$("#l_stage").value;
-    Object.assign(l,{name:nm,org:$("#l_org").value,role:$("#l_role").value,contact:$("#l_contact").value,segment:seg,campaign:$("#l_camp").value,source:$("#l_src").value,product:$("#l_prod").value,
+    Object.assign(l,{name:nm,org:$("#l_org").value,role:$("#l_role").value,contact:$("#l_contact").value,segment:seg,campaign:$("#l_camp").value,source:$("#l_src").value,product:$("#l_prod").value,engageCourse:seg==="corporate"?$("#l_eng").value:"",
       value:+$("#l_val").value||0,nextStep:$("#l_next").value,nextDate:$("#l_nd").value,consent:$("#l_cons").value,optOut:$("#l_opt").checked,notes:$("#l_notes").value});
     const stages=seg==="corporate"?CORP_STAGES:IND_STAGES;const ns=stages.includes(st)?st:stages[0];
     if(ns!==l.stage||!l.history.length){l.history.push({at:today(),stage:ns});}l.stage=ns;
     if(isNew)S.leads.push(l);mark();render();});
-  $("#l_seg").onchange=()=>{const st=$("#l_seg").value==="corporate"?CORP_STAGES:IND_STAGES;$("#l_stage").innerHTML=st.map(s=>`<option>${esc(s)}</option>`).join("");};
+  $("#l_seg").onchange=()=>{const st=$("#l_seg").value==="corporate"?CORP_STAGES:IND_STAGES;$("#l_stage").innerHTML=st.map(s=>`<option>${esc(s)}</option>`).join("");$("#l_engW").hidden=$("#l_seg").value!=="corporate";};
+  // Pre-fill the value from the course's engagement rate when it is empty or still the previous course's rate (register card 5 A); always editable.
+  let engPrev=(engList().find(e=>e.name===l.engageCourse)||{}).fee||0;
+  $("#l_eng").onchange=()=>{const e=engList().find(x=>x.name===$("#l_eng").value),cur=+$("#l_val").value||0;
+    if(!cur||cur===engPrev)$("#l_val").value=e&&e.fee?e.fee:"";engPrev=e&&e.fee||0;};
 }
 
 /* ---------- KPIs (card 12: three pages, weekly entry) ---------- */

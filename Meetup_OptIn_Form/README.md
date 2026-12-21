@@ -98,3 +98,48 @@ To stop sending, set `WELCOME_ENABLED` to `false`. Gmail allows a free account a
 
 - **Someone appears in Needs review:** type their member ID in **Member ID (type here)**, then run `syncNow` in the script editor, or wait for the next submission.
 - **New Meetup export:** replace `Meetup_Members/members.csv` in the private repo, then run `syncNow`.
+
+## One-time opt-in invitation to webinar attendees (optin-invite.gs, decision 12A)
+
+Version 1.0.0, 21 Dec 2026. Register "One-time opt-in invite to Teams attendees: decisions" (all A).
+
+Every Teams attendee whose email Teams recorded (except Modelware addresses, anyone who already opted in and anyone who unsubscribed) gets **one** invitation to join the email list, from president@dama.org.za, and only after you tick their row. POPIA section 69 allows one approach to someone you met through an earlier contact, never a second, so every send is logged in the sheet and as a one-way hash in the private repo (`Meetup_Members/invited_log.csv`). No later build will offer that address again.
+
+The list comes from the private repo (`Meetup_Members/derived/invite_candidates.csv`, rebuilt by the "Meetup confirmed attendance" Action), most sessions attended first. On 21 Dec 2026 it held 255 people in 11 batches of 25.
+
+### Setup (5 minutes, once)
+
+1. Open the **DAMA opt-in sync** Apps Script project, click **+ → Script**, name it `optin-invite`, paste the whole of `optin-invite.gs` and click **Save**. It uses the same script properties as the opt-in sync (`GITHUB_TOKEN`, `SEND_FROM`, `UNSUBSCRIBE_URL`). Optional: `OPTIN_URL` if the opt-in form link ever changes.
+2. Run `inviteRefresh`. A new tab **Invites** appears in the response sheet, one row per person, with a **Batch** number.
+3. Run `inviteSendTest`. One sample goes to you (the Google account running the script), marked TEST, so you can see exactly what people will get. Nobody else is emailed and nothing is logged.
+
+### Sending a batch
+
+1. In the **Invites** tab, tick **Approve** on the rows you want to go (for example all of batch 1). Untick anyone you don't want to invite.
+2. Run `inviteSendApproved`. It sends at most 25 per run and marks each row **sent** with the time. Gmail on a free account allows about 100 script recipients a day, so send up to 3 batches a day.
+3. Run `inviteRefresh` whenever new Teams reports have come in; it adds new attendees as new rows and never removes or resends anything.
+
+The Member Register shows an **Invited** badge on members who were invited.
+
+### The invitation (approved 21 Dec 2026, i5 with your comment)
+
+Subject: Thanks for joining the DAMA SA webinar: may we keep you posted?
+
+```text
+Hi {first_name},
+
+Thank you for joining the {session} webinar on {date}. DAMA South Africa runs free webinars every month on data management, data modelling and governance.
+
+Our next series is "A Data & AI Practitioners Playbook to Measure and Monitor your AI Use-Case Portfolio": four consecutive Thursdays from 4 February 2027, 4 to 5pm SAST.
+
+Would you like us to email you the invitations, recordings and attendance certificates? If so, please say yes here: {optin_link} (it takes 30 seconds).
+
+If you don't, you need do nothing. This is the only email you will get from us about it, and we won't add you to any list. If you've already said yes, please ignore this.
+
+Kind regards,
+Howard Diesel
+President, DAMA South Africa
+
+--
+You're receiving this single message because you attended a DAMA South Africa webinar on Microsoft Teams. To make sure we never contact you again: {unsubscribe_link}
+```

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.4.0">
-<meta name="build-date" content="2026-12-21T12:30+02:00">
+<meta name="version" content="1.5.0">
+<meta name="build-date" content="2026-12-21T13:15+02:00">
 <meta name="mw-asset" content="true">
 <title>LinkedIn Campaign Manager</title>
 <style>
@@ -164,7 +164,10 @@ const person=id=>(S.people.find(p=>p.id===id)||{}).name||id||"–";
 const ownerOf=t=>t.owner||S.functions[t.fn]||"howard";
 const RHYTHM={1:["Monday","Review the campaign dashboard","Weekly priorities","kpi"],2:["Tuesday","Publish educational content","Audience engagement","posts"],3:["Wednesday","Review advertising and lead quality","Campaign adjustments","leads"],4:["Thursday","Webinar, email campaign or lead nurturing","Qualified engagement","posts"],5:["Friday","Review leads, enrollments and pipeline; answer the weekly questions","Weekly performance summary","review"]};
 const WEEKQ=["Which campaign generated the most qualified leads?","Which channel produced the lowest cost per qualified lead?","Which products attracted the strongest buying intent?","How many leads progressed toward enrollment?","Which corporate opportunities advanced?","What should be changed next week?"];
-const CORP_STAGES=["New corporate lead","Marketing-qualified lead","Discovery meeting","Training requirement identified","Proposal submitted","Negotiation","Won","Lost"];
+/* v1.5.0 (register card 6 A, 21 Dec 2026): corporate leads become deals in the Follow-up CRM, so their stages ARE the CRM's stages.
+   OPP_FROM: a corporate opportunity is Qualified or later (register card 7, recommended; provisional until answered). */
+const CORP_STAGES=["Lead","Qualified","Proposal","Negotiation","Won","Lost"];
+const OPP_FROM=1;
 const IND_STAGES=["Lead","Marketing-qualified lead","Enrolled","Lost"];
 const CHANNELS=["LinkedIn organic","LinkedIn paid","Google Search paid","Organic search","Email","Webinar","Partnership","Referral","Direct website"];
 const SPEND=[["content","Content and SEO"],["linkedin","LinkedIn ads"],["google","Google Search ads"],["events","Webinars and events"],["email","Email and CRM"],["partners","Partnerships and referrals"],["measure","Measurement and testing"]];
@@ -231,7 +234,8 @@ async function load(){
     if(!r){ghMsg("No "+FILE+" in "+GH.repo+"/"+GH.base+". Ask Claude to seed the campaign, or open a local JSON.");return;}
     if(!r.data||typeof r.data!=="object"||!r.data.settings||!r.data.settings.start){ghMsg(FILE+" in "+GH.repo+"/"+GH.base+" is not a campaign file (no settings.start). Nothing was changed. Ask Claude to check it, or open a local JSON.");return;}
     autoOff=false;S=r.data;SHA=r.sha;S.facts=S.facts||{};S.products=S.products||[];clean("Loaded "+new Date().toLocaleTimeString());ghMsg("Loaded "+GH.repo+"/"+GH.base+"/"+FILE+(S.savedAt?" (saved "+new Date(S.savedAt).toLocaleString()+")":""));
-    summary();render();loadPrices().then(()=>render());}
+    summary();render();loadPrices().then(()=>render());
+    if((S.leads||[]).some(l=>l.segment==="corporate"))crmLoad().then(()=>{crmApply();render();});}
   catch(e){ghMsg(e.message);}
 }
 async function save(){
@@ -255,6 +259,104 @@ async function loadPrices(){
   catch(e){pricesErr=e.message;}
   return PRICES;
 }
+/* ---------- Follow-up CRM link (v1.5.0) ----------
+   The CRM keeps one append-only events file per person (CRM_Data/events/<person>.jsonl) and only that
+   person writes it. This app writes only to the signed-in user's file (settings.crmUser, default howard),
+   with fixed ids per lead so a retry never adds a deal twice. Stage and value are then read back from the CRM. */
+const CRM_URL="https://modelwaresystems-dama.github.io/data-management-tools/Modelware_Administration/CRM/crm.html";
+const crmDir=()=>(S.settings.crmDir||"CRM_Data").replace(/\/+$/,""),crmUser=()=>S.settings.crmUser||"howard";
+const CRM_LABEL={lead:"Lead",qualified:"Qualified",proposal:"Proposal",negotiation:"Negotiation"};
+let CRMST=null,crmErr="";
+async function ghGetText(path){
+  const u=ghUrl(path)+"?ref="+encodeURIComponent(GH.branch);
+  const meta=await fetch(u,{headers:ghHead(),cache:"no-store"});
+  if(meta.status===404)return null;if(!meta.ok)throw new Error("GitHub "+meta.status+" reading "+path);
+  const m=await meta.json();
+  if(Array.isArray(m))return {sha:null,list:m};
+  if(m.encoding==="base64"&&m.content)return {sha:m.sha,text:b64utf8(m.content)};
+  const raw=await fetch(u+"&raw=1",{headers:ghHead("application/vnd.github.raw"),cache:"no-store"});
+  if(!raw.ok)throw new Error("GitHub "+raw.status+" reading "+path);
+  return {sha:m.sha,text:await raw.text()};
+}
+const jsonl=t=>String(t||"").split(/\n/).map(x=>x.trim()).filter(Boolean).map(x=>{try{return JSON.parse(x)}catch(e){return null}}).filter(Boolean);
+async function crmLoad(){
+  try{
+    const dir=await ghGetText(crmDir()+"/events");if(!dir||!dir.list)throw new Error("No "+crmDir()+"/events folder in "+GH.repo);
+    const files=dir.list.filter(f=>/\.jsonl$/.test(f.name));
+    const evs=[];for(const f of files){const r=await ghGetText(crmDir()+"/events/"+f.name);if(r)evs.push(...jsonl(r.text));}
+    evs.sort((a,b)=>String(a.ts).localeCompare(String(b.ts))||(a.seq||0)-(b.seq||0));
+    const st={companies:{},contacts:{},deals:{}};
+    for(const e of evs){const p=e.payload||{};switch(e.type){
+      case "company.created":st.companies[p.companyId]={id:p.companyId,name:p.name||"",mergedInto:null};break;
+      case "company.updated":if(st.companies[p.companyId]&&p.name)st.companies[p.companyId].name=p.name;break;
+      case "company.merged":if(st.companies[p.fromId])st.companies[p.fromId].mergedInto=p.intoId;break;
+      case "company.unmerged":if(st.companies[p.fromId])st.companies[p.fromId].mergedInto=null;break;
+      case "contact.created":st.contacts[p.contactId]={id:p.contactId,companyId:p.companyId||null,name:p.name||"",email:(p.email||"").toLowerCase()};break;
+      case "contact.updated":if(st.contacts[p.contactId]){const c=st.contacts[p.contactId];if(p.name)c.name=p.name;if(p.email)c.email=p.email.toLowerCase();if("companyId" in p)c.companyId=p.companyId;}break;
+      case "deal.created":st.deals[p.dealId]={stage:p.stage||"lead",value:p.value==null||p.value===""?null:+p.value,status:"open",outcome:null,deleted:false};break;
+      case "deal.updated":if(st.deals[p.dealId]&&"value" in p)st.deals[p.dealId].value=p.value==null||p.value===""?null:+p.value;break;
+      case "deal.stage_changed":if(st.deals[p.dealId])st.deals[p.dealId].stage=p.to;break;
+      case "deal.closed":if(st.deals[p.dealId]){st.deals[p.dealId].status="closed";st.deals[p.dealId].outcome=p.outcome==="won"?"won":"lost";}break;
+      case "deal.reopened":if(st.deals[p.dealId]){st.deals[p.dealId].status="open";st.deals[p.dealId].outcome=null;}break;
+      case "deal.deleted":if(st.deals[p.dealId])st.deals[p.dealId].deleted=true;break;
+      case "deal.restored":if(st.deals[p.dealId])st.deals[p.dealId].deleted=false;break;}}
+    CRMST=st;crmErr="";
+  }catch(e){CRMST=null;crmErr=e.message;}
+  return CRMST;
+}
+// Stage and value of linked leads come from the CRM.
+function crmApply(){
+  if(!CRMST)return;let ch=false;
+  for(const l of S.leads){if(!l.crmDealId)continue;const d=CRMST.deals[l.crmDealId];
+    const gone=!d||d.deleted;if(!!l.crmGone!==gone){l.crmGone=gone;ch=true;}if(gone)continue;
+    const st=d.status==="closed"?(d.outcome==="won"?"Won":"Lost"):(CRM_LABEL[d.stage]||d.stage);
+    if(st!==l.stage){l.stage=st;l.history.push({at:today(),stage:st,src:"CRM"});ch=true;}
+    const v=d.value==null?0:d.value;if(v!==(+l.value||0)){l.value=v;ch=true;}}
+  if(ch)mark();
+}
+async function crmPush(l){
+  const user=crmUser(),path=crmDir()+"/events/"+user+".jsonl",stem=l.id;
+  if(!CRMST)await crmLoad();if(!CRMST)throw new Error("Could not read the CRM: "+crmErr);
+  const root=id=>{let c=CRMST.companies[id],n=0;while(c&&c.mergedInto&&n++<10)c=CRMST.companies[c.mergedInto];return c;};
+  const coName=(l.org||"").trim(),lc=coName.toLowerCase();
+  let co=coName?Object.values(CRMST.companies).map(c=>root(c.id)).find(c=>c&&c.name.trim().toLowerCase()===lc):null;
+  const out=[],now=new Date().toISOString();
+  let coId=co?co.id:null;
+  if(!co&&coName){coId="co_lcm_"+stem;out.push(["company.created","ev_lcm_co_"+stem,{companyId:coId,name:coName}]);}
+  const email=/@/.test(l.contact||"")?l.contact.trim():"",em=email.toLowerCase();
+  let ct=Object.values(CRMST.contacts).find(c=>(em&&c.email===em)||(c.name.trim().toLowerCase()===l.name.trim().toLowerCase()&&(!coId||c.companyId===coId||(root(c.companyId)||{}).id===coId)));
+  let ctId=ct?ct.id:"ct_lcm_"+stem;
+  if(!ct)out.push(["contact.created","ev_lcm_ct_"+stem,{contactId:ctId,companyId:coId,name:l.name,email:email,emails:email?[email]:[],phone:"",role:l.role||""}]);
+  const dealId="d_lcm_"+stem,c=camp(l.campaign);
+  out.push(["deal.created","ev_lcm_d_"+stem,{dealId,companyId:coId,name:(l.engageCourse?l.engageCourse+" in-house":(l.product||"In-house training"))+(coName?" - "+(co?co.name:coName):""),
+    owner:user,contactId:ctId,channel:"2",stage:"lead",value:+l.value||null,currency:"ZAR",expectedCloseDate:null,
+    notes:"From the LinkedIn Campaign Manager: campaign "+(c?c.code+" "+c.short:"–")+", source "+(l.source||"–")+(l.consent?", consent: "+l.consent:"")+"."}]);
+  const due=l.nextDate||iso(new Date(Date.now()+7*864e5));
+  out.push(["followup.created","ev_lcm_fu_"+stem,{followupId:"fu_lcm_"+stem,subjectType:"deal",subjectId:dealId,owner:user,dueDate:due,what:l.nextStep||"Make first contact"}]);
+  for(let attempt=1;;attempt++){
+    const f=await ghGetText(path),have=new Set(),old=f?jsonl(f.text):[];old.forEach(e=>have.add(e.id));
+    let seq=old.reduce((a,e)=>Math.max(a,+e.seq||0),0)+1;
+    const add=out.filter(x=>!have.has(x[1])).map(x=>JSON.stringify({id:x[1],type:x[0],actor:user,payload:x[2],ts:now,seq:seq++}));
+    if(!add.length)break;
+    const base=f?f.text.replace(/\s*$/,""):"",next=(base?base+"\n":"")+add.join("\n")+"\n";
+    const body={message:"crm: "+add.length+" events from LinkedIn Campaign Manager (lead "+l.name+")",content:utf8b64(next),branch:GH.branch};if(f&&f.sha)body.sha=f.sha;
+    const r=await fetch(ghUrl(path),{method:"PUT",headers:Object.assign(ghHead(),{"Content-Type":"application/json"}),body:JSON.stringify(body)});
+    if(r.ok)break;
+    if(r.status===409&&attempt<5){await new Promise(z=>setTimeout(z,400*attempt));continue;}
+    let m="";try{m=(await r.json()).message||"";}catch(e){}
+    throw new Error("GitHub "+r.status+" writing "+path+(m?": "+m:""));
+  }
+  l.crmDealId=dealId;l.crmAt=now;delete l.crmErr;l.stage="Lead";
+  if(CRMST){CRMST.deals[dealId]={stage:"lead",value:+l.value||null,status:"open",outcome:null,deleted:false};if(!co&&coName)CRMST.companies[coId]={id:coId,name:coName,mergedInto:null};if(!ct)CRMST.contacts[ctId]={id:ctId,companyId:coId,name:l.name,email:em};}
+  mark();
+}
+const crmBusy=new Set();
+function crmSend(l){
+  if(l.segment!=="corporate"||l.crmDealId)return;
+  if(crmBusy.has(l.id))return;crmBusy.add(l.id);render();
+  crmPush(l).catch(e=>{l.crmErr=e.message;mark();}).finally(()=>{crmBusy.delete(l.id);render();});
+}
+const crmPill=l=>l.segment!=="corporate"?"":crmBusy.has(l.id)?'<span class="pill">sending to CRM…</span>':l.crmGone?'<span class="pill bad">deleted in the CRM</span>':l.crmDealId?`<a class="pill ok" href="${CRM_URL}" target="_blank" rel="noopener">in the CRM</a>`:`<span class="pill warn" title="${esc(l.crmErr||"")}">not in the CRM yet</span> <button type="button" class="btn small" data-crmpush="${esc(l.id)}">Send to CRM</button>`;
 async function loadProspects(){
   if(prospects||!ghTok()||!S)return prospects;
   try{const r=await ghGetJson(S.settings.prospectsPath||"CDMP_Campaign_Console/prospects.json");prospects=r?r.data:[];}
@@ -528,11 +630,13 @@ function stagesFor(l){return l.segment==="corporate"?CORP_STAGES:IND_STAGES;}
 function vLeads(){
   const L=S.leads.filter(l=>leadFilter==="all"||(leadFilter==="open"?!["Won","Lost","Enrolled"].includes(l.stage):leadFilter===l.segment));
   return `<div class="card row"><b>Show</b>${[["open","Open"],["individual","Individuals"],["corporate","Corporate"],["all","All"]].map(([k,l])=>`<button type="button" class="btn small ${leadFilter===k?"primary":""}" data-lf="${k}">${l}</button>`).join("")}
-    <button class="btn primary" id="newLead" type="button">Add lead</button><span class="note">${S.leads.length} leads in total. Leads live in this campaign file, in your private repo. Record consent and opt-outs (POPIA).</span></div>
-   <div class="card scroll">${L.length?`<table><tr><th>Added</th><th>Name / organisation</th><th>Campaign</th><th>Source</th><th>Stage</th><th>Value</th><th>Next step</th></tr>${L.sort((a,b)=>(a.nextDate||"9").localeCompare(b.nextDate||"9")).map(l=>`<tr data-lead="${esc(l.id)}" style="cursor:pointer"><td>${esc(l.created)}</td><td><b>${esc(l.name)}</b><br><span class="note">${esc(l.org||"")} ${l.optOut?'<span class="pill bad">opted out</span>':""}</span></td><td>${chip(l.campaign)}</td><td>${esc(l.source)}</td><td>${esc(l.stage)}</td><td>${l.value?R(l.value):"–"}</td><td>${esc(l.nextStep||"")}${l.nextDate?`<br><span class="pill ${l.nextDate<today()?"bad":""}">${esc(l.nextDate)}</span>`:""}</td></tr>`).join("")}</table>`:'<p class="empty">No leads yet.</p>'}</div>`;
+    <button class="btn primary" id="newLead" type="button">Add lead</button><span class="note">${S.leads.length} leads in total. Individual learners live in this campaign file; corporate leads are also sent to the Follow-up CRM as deals, and their stage and value come back from there. Record consent and opt-outs (POPIA).</span>${crmErr?` <span class="pill bad">CRM: ${esc(crmErr)}</span>`:""}</div>
+   <div class="card scroll">${L.length?`<table><tr><th>Added</th><th>Name / organisation</th><th>Campaign</th><th>Source</th><th>Stage</th><th>Value</th><th>Next step</th></tr>${L.sort((a,b)=>(a.nextDate||"9").localeCompare(b.nextDate||"9")).map(l=>`<tr data-lead="${esc(l.id)}" style="cursor:pointer"><td>${esc(l.created)}</td><td><b>${esc(l.name)}</b><br><span class="note">${esc(l.org||"")} ${l.optOut?'<span class="pill bad">opted out</span>':""}</span></td><td>${chip(l.campaign)}</td><td>${esc(l.source)}</td><td>${esc(l.stage)} ${crmPill(l)}</td><td>${l.value?R(l.value):"–"}</td><td>${esc(l.nextStep||"")}${l.nextDate?`<br><span class="pill ${l.nextDate<today()?"bad":""}">${esc(l.nextDate)}</span>`:""}</td></tr>`).join("")}</table>`:'<p class="empty">No leads yet.</p>'}</div>`;
 }
 $("#view").addEventListener("click",e=>{
   const f=e.target.closest("[data-lf]");if(f){leadFilter=f.dataset.lf;render();return;}
+  const cp=e.target.closest("[data-crmpush]");if(cp){const l=S.leads.find(x=>x.id===cp.dataset.crmpush);if(l)crmSend(l);return;}
+  if(e.target.closest("a.pill"))return;
   if(e.target.id==="newLead"){editLead({id:uid("l"),created:today(),name:"",org:"",role:"",contact:"",campaign:"CDMP",source:"LinkedIn organic",product:"",segment:"individual",stage:"Lead",value:0,nextStep:"",nextDate:"",consent:"",optOut:false,notes:"",history:[]},true);return;}
   const r=e.target.closest("[data-lead]");if(r){const l=S.leads.find(x=>x.id===r.dataset.lead);if(l)editLead(l,false);}
 });
@@ -540,25 +644,27 @@ function editLead(l,isNew){
   edOpen(`<h2 style="margin-top:0;font-size:18px">${isNew?"New lead":"Lead"}</h2>
    <div class="row"><label class="f">Name<input id="l_name" value="${esc(l.name)}"></label><label class="f">Organisation<input id="l_org" value="${esc(l.org)}"></label><label class="f">Role<input id="l_role" value="${esc(l.role)}"></label></div>
    <div class="row"><label class="f">Contact (profile URL or email)<input id="l_contact" value="${esc(l.contact)}"></label>
-    <label class="f">Type<select id="l_seg"><option value="individual" ${l.segment==="individual"?"selected":""}>Individual learner</option><option value="corporate" ${l.segment==="corporate"?"selected":""}>Corporate</option></select></label></div>
+    <label class="f">Type<select id="l_seg" ${l.crmDealId?"disabled":""}><option value="individual" ${l.segment==="individual"?"selected":""}>Individual learner</option><option value="corporate" ${l.segment==="corporate"?"selected":""}>Corporate</option></select></label></div>
    <div class="row"><label class="f">Campaign<select id="l_camp">${S.campaigns.map(c=>`<option value="${c.id}" ${l.campaign===c.id?"selected":""}>${esc(c.code+" "+c.short)}</option>`).join("")}</select></label>
     <label class="f">Source channel<select id="l_src">${CHANNELS.map(c=>`<option ${l.source===c?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
     <label class="f">Product interest<input id="l_prod" value="${esc(l.product)}"></label>
     <label class="f" id="l_engW" ${l.segment==="corporate"?"":"hidden"}>In-house course (engagement rate)<select id="l_eng"><option value="">–</option>${engList().map(e=>`<option value="${esc(e.name)}" ${l.engageCourse===e.name?"selected":""}>${esc(e.name)}${e.fee?" · "+R(e.fee):" · rate not set"}</option>`).join("")}</select></label></div>
-   <div class="row"><label class="f">Stage<select id="l_stage">${stagesFor(l).map(s=>`<option ${l.stage===s?"selected":""}>${esc(s)}</option>`).join("")}</select></label>
-    <label class="f">Value (R, excl. VAT)<input id="l_val" type="number" min="0" value="${esc(l.value||"")}"></label>
+   ${l.crmDealId?`<p class="note">This lead is a deal in the <a href="${CRM_URL}" target="_blank" rel="noopener">Follow-up CRM</a>. Change its stage and value there; they come back here when the campaign loads.</p>`:`<p class="note" id="l_crmNote" ${l.segment==="corporate"?"":"hidden"}>Saving a corporate lead adds it to the Follow-up CRM as a Lead-stage deal (owner ${esc(crmUser())}), with the next step below as its first follow-up.</p>`}
+   <div class="row"><label class="f">Stage<select id="l_stage" ${l.crmDealId?"disabled":""}>${stagesFor(l).map(s=>`<option ${l.stage===s?"selected":""}>${esc(s)}</option>`).join("")}</select></label>
+    <label class="f">Value (R, excl. VAT)<input id="l_val" type="number" min="0" value="${esc(l.value||"")}" ${l.crmDealId?"disabled":""}></label>
     <label class="f">Next step<input id="l_next" value="${esc(l.nextStep)}"></label><label class="f">Next date<input id="l_nd" type="date" value="${esc(l.nextDate)}"></label></div>
    <div class="row"><label class="f">Consent basis (POPIA)<input id="l_cons" value="${esc(l.consent)}" placeholder="e.g. requested info via form 12 Jan"></label><label class="f"><input type="checkbox" id="l_opt" ${l.optOut?"checked":""}> Opted out of marketing</label></div>
    <label class="f">Notes<textarea id="l_notes" style="min-height:70px">${esc(l.notes)}</textarea></label>
    ${l.history.length?`<p class="note">History: ${l.history.map(h=>esc(h.at+" "+h.stage)).join(" → ")}</p>`:""}`,()=>{
     const nm=$("#l_name").value.trim();if(!nm){$("#l_name").style.borderColor="var(--bad)";return false;}
-    const seg=$("#l_seg").value,st=$("#l_stage").value;
+    const seg=l.crmDealId?"corporate":$("#l_seg").value,st=l.crmDealId?l.stage:$("#l_stage").value;
     Object.assign(l,{name:nm,org:$("#l_org").value,role:$("#l_role").value,contact:$("#l_contact").value,segment:seg,campaign:$("#l_camp").value,source:$("#l_src").value,product:$("#l_prod").value,engageCourse:seg==="corporate"?$("#l_eng").value:"",
-      value:+$("#l_val").value||0,nextStep:$("#l_next").value,nextDate:$("#l_nd").value,consent:$("#l_cons").value,optOut:$("#l_opt").checked,notes:$("#l_notes").value});
+      value:l.crmDealId?l.value:(+$("#l_val").value||0),nextStep:$("#l_next").value,nextDate:$("#l_nd").value,consent:$("#l_cons").value,optOut:$("#l_opt").checked,notes:$("#l_notes").value});
     const stages=seg==="corporate"?CORP_STAGES:IND_STAGES;const ns=stages.includes(st)?st:stages[0];
     if(ns!==l.stage||!l.history.length){l.history.push({at:today(),stage:ns});}l.stage=ns;
-    if(isNew)S.leads.push(l);mark();render();});
-  $("#l_seg").onchange=()=>{const st=$("#l_seg").value==="corporate"?CORP_STAGES:IND_STAGES;$("#l_stage").innerHTML=st.map(s=>`<option>${esc(s)}</option>`).join("");$("#l_engW").hidden=$("#l_seg").value!=="corporate";};
+    if(isNew)S.leads.push(l);mark();render();
+    if(seg==="corporate"&&!l.crmDealId)crmSend(l);});
+  $("#l_seg").onchange=()=>{const st=$("#l_seg").value==="corporate"?CORP_STAGES:IND_STAGES;$("#l_stage").innerHTML=st.map(s=>`<option>${esc(s)}</option>`).join("");$("#l_engW").hidden=$("#l_seg").value!=="corporate";if($("#l_crmNote"))$("#l_crmNote").hidden=$("#l_seg").value!=="corporate";};
   // Pre-fill the value from the course's engagement rate when it is empty or still the previous course's rate (register card 5 A); always editable.
   let engPrev=(engList().find(e=>e.name===l.engageCourse)||{}).fee||0;
   $("#l_eng").onchange=()=>{const e=engList().find(x=>x.name===$("#l_eng").value),cur=+$("#l_val").value||0;
@@ -567,13 +673,13 @@ function editLead(l,isNew){
 
 /* ---------- KPIs (card 12: three pages, weekly entry) ---------- */
 let kpiPage="overview";
-const isMql=l=>l.stage!=="Lead"&&l.stage!=="New corporate lead"&&!(l.stage==="Lost"&&l.history.length<2);
+const isMql=l=>l.stage!=="Lead"&&!(l.stage==="Lost"&&l.history.length<2);
 function wk(w){S.weekly[w]=S.weekly[w]||{spend:{},answers:{}};return S.weekly[w];}
 function totals(){
   const W=Object.values(S.weekly);const sum=k=>W.reduce((a,x)=>a+(+x[k]||0),0);
   const spend=W.reduce((a,x)=>a+Object.values(x.spend||{}).reduce((b,v)=>b+(+v||0),0),0);
   const leads=S.leads.length,mql=S.leads.filter(isMql).length,enr=S.leads.filter(l=>l.stage==="Enrolled").length;
-  const corp=S.leads.filter(l=>l.segment==="corporate"&&CORP_STAGES.indexOf(l.stage)>=2&&l.stage!=="Lost").length;
+  const corp=S.leads.filter(l=>l.segment==="corporate"&&CORP_STAGES.indexOf(l.stage)>=OPP_FROM&&l.stage!=="Lost").length;
   const pipe=S.leads.filter(l=>l.segment==="corporate"&&!["Won","Lost"].includes(l.stage)).reduce((a,l)=>a+(+l.value||0),0);
   const won=S.leads.filter(l=>l.stage==="Won").reduce((a,l)=>a+(+l.value||0),0);
   const pimpr=S.posts.filter(p=>p.status==="posted").reduce((a,p)=>a+(+p.metrics.impr||0),0);
@@ -601,7 +707,7 @@ function vKpi(){
       ["Leads",c=>S.leads.filter(l=>l.campaign===c.id).length],
       ["Marketing-qualified",c=>S.leads.filter(l=>l.campaign===c.id&&isMql(l)).length],
       ["Enrollments",c=>S.leads.filter(l=>l.campaign===c.id&&l.stage==="Enrolled").length],
-      ["Corporate opportunities",c=>S.leads.filter(l=>l.campaign===c.id&&l.segment==="corporate"&&CORP_STAGES.indexOf(l.stage)>=2&&l.stage!=="Lost").length],
+      ["Corporate opportunities",c=>S.leads.filter(l=>l.campaign===c.id&&l.segment==="corporate"&&CORP_STAGES.indexOf(l.stage)>=OPP_FROM&&l.stage!=="Lost").length],
       ["Won value",c=>R(S.leads.filter(l=>l.campaign===c.id&&l.stage==="Won").reduce((a,l)=>a+(+l.value||0),0))],
       ["Lead to MQL",c=>{const a=S.leads.filter(l=>l.campaign===c.id);return a.length?Math.round(100*a.filter(isMql).length/a.length)+"%":"–";}]
     ].map(([n,f])=>`<tr><td>${esc(n)}</td>${S.campaigns.map(c=>`<td>${typeof f(c)==="number"?fmt(f(c)):esc(f(c))}</td>`).join("")}</tr>`).join("")}</table>
@@ -610,7 +716,7 @@ function vKpi(){
     const C=S.leads.filter(l=>l.segment==="corporate"),mx=Math.max(1,...CORP_STAGES.map(s=>C.filter(l=>l.stage===s).length));
     const closed=C.filter(l=>["Won","Lost"].includes(l.stage)),won=C.filter(l=>l.stage==="Won");
     const age=l=>daysBetween((l.history.slice(-1)[0]||{at:l.created}).at,today());
-    return tabs+`<div class="kpis">${kcard("Open pipeline",R(T.pipe),"pipeline")}${kcard("Win rate",closed.length?Math.round(100*won.length/closed.length)+"%":"–","winrate")}${kcard("Average deal",won.length?R(won.reduce((a,l)=>a+(+l.value||0),0)/won.length):"–","deal")}${kcard("Proposals",fmt(C.filter(l=>CORP_STAGES.indexOf(l.stage)>=4&&l.stage!=="Lost").length),"proposals")}</div>
+    return tabs+`<div class="kpis">${kcard("Open pipeline",R(T.pipe),"pipeline")}${kcard("Win rate",closed.length?Math.round(100*won.length/closed.length)+"%":"–","winrate")}${kcard("Average deal",won.length?R(won.reduce((a,l)=>a+(+l.value||0),0)/won.length):"–","deal")}${kcard("Proposals",fmt(C.filter(l=>CORP_STAGES.indexOf(l.stage)>=CORP_STAGES.indexOf("Proposal")&&l.stage!=="Lost").length),"proposals")}</div>
      <div class="card"><h3>Corporate pipeline by stage</h3>${CORP_STAGES.map(s=>{const n=C.filter(l=>l.stage===s);return `<div class="hbar"><span>${esc(s)}</span><div class="bar"><i style="width:${100*n.length/mx}%"></i></div><span>${n.length}${n.length&&s!=="Lost"?" · "+R(n.reduce((a,l)=>a+(+l.value||0),0)):""}</span></div>`;}).join("")}</div>
      <div class="card"><h3>Ageing (days in current stage)</h3>${C.filter(l=>!["Won","Lost"].includes(l.stage)).sort((a,b)=>age(b)-age(a)).map(l=>`<div>${esc(l.name)} · ${esc(l.org||"")} · ${esc(l.stage)} · <span class="pill ${age(l)>30?"bad":age(l)>14?"warn":""}">${age(l)} days</span></div>`).join("")||'<p class="empty">No open corporate leads.</p>'}</div>`;}
   const w=curWeek();

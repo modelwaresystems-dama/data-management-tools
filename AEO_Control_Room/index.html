@@ -9,9 +9,9 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="UTF-8">
-<meta name="version" content="1.5.0">
+<meta name="version" content="1.6.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-18T16:30+02:00">
+<meta name="build-date" content="2026-12-21T13:45+02:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AEO Control Room | Modelware Systems</title>
 <meta name="description" content="Modelware's AI visibility control room: weekly brief, task management, content register (pages and articles from draft to published), decisions, prompt review and experiment register. ChatFeatured observes; the evidence ledger lives in the private GitHub repo modelware_app_storage/chatfeatured.">
@@ -122,6 +122,7 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
   <button class="tab" data-p="visibility"><i class="fa-solid fa-chart-line"></i> Visibility</button>
   <button class="tab" data-p="prompts"><i class="fa-solid fa-comments"></i> Prompts</button>
   <button class="tab" data-p="experiments"><i class="fa-solid fa-flask"></i> Experiments</button>
+  <button class="tab" data-p="aisources"><i class="fa-solid fa-code-compare"></i> AI sources <span class="pill" id="aisPill">0</span></button>
 </div>
 
 <section class="panel active" id="panel-brief"><div id="briefBody" class="notice w"><b>Step 1:</b> fill in the GitHub connection above (it is already filled if the ACPP board is connected in this browser) and click <b>Save &amp; connect</b>. The weekly brief, tasks and decisions (with the defaults Claude applied) load from <code>modelware_app_storage/chatfeatured</code>.</div></section>
@@ -188,6 +189,29 @@ footer{margin-top:20px;color:var(--muted);font-size:.78rem;text-align:center}
   <div class="card"><h2><i class="fa-solid fa-scale-balanced"></i> Prompt health</h2><div id="promptHealth"></div></div>
 </section>
 
+
+<section class="panel" id="panel-aisources">
+  <div class="card">
+    <h2><i class="fa-solid fa-code-compare"></i> Google AI, Bing AI and Chatfeatured compared <span class="badge g" id="aisAsOf"></span></h2>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="small mut">Window:</span>
+      <button class="sec" id="aisWinOwn" aria-pressed="true">Longest per source</button>
+      <button class="sec" id="aisWin3m" aria-pressed="false">Last 3 months</button>
+      <span class="small mut" id="aisWinNote"></span>
+    </div>
+    <div class="grid g4" id="aisKpis" style="margin-top:12px"></div>
+    <div class="small mut" id="aisSources" style="margin-top:8px"></div>
+  </div>
+  <div class="card"><h2><i class="fa-solid fa-layer-group"></i> By topic <span class="small mut" style="font-weight:400">(rank 1 = that source's top topic; click a topic for its pages)</span></h2>
+    <div style="overflow-x:auto"><table id="aisTopics"><thead><tr><th>Topic</th><th>Prompts tracked</th><th>Google AI impressions</th><th>Bing AI citations</th><th>Chatfeatured runs</th><th>AI visits (GA)</th><th>Pages in all 3</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card"><h2><i class="fa-solid fa-triangle-exclamation"></i> Where the sources disagree</h2><div id="aisGaps"></div></div>
+  <div class="card"><h2><i class="fa-solid fa-envelope-open-text"></i> Ask Chatfeatured to explain the differences</h2>
+    <div class="small mut" style="margin-bottom:8px">Built from the engine-level differences above. Copy it into a message or support ticket to Chatfeatured; nothing is sent from here.</div>
+    <textarea id="aisQ" rows="12" style="width:100%;font:inherit" readonly></textarea>
+    <div class="row" style="margin-top:8px"><button class="pri" id="aisCopy"><i class="fa-solid fa-copy"></i> Copy</button><span class="small mut" id="aisCopied"></span></div>
+  </div>
+</section>
 <section class="panel" id="panel-experiments">
   <div class="card">
     <h2><i class="fa-solid fa-flask"></i> Experiment register</h2>
@@ -257,7 +281,7 @@ async function ghLoad(){
     const files=(await ghList('ledger/snapshots')).filter(f=>f.type==='file'&&f.name.endsWith('.json')).map(f=>f.name).sort();
     S.snapshots=(await Promise.all(files.map(n=>ghJson('ledger/snapshots/'+n)))).filter(Boolean);
     for(const k of ['tasks','decisions','experiments','content'])S[k]=await ghJson(k+'.json');
-    S.aiImports=await ghJson('ai-reports/imports.json').catch(()=>null);S.wpplan=await ghJson('wpfix/plan.json');S.outbox=await ghJson('wpfix/outbox.json');
+    S.aiImports=await ghJson('ai-reports/imports.json').catch(()=>null);S.aiComp=await ghJson('ai-reports/comparison/latest.json').catch(()=>null);S.aiGapsLog=await ghJson('ai-reports/comparison/gaps-log.json').catch(()=>null);S.wpplan=await ghJson('wpfix/plan.json');S.outbox=await ghJson('wpfix/outbox.json');
     S.readOnly=false;$('ledgerName').textContent=GH.owner()+'/'+GH.repo()+'@'+GH.branch()+' · '+GH.dir()+(S.who?' · signed in as '+S.who:'');
     S.dirty.clear();$('btnSaveAll').disabled=true;$('dirtyFlag').textContent='';
     afterLoad();ghStatus('loaded · '+S.snapshots.length+' snapshot'+(S.snapshots.length===1?'':'s')+' fresh from repo',true);ghPanel(false);
@@ -289,7 +313,7 @@ document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelect
   document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+t.dataset.p));});
 
 function afterLoad(){S.snap=S.snapshots[S.snapshots.length-1]||null;$('asOf').textContent=S.snap?S.snap.asOf:'no snapshot';
-  renderBrief();renderTasks();renderContent();renderDecisions();renderVisibility();renderPrompts();renderExperiments();}
+  renderBrief();renderTasks();renderContent();renderDecisions();renderVisibility();renderPrompts();renderExperiments();renderAiSources();}
 
 function rangeBar(v,lo,hi){if(v==null)return '';return `<div class="rng" title="${fmt(lo)}–${fmt(hi)}%"><div class="band" style="left:${lo}%;width:${Math.max(hi-lo,.5)}%"></div><div class="pt" style="left:${v}%"></div></div>`;}
 function delta(d){if(d==null)return '<span class="mut">new</span>';const c=d>0?'up':d<0?'down':'mut';return `<span class="${c}">${d>0?'+':''}${fmt(d)} pt</span>`;}
@@ -297,11 +321,53 @@ function delta(d){if(d==null)return '<span class="mut">new</span>';const c=d>0?'
 /* v1.5.0 (D-54): AI Overviews / Bing AI import line, read from ai-reports/imports.json so a stale import shows. */
 function aiImportsCard(){const a=S.aiImports;const lim=(a&&a.staleDays)||35;
   const rows=['google','bing'].map(k=>{const x=a&&a.sources&&a.sources[k];const label=x?.label||(k==='google'?'Google AI Overviews / AI Mode':'Bing AI Performance');
-    if(!x||!x.lastImportAt)return `<li><b>${esc(label)}:</b> <span class="pill">never imported</span> monthly import due on the first working day</li>`;
+    if(!x||!x.lastImportAt)return `<li><b>${esc(label)}:</b> <span class="pill">never imported</span> weekly import due on Thursday</li>`;
     const days=Math.floor((Date.now()-Date.parse(x.lastImportAt))/864e5);const stale=days>lim;
     const tot=x.totals?` · ${Number(x.totals.clicks||0).toLocaleString()} clicks, ${Number(x.totals.impressions||x.totals.citations||0).toLocaleString()} ${x.totals.citations!=null?'citations':'impressions'}`:'';
     return `<li><b>${esc(label)}:</b> last import ${esc(String(x.lastImportAt).slice(0,10))} (${days} day${days===1?'':'s'} ago)${x.coversFrom?`, covers ${esc(x.coversFrom)} to ${esc(x.coversTo)}`:''}${esc(tot)} ${stale?`<span class="pill">stale: over ${lim} days</span>`:''}</li>`;}).join('');
-  return `<div class="card"><h2><i class="fa-solid fa-robot"></i> AI Overviews and Bing AI imports</h2><ul class="tight">${rows}</ul><div class="small mut" style="margin-top:6px">Monthly, first working day. Drop folder: ${esc(GH.dir())}/ai-reports/YYYY-MM/ · stale after ${lim} days</div></div>`;}
+  return `<div class="card"><h2><i class="fa-solid fa-robot"></i> AI Overviews and Bing AI imports</h2><ul class="tight">${rows}</ul><div class="small mut" style="margin-top:6px">Weekly, Thursdays (D-55). Drop folder: ${esc(GH.dir())}/ai-reports/YYYY-MM/ · stale after ${lim} days</div></div>`;}
+
+/* ---------- v1.6.0 (D-55): AI sources compared (Google AI Overviews, Bing AI, Chatfeatured, GA AI visits) ---------- */
+S.aisWin='own';S.aisOpen=new Set();
+const AIS_KIND={searchedNotTracked:['Searched but not tracked','Real AI search shows this page, but none of our tracked prompts cite it. Action: a new prompt is added automatically (5 a week at most).'],
+  trackedNotSearched:['Tracked but rarely searched','Our prompts cite it, but real AI search barely shows it. Action: a Fix Desk referral is created automatically (3 a week at most).'],
+  engineMismatch:['Same engine, different answer','Chatfeatured\'s runs on an engine disagree with that engine\'s own report. Action: listed in the question for Chatfeatured below.'],
+  untrackedTopic:['Topic with no prompts','A topic real AI search shows a lot, with no prompt tagged for it. Action: a new prompt is added automatically.']};
+function aisView(){const c=S.aiComp;return c&&c.views?(c.views[S.aisWin]||c.views.own):null;}
+function aisRank(v,r){return v?`${Number(v).toLocaleString()} <span class="mut small">#${r??'–'}</span>`:'<span class="mut">–</span>';}
+function aiSourcesBriefCard(){const c=S.aiComp;const v=c&&c.views&&c.views.own;if(!v)return '';
+  const g=v.gaps||[];const n=k=>g.filter(x=>x.kind===k).length;
+  return `<div class="card"><h2><i class="fa-solid fa-code-compare"></i> AI sources compared <span class="badge g">${esc(c.asOf)}</span></h2><ul class="tight">
+  <li>${v.totals.pages} of our pages are cited across Google AI, Bing AI and Chatfeatured; <b>${v.totals.inAll3}</b> appear in all three.</li>
+  <li>${n('searchedNotTracked')+n('untrackedTopic')} searched but not tracked, ${n('trackedNotSearched')} tracked but rarely searched, ${n('engineMismatch')} engine differences to ask Chatfeatured about.</li></ul>
+  <div class="small mut" style="margin-top:6px">Details in the AI sources tab.</div></div>`;}
+function aisLogFor(id){return (S.aiGapsLog?.items||[]).find(x=>x.gapId===id);}
+function renderAiSources(){const c=S.aiComp;const v=aisView();
+  $('aisPill').textContent=c?((c.views?.own?.gaps||[]).filter(g=>g.kind!=='engineMismatch'&&!aisLogFor(g.id)).length):0;
+  if(!v){$('aisKpis').innerHTML='<div class="notice w">No comparison yet: the weekly AI import builds ai-reports/comparison/latest.json.</div>';return;}
+  $('aisAsOf').textContent=c.asOf;$('aisWinOwn').setAttribute('aria-pressed',S.aisWin==='own');$('aisWin3m').setAttribute('aria-pressed',S.aisWin==='m3');
+  $('aisWinOwn').className=S.aisWin==='own'?'pri':'sec';$('aisWin3m').className=S.aisWin==='m3'?'pri':'sec';$('aisWin3m').disabled=!c.views.m3;
+  const w=v.window||{};const wl=k=>w[k]?`${w[k][0]} to ${w[k][1]}`:'';
+  $('aisWinNote').textContent=`Google ${wl('google')} · Bing ${wl('bing')} · Chatfeatured and GA ${wl('chatfeatured')}`;
+  const t=v.totals;
+  $('aisKpis').innerHTML=[['Pages cited, any source',t.pages,`${t.inAll3} in all three`],['Google AI impressions',t.gImpr,`${t.gClicks.toLocaleString()} clicks`],['Bing AI citations',t.bCit,'no clicks reported'],['Chatfeatured runs citing us',t.cfRuns,`AI visits (GA): ${t.gaSessions}`]]
+    .map(([l,val,d])=>`<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${Number(val).toLocaleString()}</div><div class="d mut">${esc(d)}</div></div>`).join('');
+  $('aisSources').innerHTML=Object.values(c.sources||{}).map(x=>esc(x)).join('<br>')+(c.notes||[]).map(x=>'<br>'+esc(x)).join('');
+  const pagesBy=id=>v.pages.filter(p=>p.topic===id).sort((a,b)=>(b.gImpr+2*b.bCit+3*b.cfRuns)-(a.gImpr+2*a.bCit+3*a.cfRuns));
+  $('aisTopics').querySelector('tbody').innerHTML=v.topics.map(tp=>{const open=S.aisOpen.has(tp.id);
+    const head=`<tr class="aisT" data-id="${esc(tp.id)}" style="cursor:pointer"><td><i class="fa-solid fa-caret-${open?'down':'right'}"></i> <b>${esc(tp.label)}</b> <span class="mut small">${tp.pages} pages</span></td><td>${tp.promptsTracked||'<span class="pill">none</span>'}</td><td>${aisRank(tp.gImpr,tp.gImprRank)}</td><td>${aisRank(tp.bCit,tp.bCitRank)}</td><td>${aisRank(tp.cfRuns,tp.cfRunsRank)}</td><td>${tp.gaSessions||'<span class="mut">–</span>'}</td><td>${tp.inAll3}</td></tr>`;
+    if(!open)return head;
+    return head+pagesBy(tp.id).slice(0,25).map(p=>`<tr class="small"><td style="padding-left:26px"><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.path)}</a></td><td></td><td>${aisRank(p.gImpr,p.gImprRank)}</td><td>${aisRank(p.bCit,p.bCitRank)}</td><td>${aisRank(p.cfRuns,p.cfRunsRank)} <span class="mut" title="Chatfeatured runs on Google AI / Bing Copilot Search">(G ${p.cfBy.googleAI} · B ${p.cfBy.bingCopilot})</span></td><td>${p.gaSessions||''}</td><td>${p.gImpr&&p.bCit&&p.cfRuns?'<i class="fa-solid fa-check"></i>':''}</td></tr>`).join('');}).join('');
+  document.querySelectorAll('.aisT').forEach(r=>r.onclick=()=>{const id=r.dataset.id;S.aisOpen.has(id)?S.aisOpen.delete(id):S.aisOpen.add(id);renderAiSources();});
+  const gaps=v.gaps||[];
+  $('aisGaps').innerHTML=Object.entries(AIS_KIND).map(([k,[title,desc]])=>{const gs=gaps.filter(g=>g.kind===k);if(!gs.length)return '';
+    return `<h3 style="margin:12px 0 4px">${esc(title)} <span class="pill">${gs.length}</span></h3><div class="small mut">${esc(desc)}</div><ul class="tight">${gs.map(g=>{const L=aisLogFor(g.id);
+      const st=L?(L.action==='prompt'?`<span class="badge g">prompt added: ${esc(L.promptText||L.promptId)}</span>`:`<span class="badge g">${esc(L.fixId)} / ${esc(L.taskId)}</span>`):(g.action==='ask'?'':(S.aisWin==='own'?'<span class="badge">queued for the next weekly run</span>':''));
+      return `<li><b>${esc(g.path||g.topic)}</b>${g.engine?' ('+esc(g.engine)+')':''}: ${esc(g.why)}. ${st}</li>`;}).join('')}</ul>`;}).join('')||'<div class="mut">No differences crossed the thresholds.</div>';
+  $('aisQ').value=v.questions||'';}
+$('aisWinOwn').onclick=()=>{S.aisWin='own';renderAiSources();};
+$('aisWin3m').onclick=()=>{S.aisWin='m3';renderAiSources();};
+$('aisCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('aisQ').value);$('aisCopied').textContent='Copied';}catch(e){$('aisQ').select();$('aisCopied').textContent='Press Ctrl+C to copy';}};
 /* ---------- brief ---------- */
 function renderBrief(){const s=S.snap;if(!s){$('briefBody').innerHTML='No snapshot found in ledger/snapshots.';return;}
   const b=s.brief||{},m=s.summary;const openTasks=(S.tasks?.tasks||[]).filter(t=>t.status!=='done');const openDec=(S.decisions?.decisions||[]).filter(d=>d.status!=='answered');
@@ -318,6 +384,7 @@ function renderBrief(){const s=S.snap;if(!s){$('briefBody').innerHTML='No snapsh
     <div class="card"><h2><i class="fa-solid fa-bolt"></i> Actions this week</h2><ul class="tight">${(b.actions||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
   </div>
   ${aiImportsCard()}
+  ${aiSourcesBriefCard()}
   <div class="card"><h2><i class="fa-solid fa-circle-info"></i> How to read these numbers</h2><ul class="tight">${(s.notes||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="small mut" style="margin-top:6px">Source: ${esc(s.source)} · generated ${esc(s.generatedAt)}</div></div>`;}
 
 /* ---------- tasks ---------- */

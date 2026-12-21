@@ -6,7 +6,7 @@
    Runs in the browser (window.OwnGen) and in node (module.exports) so it can be tested.
    Everything it writes is synthetic and marked dataClass GENERATED. */
 (function (root) {
-  const GEN_VERSION = '1.0.0';
+  const GEN_VERSION = '1.1.0';
   const TEMPLATE = 'U04';
   const MONTHS = (() => { const a = []; for (let y = 2025; y <= 2026; y++) for (let m = 1; m <= 12; m++) a.push(y + '-' + String(m).padStart(2, '0')); return a })();
   /* types whose records belong to one use case and are copied for the participant's */
@@ -195,6 +195,11 @@
     dps.forEach(x => link(N, 'consumes', x));
     if (UP.capability && typeOf[UP.capability] === 'BusinessCapability') link(prc.id, 'uses', UP.capability);
 
+    /* 5b. AI technique (register 2adf7062 c24): the participant's own families decide the dashboard's By AI technique category and the evaluation suite; with no pick it keeps lighthouse 1's */
+    const fams = (EV.techniques || []).filter(f => /^ATF-0[1-8]$/.test(f));
+    if (fams.length) { const pm = (NEW.UseCaseProcessMap || []).find(x => x.useCase === N);
+      if (pm) { pm.techniqueFamilies = fams.slice(); const nm = fams.map(f => ((E.AITechniqueFamily || []).find(a => a.id === f) || { name: f }).name); pm.aiTechnique = EV.technique || nm.join(' plus '); pm.techniqueFrom = 'participant' }
+      (E.AITechniqueFamily || []).forEach(a => { const l = (a.useCases || []).filter(u => u !== N); if (fams.includes(a.id)) l.push(N); a.useCases = l }) }
     /* 6. write */
     Object.entries(NEW).forEach(([t, v]) => { E[t] = (E[t] || []).concat(v) });
     LN.forEach(l => L.push(l));

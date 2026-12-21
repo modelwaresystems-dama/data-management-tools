@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.4.1">
-<meta name="released" content="2026-12-18 11:30 SAST">
+<meta name="version" content="1.5.0">
+<meta name="released" content="2026-12-21 12:30 SAST">
 <meta name="mw-asset" content="true">
 <title>Training Budget &amp; PAX Pricing</title>
 <style>
@@ -196,6 +196,17 @@ if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path
 </section>
 
 <section class="card">
+  <h2>4b. In-house engagement rates</h2>
+  <p class="sub">One fee for running a course in-house for one organisation, covering up to the stated number of delegates (Howard 21 Dec 2026: an engagement rate per course, not a day rate). You set the fee. Beside it are what one public run of the same course earns and costs, as a floor. The fees are published with the prices, so the LinkedIn Campaign Manager reads them from here.</p>
+  <div class="scroll">
+  <table id="engTbl">
+    <thead><tr><th class="l">Offer in-house</th><th class="l">Course</th><th>Engagement fee (ZAR excl. VAT)</th><th>Up to delegates</th><th>Fee per delegate at that size</th><th>Public run earns</th><th>Public run costs</th><th class="l">Check</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</section>
+
+<section class="card">
   <h2>5. Simulate price per student and students per course</h2>
   <p class="sub">Pick a product. Each cell is the company's profit before tax for the year if that product sells at that price with that many delegates per course, and every other product stays at its required price and planned PAX. Green cells reach the profit target, red cells do not. The outlined cell is the plan.</p>
   <div class="grid noprint" style="margin-bottom:10px">
@@ -332,9 +343,15 @@ function defaults(){
   s.lines = (BASE.lines||[]).map(function(l){ return Object.assign({},l); });
   s.revenue = (BASE.revenue||[]).map(function(r){ return Object.assign({next:r.k==="K"?r.amt:0},r); });
   s.products = (BASE.products||[]).map(function(p){ return Object.assign({group:""},p); });
+  engDefaults(s.products);
   applyPeriods(s);
   s.cal = calDefaults();
   return s;
+}
+// In-house engagement rate per course (Howard 21 Dec 2026, register cards 1-4): a fixed fee per in-house run for up to N delegates.
+// Offered by default for DMC and the CDMP Specialist 3-day course only (card 3 C). The fee is never filled for him (card 4 A).
+function engDefaults(list){
+  (list||[]).forEach(function(p){ if(!p.engage) p.engage = {on: p.group==="DMC" || (p.group==="Specialist" && num(p.days)===3), fee:"", maxPax:""}; });
 }
 function hasPeriods(){ return !!(BASE && BASE.lines && BASE.lines.length && BASE.lines[0].ad!==undefined); }
 function est(x, how){ return how==="ly" ? num(x.ly) : how==="avg" ? num(x.ad)/3 : 0; }
@@ -599,6 +616,7 @@ function calc(){
   $("priceTbl").tFoot.innerHTML = '<tr><td class="l">Total public</td><td>'+zar(m.mustEarn)+'</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>'+zar(m.revPublic)+'</td></tr>';
 
   // ---- simulation
+  renderEngage(m);
   renderSim(m);
 
   // ---- calendar
@@ -641,6 +659,40 @@ function simAxes(m){
   if(!seen[o.zarR] && isFinite(o.zarR)){ prices.push(o.zarR); prices.sort(function(a,b){return a-b;}); }
   return {idx:idx, o:o, paxes:paxes, prices:prices};
 }
+function engCheck(o, e){
+  var fee = num(e.fee), mx = num(e.maxPax);
+  if(!e.on) return "";
+  if(!(fee>0)) return '<span class="note">Enter the fee</span>';
+  if(!(mx>0)) return '<span class="note">Enter the group size it covers</span>';
+  if(o && isFinite(o.costCourse) && fee < o.costCourse) return '<span class="neg">Below what a public run costs ('+zar(o.costCourse)+')</span>';
+  return '<span class="pos">OK</span>';
+}
+function engRow(o){ return LAST ? LAST.rows.filter(function(r){ return r.pr===o; })[0] : null; }
+function renderEngage(m){
+  var tb = $("engTbl").tBodies[0];
+  tb.innerHTML = S.products.map(function(p,i){
+    var e = p.engage||{}, o = m.rows.filter(function(r){ return r.pr===p; })[0];
+    var per = num(e.fee)>0 && num(e.maxPax)>0 ? zar(num(e.fee)/num(e.maxPax)) : "–";
+    return '<tr'+(e.on?'':' style="opacity:.55"')+'><td class="l"><input type="checkbox" data-eon="'+i+'"'+(e.on?" checked":"")+' aria-label="Offer '+esc(p.name)+' in-house"></td>'+
+      '<td class="l"><b>'+esc(p.name)+'</b> <span class="note">'+num(p.days)+' days</span></td>'+
+      '<td><input type="number" min="0" step="1000" data-efee="'+i+'" value="'+esc(e.fee)+'"'+(e.on?"":" disabled")+' aria-label="Engagement fee for '+esc(p.name)+'"></td>'+
+      '<td><input type="number" min="1" step="1" data-emax="'+i+'" value="'+esc(e.maxPax)+'"'+(e.on?"":" disabled")+' aria-label="Delegates covered for '+esc(p.name)+'"></td>'+
+      '<td id="eper'+i+'">'+per+'</td><td>'+(o?zar(o.revCourse):"–")+'</td><td>'+(o?zar(o.costCourse):"–")+'</td><td class="l" id="echk'+i+'">'+engCheck(o,e)+'</td></tr>';
+  }).join("");
+}
+$("engTbl").addEventListener("input", function(ev){
+  var t = ev.target, i, p;
+  if(t.dataset.efee!==undefined){ i=+t.dataset.efee; p=S.products[i]; p.engage.fee = t.value===""?"":num(t.value); }
+  else if(t.dataset.emax!==undefined){ i=+t.dataset.emax; p=S.products[i]; p.engage.maxPax = t.value===""?"":num(t.value); }
+  else return;
+  var e = p.engage; save();
+  $("eper"+i).textContent = num(e.fee)>0 && num(e.maxPax)>0 ? zar(num(e.fee)/num(e.maxPax)) : "–";
+  $("echk"+i).innerHTML = engCheck(engRow(p), e);
+});
+$("engTbl").addEventListener("change", function(ev){
+  var t = ev.target; if(t.dataset.eon===undefined) return;
+  var p = S.products[+t.dataset.eon]; p.engage.on = t.checked; save(); if(LAST) renderEngage(LAST);
+});
 function renderSim(m){
   var ax = simAxes(m); var th = $("simTbl").tHead, tb = $("simTbl").tBodies[0];
   if(!ax){ th.innerHTML=""; tb.innerHTML=""; return; }
@@ -866,7 +918,12 @@ function pricesDoc(){
     published:new Date().toISOString(), note:"ZAR prices exclude VAT. Written by the Training Budget app; read by other apps. Do not edit by hand.",
     products:LAST.rows.map(function(o){ return {name:o.name, group:o.group, days:o.days, courses:o.courses, pax:o.pax, delegates:o.n,
       zarPrice:o.zarR, usdPrice:o.usdR, currentList:o.list, revenuePerCourse:Math.round(o.revCourse), costPerCourse:Math.round(o.costCourse),
-      breakEvenPax:isFinite(o.be)?o.be:null, revenueNeeded:Math.round(o.need)}; })};
+      breakEvenPax:isFinite(o.be)?o.be:null, revenueNeeded:Math.round(o.need)}; }),
+    // In-house engagement rates (added in app v1.5.0, 21 Dec 2026). fee = one in-house run for up to maxPax delegates, ZAR excl. VAT.
+    engagement:S.products.filter(function(p){ return p.engage && p.engage.on; }).map(function(p){
+      var o = LAST.rows.filter(function(r){ return r.pr===p; })[0], fee = num(p.engage.fee), mx = num(p.engage.maxPax);
+      return {name:p.name, group:p.group||"", days:num(p.days), fee:fee>0?fee:null, maxPax:mx>0?mx:null,
+        publicRevenuePerCourse:o&&isFinite(o.revCourse)?Math.round(o.revCourse):null, costPerCourse:o&&isFinite(o.costCourse)?Math.round(o.costCourse):null}; })};
 }
 async function publishPrices(){
   await ghPutText(folderPath("prices/current.json"), JSON.stringify(pricesDoc(),null,1)+"\n", "Training prices published (app v"+VERSION+")");
@@ -952,7 +1009,7 @@ function applyScenario(d){
   if(!BASE){ status("Load the base data first.", true); return; }
   if(d.base && d.base!==BASE.id){ status("That scenario was built on "+d.base+", but "+BASE.id+" is loaded. Load that base file first.", true); return; }
   var base = defaults(); Object.keys(base).forEach(function(k){ if(d[k]!==undefined) base[k]=d[k]; });
-  S = base; if(d.name) $("scnName").value = d.name; save(); init();
+  S = base; engDefaults(S.products); if(d.name) $("scnName").value = d.name; save(); init();
   status("Opened scenario “"+(d.name||"from file")+"”"+(d.saved?" saved "+new Date(d.saved).toLocaleString("en-ZA"):"")+".");
 }
 async function refreshLists(){
@@ -975,6 +1032,7 @@ async function connect(){
     var restored = !!(cached && cached.base===BASE.id && cached.lines);
     S = defaults();
     if(restored) Object.keys(S).forEach(function(k){ if(cached[k]!==undefined) S[k]=cached[k]; });
+    engDefaults(S.products);
     var d = BASE.defaults||{}, h = BASE.history||{};
     $("baseSrc").textContent = (BASE.label||BASE.id)+". "+(((BASE.sources||[])[0]||{}).use||"");
     $("fxNote").textContent = d.fxNote || "Editable";

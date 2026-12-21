@@ -15,4 +15,12 @@ rows.forEach(r=>r[0]=true);let p=X.pickToSend_(rows,{[h('b@x.com')]:true},{'c@x.
 A.equal(p.length,25);A(!p.includes(1)&&!p.includes(2));
 rows[0][8]='sent';rows=X.mergeInvites_(c,rows,{},{},h);A.equal(rows[0][8],'sent');A.equal(rows.length,64);
 
+// 1.1.0: bounced and skip statuses survive a refresh and are never sent
+let r2=X.mergeInvites_([{email:'k@x.com'},{email:'s@x.com'},{email:'z@x.com'}],[],{},{},h);
+r2[0][8]='sent';r2[0][8]='bounced 5.4.1';r2[1][8]='skip: DAMA International';
+r2=X.mergeInvites_([{email:'k@x.com'}],r2,{[h('k@x.com')]:true},{},h);
+A.equal(r2[0][8],'bounced 5.4.1');A.equal(r2[1][8],'skip: DAMA International');A.equal(r2[2][8],'');
+r2.forEach(r=>r[0]=true);A.deepStrictEqual(X.pickToSend_(r2,{},{},h),[2]);
+const bl=X.bounceLines_(r2,{},h,'2026-12-21');A.equal(bl.length,1);A.equal(bl[0],h('k@x.com')+',,2026-12-21,5.4.1');
+A.equal(X.bounceLines_(r2,{[h('k@x.com')]:true},h,'d').length,0);
 console.log('optin-invite tests: all passed');

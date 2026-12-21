@@ -101,7 +101,7 @@ To stop sending, set `WELCOME_ENABLED` to `false`. Gmail allows a free account a
 
 ## One-time opt-in invitation to webinar attendees (optin-invite.gs, decision 12A)
 
-Version 1.0.0, 21 Dec 2026. Register "One-time opt-in invite to Teams attendees: decisions" (all A).
+Version 1.1.0, 21 Dec 2026 (1.1.0 adds Bounced and Skip). Register "One-time opt-in invite to Teams attendees: decisions" (all A).
 
 Every Teams attendee whose email Teams recorded (except Modelware addresses, anyone who already opted in and anyone who unsubscribed) gets **one** invitation to join the email list, from president@dama.org.za, and only after you tick their row. POPIA section 69 allows one approach to someone you met through an earlier contact, never a second, so every send is logged in the sheet and as a one-way hash in the private repo (`Meetup_Members/invited_log.csv`). No later build will offer that address again.
 
@@ -120,6 +120,10 @@ The list comes from the private repo (`Meetup_Members/derived/invite_candidates.
 3. Run `inviteRefresh` whenever new Teams reports have come in; it adds new attendees as new rows and never removes or resends anything.
 
 The Member Register shows an **Invited** badge on members who were invited.
+
+### Bounces and rows you never want sent (1.1.0)
+
+Bounces come back to the president@dama.org.za mailbox, which the script can't read. When one arrives, type `bounced` and the code in that row's **Status** (for example `bounced 5.4.1`), then run `inviteRefresh`. The address goes, as a one-way hash, into `Meetup_Members/bounced_log.csv` in the private repo, and the Member Register shows a red **Bounced** badge. Use the filter "Invitation bounced" to list them. To keep a row from ever being sent, type `skip` and a reason (for example `skip: DAMA International`). A refresh never overwrites either status.
 
 ### The invitation (approved 21 Dec 2026, i5 with your comment)
 

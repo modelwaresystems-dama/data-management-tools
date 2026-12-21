@@ -1,7 +1,7 @@
 /**
  * DAMA South Africa: one-time opt-in invitation to webinar attendees (decision 12A)
  *
- * Version 1.0.0 · 2026-12-21 07:30 SAST
+ * Version 1.1.0 · 2026-12-21 13:45 SAST (1.1.0: Bounced and Skip statuses, bounced_log.csv)
  * Register "One-time opt-in invite to Teams attendees: decisions" (21 Dec 2026), all A:
  *   i1 every Teams attendee with an email, except Modelware addresses
  *   i2 this script sends from president@ only the rows you tick in the "Invites" tab
@@ -19,11 +19,17 @@
  *   inviteSendTest()     sends ONE sample invitation to you, so you see exactly what goes out.
  *   inviteSendApproved() sends the rows you ticked (max 25 per run), logs them, never twice.
  * Emails stay in Google and in the private repo. Nothing is sent without your tick.
+ *
+ * Statuses you can type in the Status column (1.1.0):
+ *   bounced ...   the invitation bounced (type e.g. "bounced 5.4.1"). inviteRefresh then adds the
+ *                 address, as a one-way hash, to Meetup_Members/bounced_log.csv; the Member Register
+ *                 shows a "Bounced" badge and nothing in this project emails that address again.
+ *   skip ...      never send this row (e.g. "skip: DAMA International"). Kept on every refresh.
  */
-var INVITE_VERSION = '1.0.0';
+var INVITE_VERSION = '1.1.0';
 var INVITE_TAB = 'Invites', INVITE_BATCH = 25;
 var INVITE_CANDIDATES = 'Meetup_Members/derived/invite_candidates.csv';
-var INVITE_LOG = 'Meetup_Members/invited_log.csv';
+var INVITE_LOG = 'Meetup_Members/invited_log.csv', BOUNCE_LOG = 'Meetup_Members/bounced_log.csv';
 var INVITE_OPTIN_URL = 'https://forms.gle/c3enZ4Ef3AFSwzuv5';
 var INVITE_HEADER = ['Approve', 'Email address', 'First name', 'Last webinar', 'Last date', 'Sessions',
   'Member ID', 'Batch', 'Status', 'Sent at'];
@@ -94,7 +100,7 @@ function mergeInvites_(candidates, existing, logged, blocked, hash) {
   var n = 0;
   rows.forEach(function (row) {
     var e = normEmail_(row[1]);
-    if (row[8] === 'sent') { row[7] = row[7] || ''; return; }
+    if (row[8] === 'sent' || isKept_(row[8])) { row[0] = row[8] === 'sent' ? row[0] : false; return; }
     if (logged[hash(e)]) { row[8] = 'sent'; row[0] = false; return; }
     if (blocked[e]) { row[8] = blocked[e]; row[0] = false; row[7] = ''; return; }
     row[8] = '';
@@ -102,6 +108,16 @@ function mergeInvites_(candidates, existing, logged, blocked, hash) {
     n++;
   });
   return rows;
+}
+/** Statuses you typed by hand that a refresh must never overwrite. */
+function isKept_(status) { return /^\s*(bounced|skip)/i.test(String(status || '')); }
+function isBounced_(status) { return /^\s*bounced/i.test(String(status || '')); }
+/** Bounced rows not yet in the bounce log -> log lines (email_sha256,member_id,bounced_at,reason). */
+function bounceLines_(rows, loggedBounces, hash, today) {
+  return rows.filter(function (r) { return isBounced_(r[8]) && !loggedBounces[hash(r[1])]; }).map(function (r) {
+    var reason = String(r[8]).replace(/^\s*bounced[\s:,-]*/i, '').replace(/[,\r\n]/g, ' ').trim();
+    return [hash(r[1]), r[6] || '', today, reason].join(',');
+  });
 }
 /** Indices of rows to send now: ticked, unsent, not logged, not blocked; at most INVITE_BATCH. */
 function pickToSend_(rows, logged, blocked, hash) {
@@ -119,10 +135,12 @@ function sha256Hex_(s) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s).trim().toLowerCase(), Utilities.Charset.UTF_8)
     .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
 }
-function inviteLogged_() {
-  var cur = ghGet_(INVITE_LOG), set = {};
+function inviteLogged_(path) {
+  path = path || INVITE_LOG;
+  var cur = ghGet_(path), set = {};
   csvObjects_(cur.text ? Utilities.parseCsv(cur.text) : []).forEach(function (o) { if (o.email_sha256) set[o.email_sha256] = true; });
-  return { set: set, text: cur.text || 'email_sha256,member_id,invited_at,batch\n', sha: cur.sha };
+  var header = path === BOUNCE_LOG ? 'email_sha256,member_id,bounced_at,reason\n' : 'email_sha256,member_id,invited_at,batch\n';
+  return { set: set, text: cur.text || header, sha: cur.sha, path: path };
 }
 /** Opted-in and unsubscribed addresses from the response sheet: never invite those. */
 function inviteBlocked_(ss) {
@@ -161,6 +179,9 @@ function inviteRefresh() {
   var rows = mergeInvites_(cands, inviteRows_(s.sh), logged.set, inviteBlocked_(s.ss), sha256Hex_);
   inviteWrite_(s.sh, rows);
   inviteBackfillLog_(rows, logged);
+  var bounces = inviteLogged_(BOUNCE_LOG);
+  var bl = bounceLines_(rows, bounces.set, sha256Hex_, Utilities.formatDate(new Date(), 'Africa/Johannesburg', 'yyyy-MM-dd'));
+  if (bl.length) { invitePutLog_(bounces, bl); Logger.log(bl.length + ' bounce(s) added to ' + BOUNCE_LOG + '.'); }
   var waiting = rows.filter(function (r) { return !r[8]; }).length;
   Logger.log('invite v' + INVITE_VERSION + ': ' + rows.length + ' rows, ' + waiting + ' waiting in ' +
     Math.ceil(waiting / INVITE_BATCH) + ' batch(es) of ' + INVITE_BATCH + ', ' +
@@ -221,18 +242,18 @@ function inviteBackfillLog_(rows, logged) {
 function invitePutLog_(logged, lines) {
   if (!lines.length) return;
   for (var attempt = 0; attempt < 3; attempt++) {
-    var cur = attempt ? inviteLogged_() : logged;
+    var cur = attempt ? inviteLogged_(logged.path) : logged;
     var text = cur.text.replace(/\n*$/, '\n') + lines.join('\n') + '\n';
-    var body = { message: 'Opt-in invitation: log ' + lines.length + ' sent', branch: BRANCH,
+    var body = { message: 'Opt-in invitation: log ' + lines.length + (logged.path === BOUNCE_LOG ? ' bounced' : ' sent'), branch: BRANCH,
       content: Utilities.base64Encode(text, Utilities.Charset.UTF_8) };
     if (cur.sha) body.sha = cur.sha;
-    var r = UrlFetchApp.fetch(ghUrl_(INVITE_LOG), { method: 'put', contentType: 'application/json', headers: ghHeaders_(),
+    var r = UrlFetchApp.fetch(ghUrl_(logged.path || INVITE_LOG), { method: 'put', contentType: 'application/json', headers: ghHeaders_(),
       payload: JSON.stringify(body), muteHttpExceptions: true });
     if (r.getResponseCode() < 300) return;
     if (r.getResponseCode() !== 409 && r.getResponseCode() !== 422) break;
     Utilities.sleep(2000);
   }
-  throw new Error('Could not write ' + INVITE_LOG + ' (the sends ARE recorded in the Invites tab; inviteRefresh will retry the log).');
+  throw new Error('Could not write ' + (logged.path || INVITE_LOG) + ' (the sends ARE recorded in the Invites tab; inviteRefresh will retry the log).');
 }
 
-if (typeof module !== 'undefined') module.exports = { fillInvite_: fillInvite_, mergeInvites_: mergeInvites_, pickToSend_: pickToSend_, longDate_: longDate_, csvObjects_: csvObjects_, INVITE_HEADER: INVITE_HEADER };
+if (typeof module !== 'undefined') module.exports = { fillInvite_: fillInvite_, mergeInvites_: mergeInvites_, pickToSend_: pickToSend_, longDate_: longDate_, csvObjects_: csvObjects_, bounceLines_: bounceLines_, isKept_: isKept_, INVITE_HEADER: INVITE_HEADER };

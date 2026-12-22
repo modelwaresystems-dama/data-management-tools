@@ -41,6 +41,11 @@
       : c[2] === 'cde' ? `<select data-p="${arr}.${i}.${c[0]}">${opts('Critical data elements', get(arr + '.' + i + '.' + c[0]), 'New CDE (name it)')}</select>`
       : `<input data-p="${arr}.${i}.${c[0]}" value="${esc(get(arr + '.' + i + '.' + c[0]))}" placeholder="${esc(c[3] || '')}"${c[2] === 'n' ? ' inputmode="decimal"' : ''}>`}</td>`).join('')}<td><button class="ox" data-del="${arr}.${i}" aria-label="Remove row">×</button></td></tr>`).join('')}</tbody></table></div><button data-add="${arr}">＋ ${add}</button>`;
 
+  /* register 2adf7062 c25: trip point = accepted harm / harm if every value were wrong, per CDE (method c016e64e) */
+  function tripText() { const cs = (S.down.cdes || []).filter(c => c && (c.ref || c.name)); if (!cs.length) return 'Add a CDE to see its trip point.';
+    return 'Trip points: ' + cs.map(c => { const a = parseFloat(c.acceptedHarm), h = parseFloat(c.harmAll), nm = c.name || c.ref;
+      return esc(nm) + ' ' + (isFinite(a) && isFinite(h) ? (h > 0 ? (Math.round(a / h * 1000) / 10) + '% unfit' : 'none (a wrong value never changes the decision)') : 'not measured yet (enter both harms)') }).join(' · ') +
+      '. Above its trip point a CDE is unfit for the decision: its failing records are stopped before the model, and only fixing the causes makes it fit.' }
   function body(n) {
     switch (n) {
       case 1: return `<div class="orow">${inp('uc.name', 'Use case name', 'e.g. Detect safety risk and coach drivers')}${inp('uc.owner', 'Decision owner (role)', 'e.g. Fleet safety manager')}</div>${area('uc.decision', 'The decision, as a question', 'Which …, and who …?')}`;
@@ -61,7 +66,9 @@
         <h4>Step 12: check the value case (after the finance module)</h4><div class="orow">${inp('finance.unit', 'Cost of one unit of work', 'e.g. R165 per coaching session')}${inp('finance.cashablePct', 'Share of the benefit that is cashable (%)', '30')}</div>${area('finance.downside', 'The downside scenario, and what it does to the case', 'Adoption 0.85 and a 6-month delay: …')}`;
       case 6: return `<h4>Data products your decision needs</h4>${chk('down.dataProducts', 'Data products')}${inp('down.dataProductsNew', 'New data products (comma separated)', '')}
         <h4>Data domains</h4>${chk('down.domains', 'Data domains')}<h4>Platform services</h4>${chk('down.platform', 'Platform services')}
-        <h4>Critical data elements, each with a quality rule and threshold (%)</h4>${rows('down.cdes', [['ref', 'CDE', 'cde'], ['name', 'Name, if new', '', ''], ['rule', 'Quality rule', '', 'e.g. Every event carries a valid driver ID'], ['threshold', 'Threshold %', 'n']], 'Add a CDE')}
+        <h4>Is the data fit for the decision?</h4>${area('down.harm', 'The harm: what a wrong value makes the decision do', 'e.g. The AI alone closes an alert that was critical')}
+        <h4>Critical data elements: a quality rule and its pass threshold, then the harm that sets the trip point</h4>${rows('down.cdes', [['ref', 'CDE', 'cde'], ['name', 'Name, if new', '', ''], ['rule', 'Quality rule', '', 'e.g. Every event carries a valid driver ID'], ['threshold', 'Pass threshold %', 'n'], ['acceptedHarm', 'Accepted harm (% of decisions)', 'n', '1'], ['harmAll', 'Harm if every value were wrong (% of decisions)', 'n', '40']], 'Add a CDE')}
+        <p class="msg otrip">${tripText()}</p>
         <h4>Controls (at least one human-in-the-loop)</h4>${rows('down.controls', [['text', 'Control', '', 'A coach reviews every flag before …'], ['hitl', 'Human in the loop', 'bool'], ['gate', 'Gate', '', 'G5']], 'Add a control')}`;
       case 7: return `<h4>Evaluation requirements, from your claims and risks</h4>${rows('eval.reqs', [['text', 'Requirement', '', 'Flagged drivers are correct in at least 85% of reviewed cases'], ['threshold', 'Threshold', 'n']], 'Add a requirement')}
         <div class="orow"><label>Your verdict<select data-p="eval.verdict">${['', 'Not yet evaluated', 'Restricted pilot: a person decides every case', 'Good enough to recommend; a person decides', 'Good enough to decide within its rights', 'Reject: do not run'].map(v => `<option${get('eval.verdict') === v ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>${inp('eval.alonePct', 'Share of cases the AI decides alone (%)', '0')}</div>${area('eval.humanOnly', 'What always stays a human decision', '')}
@@ -109,7 +116,7 @@
     else if (t.dataset.arr) { const a = new Set(get(t.dataset.arr) || []); t.checked ? a.add(t.value) : a.delete(t.value); set(t.dataset.arr, [...a]); save(); refreshHead() }
     else if (['oO', 'oR', 'oT'].includes(t.id)) { localStorage.setItem(GK, JSON.stringify({ owner: $('#oO').value.trim(), repo: $('#oR').value.trim(), tok: $('#oT').value.trim() })) } });
   root.addEventListener('change', e => { const t = e.target; if (t.tagName === 'SELECT' && t.dataset.p) { set(t.dataset.p, t.value); save(); if (t.closest('.ostep[data-step="3"]')) render(); else refreshHead() } });
-  function refreshHead() { const nd = STEPS.filter(s => done(s.n)).length; const p = root.querySelector('.oprog'); if (p) p.innerHTML = `<b>${nd} of ${STEPS.length}</b> steps complete<div class="bar"><i class="p" style="width:${nd / STEPS.length * 100}%"></i></div>`;
+  function refreshHead() { const ot = root.querySelector('.otrip'); if (ot) ot.innerHTML = tripText(); const nd = STEPS.filter(s => done(s.n)).length; const p = root.querySelector('.oprog'); if (p) p.innerHTML = `<b>${nd} of ${STEPS.length}</b> steps complete<div class="bar"><i class="p" style="width:${nd / STEPS.length * 100}%"></i></div>`;
     root.querySelectorAll('.ostep').forEach(d => { const ok = !!done(+d.dataset.step); d.classList.toggle('ok', ok); d.querySelector('.ost').textContent = ok ? '✓ complete' : 'to do' }) }
   root.addEventListener('toggle', e => { const d = e.target; if (!d.classList || !d.classList.contains('ostep') || !d.open) return; const n = +d.dataset.step; if (OPEN === n) return; OPEN = n; sessionStorage.setItem('pp.own.open', n); render(); root.querySelector(`.ostep[data-step="${n}"]`).scrollIntoView({ block: 'nearest' }) }, true);
   root.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return;

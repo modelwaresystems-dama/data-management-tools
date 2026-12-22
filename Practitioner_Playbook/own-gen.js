@@ -6,7 +6,7 @@
    Runs in the browser (window.OwnGen) and in node (module.exports) so it can be tested.
    Everything it writes is synthetic and marked dataClass GENERATED. */
 (function (root) {
-  const GEN_VERSION = '1.1.0';
+  const GEN_VERSION = '1.2.0';
   const TEMPLATE = 'U04';
   const MONTHS = (() => { const a = []; for (let y = 2025; y <= 2026; y++) for (let m = 1; m <= 12; m++) a.push(y + '-' + String(m).padStart(2, '0')); return a })();
   /* types whose records belong to one use case and are copied for the participant's */
@@ -17,7 +17,7 @@
     'FundingCondition', 'FundingRisk', 'PolicyCheck', 'DriftReading', 'AIEvalRequirement', 'AIEvalRun', 'EvalSpecification', 'EvalGateDecision', 'AgentExecution', 'CostAllocation', 'CostItem', 'CloudResource', 'AllocationRule'];
   const PARENT_FIELDS = ['kpi', 'benefit', 'initiative', 'control', 'requirement', 'observation', 'component', 'costItem'];
   /* shared records that list use cases: the new one is added beside the template, except where the participant chose */
-  const NO_LIST_COPY = new Set(['Stakeholder', 'ValueProposition', 'AIUseCase', 'BusinessCapability', 'StakeholderJourney']);
+  const NO_LIST_COPY = new Set(['Stakeholder', 'ValueProposition', 'AIUseCase', 'BusinessCapability', 'StakeholderJourney', 'DQRemediationCase', 'DQCascade', 'MetadataQualityCheck']);
   const SKIP_VERBS = new Set(['orchestrates', 'reopens']);
   const SCENARIOS = {
     track: 'On track: the KPIs move towards target and benefits start to show',
@@ -142,12 +142,54 @@
     const dps = (DN.dataProducts || []).filter(x => typeOf[x] === 'DataProduct');
     (Array.isArray(DN.dataProductsNew) ? DN.dataProductsNew : []).filter(Boolean).forEach((nm, i) => { const id = 'DPR-' + N + '-' + (i + 1);
       newEnt('DataProduct', id, { name: nm, purpose: 'Participant\'s data product (synthetic)', governanceStatus: 'Proposed', qualityScore: 70, availability: 99, consumers: 1, freshness: 'Daily' }); dps.push(id) });
+    const fitIn = [];
     (DN.cdes || []).filter(c => c && (c.ref || c.name)).forEach((c, i) => { let id = c.ref && typeOf[c.ref] === 'CriticalDataElement' ? c.ref : null;
       if (!id) { id = 'CDE-' + N + '-' + (i + 1); newEnt('CriticalDataElement', id, { name: c.name, dataProduct: dps[0] || '', definition: c.definition || c.name, owningDomain: '' }) }
       const thr = num(c.threshold, 95), rid = 'DQR-' + N + '-' + (i + 1);
       newEnt('DataQualityRule', rid, { cde: id, name: c.rule || ('Quality of ' + (c.name || id)), dimension: c.dimension || 'Completeness', threshold: thr });
       MONTHS.forEach((m, j) => { const v = scen === 'control' && i === 0 ? thr - 6 + noise(2) : thr - 4 + Math.min(1, j / 12) * 6 + noise(1.2);
-        newEnt('DataQualityResult', 'DQO-' + rid + '-' + m, { rule: rid, period: m, passRate: r1(Math.min(100, v)) }) }) });
+        newEnt('DataQualityResult', 'DQO-' + rid + '-' + m, { rule: rid, period: m, passRate: r1(Math.min(100, v)) }) });
+      fitIn.push({ c, i, id, rid, thr }) });
+
+    /* 5c. data fit for the decision (register 2adf7062 c25, method c016e64e): trip point = accepted harm / harm if every value were wrong,
+       per CDE; unfit level = 100 - the rule's pass rate; nothing averaged or combined. No harm entered = Not measured yet for that CDE. */
+    if (fitIn.length) {
+      const RF = (d.reference.dataFit = d.reference.dataFit || {}), WARN = RF.warnMonths || 3, decId = dec ? dec.id : 'DEC-' + nn, fitIds = [], remIds = [];
+      const res = rid => (E.DataQualityResult || []).filter(x => x.rule === rid).sort((a, b) => a.period < b.period ? -1 : 1).map(x => r1(100 - x.passRate));
+      const rows = fitIn.map(({ c, id, rid, thr }) => {
+        const u = res(rid), now = Math.max(0, u[u.length - 1]), six = u.slice(-7), tr = r1((six[six.length - 1] - six[0]) / 6), thU = r1(100 - thr);
+        const acc = num(c.acceptedHarm, null), all = num(c.harmAll, null), has = acc != null && all != null;
+        const trip = has && all > 0 ? r1(acc / all * 100) : null;
+        let st, why, mtt = null;
+        if (!has) { st = 'Not measured yet'; why = 'No harm estimate for this decision yet' }
+        else if (all === 0) { st = 'No effect found'; why = 'A wrong value never changes the decision' }
+        else if (now > trip) { st = 'Tripped'; why = 'Unfit level is above the trip point' }
+        else if (tr > 0 && (trip - now) / tr <= WARN) { st = 'Warning'; mtt = r1((trip - now) / tr); why = 'Rising: reaches the trip point in about ' + mtt + ' months' }
+        else { st = 'Fit'; why = 'Below its trip point' }
+        const target = trip != null ? trip : thU, gap = r1(Math.max(0, now - target)), rem = r1(0.2 + Math.abs(noise(0.15))), nw = r1(Math.max(0, rem + tr)), net = r1(rem - nw);
+        const row = { id: 'DDF-' + N + '-' + id, useCase: N, decisions: [decId], cde: id, decisionInputs: [], rule: rid, period: '2026-12', unfitPct: r1(now), fitPct: r1(100 - now), blankPct: null,
+          harmIfAllWrongPct: has ? all : null, acceptedHarmPct: has ? acc : null, tripPointPct: trip, thresholdUnfitPct: thU, targetUnfitPct: target, state: st, stateReason: why,
+          trendPointsPerMonth: tr, monthsToTrip: mtt, pastGatePct: st === 'Tripped' ? r1(trip * 0.5) : null, pastGateLimitPct: st === 'Tripped' ? trip : null, pastGateRule: st === 'Tripped' ? rid : null,
+          causesRemovedPerMonth: rem, newCausesPerMonth: nw, netPerMonth: net, monthsToFit: gap === 0 ? 0 : net > 0 ? r1(gap / net) : null,
+          basis: 'Unfit level = 100 - the rule pass rate.' + (has ? ' Trip point = accepted harm / harm if every value were wrong (participant estimate).' : ''), dataClass: 'GENERATED' };
+        if (gap > 0) { const rcId = 'DQREM-' + N + '-' + (remIds.length + 1), recs = 900, stop = r0(recs * now / 100), fix = r0(stop * 0.92), open = r0(stop * 1.5);
+          newEnt('DQRemediationCase', rcId, { name: 'Remediate ' + ((c.name || id)), cde: id, dataProduct: dps[0] || '', useCases: [N], fitRows: [row.id], trigger: N + ': ' + r1(now) + '% unfit against a ' + (trip != null ? 'trip point' : 'limit') + ' of ' + target + '%',
+            steward: '', owner: '', openedOn: '2026-12-05', status: 'Open', recordsPerMonth: recs, recordsOf: N, recordsStoppedPerMonth: stop, recordsFixedPerMonth: fix, openRecords: open, monthsToClear: fix > stop ? r1(open / (fix - stop)) : null,
+            unfitPct: r1(now), targetUnfitPct: target, gapPoints: gap, causesRemovedPerMonth: rem, newCausesPerMonth: nw, netPerMonth: net, monthsToFit: row.monthsToFit,
+            estimate: 'Months to fit = gap / (causes removed - new causes). Months to clear = open records / (records fixed - records stopped).',
+            route: ['Record stopped at the gate', 'Alert sent to a person, marked with the unfit value', 'Record sent to the data steward', 'Corrected record goes back through the gate', 'Cause fixed at the source'], basis: 'Synthetic remediation figures for the participant\'s use case', dataClass: 'GENERATED' });
+          row.remediationCase = rcId; remIds.push(rcId) }
+        fitIds.push(row.id); return row });
+      rows.forEach(r => newEnt('DecisionDataFit', r.id, r));
+      const un = rows.filter(r => r.state !== 'No effect found' && r.state !== 'Not measured yet').map(r => r.unfitPct), lo = un.length ? Math.max(...un) : 0, hi = Math.min(100, un.reduce((a, b) => a + b, 0)), al = num(EV.alonePct, 0);
+      newEnt('DecisionDataGate', 'GATE-' + N, { useCase: N, period: '2026-12', recordsPerMonth: 900, rule: 'Stop the failing record only; the rest of the CDE keeps flowing', stoppedPctLow: r1(lo), stoppedPctHigh: r1(hi), designAlonePct: al,
+        supportedAloneLowPct: r1(al * (1 - hi / 100)), supportedAloneHighPct: r1(al * (1 - lo / 100)), inputs: rows.map(r => r.cde), route: 'To a person, marked with the unfit value; the record goes to remediation',
+        basis: 'Low: failures fall on different records. High: they fall on the same records. From the December pass rates', dataClass: 'GENERATED' });
+      const accs = rows.map(r => r.acceptedHarmPct).filter(x => x != null);
+      newEnt('DecisionQualitySpecification', 'DQS-' + N, { useCase: N, decision: decId, decisionTables: [], outcomeKPI: '', harm: DN.harm || 'Not stated yet', acceptedHarmPct: accs.length ? Math.min(...accs) : null,
+        acceptedHarmText: accs.length ? 'Up to ' + Math.min(...accs) + '% of decisions, for each CDE' : 'Not estimated yet', modelNeeds: EV.technique || '', dataFit: fitIds, gate: 'GATE-' + N, approvedBy: P.who || 'Participant', approvedOn: '', basis: 'Participant estimate (Playbook step 6)', dataClass: 'GENERATED' });
+      RF.scope = RF.scope || {}; RF.scope[N] = { scope: 'Decision inputs', text: 'Judged on the ' + rows.length + ' CDE' + (rows.length === 1 ? '' : 's') + ' its decision uses', measured: true };
+    }
 
     /* evaluation: requirements with thresholds, the share of cases the AI decides alone */
     const reqs = (EV.reqs || []).filter(r => r && r.text);

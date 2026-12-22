@@ -6,7 +6,7 @@
    Runs in the browser (window.OwnGen) and in node (module.exports) so it can be tested.
    Everything it writes is synthetic and marked dataClass GENERATED. */
 (function (root) {
-  const GEN_VERSION = '1.3.0';
+  const GEN_VERSION = '1.4.0';
   const TEMPLATE = 'U04';
   const MONTHS = (() => { const a = []; for (let y = 2025; y <= 2026; y++) for (let m = 1; m <= 12; m++) a.push(y + '-' + String(m).padStart(2, '0')); return a })();
   /* types whose records belong to one use case and are copied for the participant's */
@@ -200,6 +200,8 @@
     (NEW.AIEvalRun || []).forEach((run, i) => { const q = aer.find(a => a.id === run.requirement); if (!q) return; const ge = q.operator === '>=';
       const fail = scen === 'eval' && i % 2 === 0; const th = q.threshold || 1;
       run.observed = r1(fail ? (ge ? th * 0.6 : th * 1.6 + 1) : (ge ? th * 1.15 + 0.5 : Math.max(0, th * 0.7))); if (run.ci95) run.ci95 = [r1(run.observed * 0.9), r1(run.observed * 1.1)] });
+    /* own-gen 1.4.0 (operating model card: daily use counts only once live): a generated model in Production is live, so its change readiness record says so */
+    if (scen === 'eval' && mdl) (NEW.ReadinessEvidence || []).filter(r => r.dimension === 'Change readiness' && 'live' in r).forEach(r => { r.live = true; r.text = (r.trainedPct != null ? r.trainedPct + '% of affected users trained, ' : '') + (r.adoptionPct != null ? r.adoptionPct + '% using the AI output in their daily work' : 'live: daily use is measured') });
     if (scen === 'eval' && mdl) { mdl.deployment = 'Production';
       /* live traces: the AI closed most cases alone although its verdict does not allow it */
       (NEW.AgentExecution || []).filter(t => t.kind === 'Model trace').forEach((t, i) => { if (t.period < '2026-10') return;

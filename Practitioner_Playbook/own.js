@@ -42,7 +42,7 @@
       : `<input data-p="${arr}.${i}.${c[0]}" value="${esc(get(arr + '.' + i + '.' + c[0]))}" placeholder="${esc(c[3] || '')}"${c[2] === 'n' ? ' inputmode="decimal"' : ''}>`}</td>`).join('')}<td><button class="ox" data-del="${arr}.${i}" aria-label="Remove row">×</button></td></tr>`).join('')}</tbody></table></div><button data-add="${arr}">＋ ${add}</button>`;
 
   /* register 2adf7062 c25: trip point = accepted harm / harm if every value were wrong, per CDE (method c016e64e) */
-  function tripText() { const cs = (S.down.cdes || []).filter(c => c && (c.ref || c.name)); if (!cs.length) return 'Add a CDE to see its trip point.';
+  function tripText() { const cs = (S.down.cdes || []).filter(c => c && (c.ref || c.name)); if (!cs.length) return 'Add a CDE to see its trip point. A CDE gets a trip point only once your use case has its own decision table that answers its question.';
     return 'Trip points: ' + cs.map(c => { const a = parseFloat(c.acceptedHarm), h = parseFloat(c.harmAll), nm = c.name || c.ref;
       return esc(nm) + ' ' + (isFinite(a) && isFinite(h) ? (h > 0 ? (Math.round(a / h * 1000) / 10) + '% unfit' : 'none (a wrong value never changes the decision)') : 'not measured yet (enter both harms)') }).join(' · ') +
       '. Above its trip point a CDE is unfit for the decision: its failing records are stopped before the model, and only fixing the causes makes it fit.' }

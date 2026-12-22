@@ -6,7 +6,7 @@
    Runs in the browser (window.OwnGen) and in node (module.exports) so it can be tested.
    Everything it writes is synthetic and marked dataClass GENERATED. */
 (function (root) {
-  const GEN_VERSION = '1.2.0';
+  const GEN_VERSION = '1.3.0';
   const TEMPLATE = 'U04';
   const MONTHS = (() => { const a = []; for (let y = 2025; y <= 2026; y++) for (let m = 1; m <= 12; m++) a.push(y + '-' + String(m).padStart(2, '0')); return a })();
   /* types whose records belong to one use case and are copied for the participant's */
@@ -97,12 +97,14 @@
     if (kp.length) tK.forEach((k, i) => { if (i >= kp.length) { drop.add(k.id); return }
       const p = kp[i], up = !/^(low|down|less|decrease)/i.test(p.dir || 'Higher');
       const b = num(p.baseline, 0), t = num(p.target, up ? b * 1.2 : b * 0.8);
-      Object.assign(k, { name: p.name, unit: p.unit || k.unit, direction: up ? 'Higher' : 'Lower', definition: p.definition || p.name, formula: p.formula || 'Participant definition', previousName: undefined, participantKPI: true });
+      Object.assign(k, { name: p.name, unit: p.unit || k.unit, direction: up ? 'Higher' : 'Lower', definition: p.definition || p.name, formula: p.formula || 'Participant definition', previousName: undefined, participantKPI: true, ownerPerson: (p.owner || '').trim() || undefined, ownerAcceptance: (p.owner || '').trim() ? (p.acc ? 'Accepted' : 'Named, not accepted') : 'Role only' });
       const tg = (NEW.KPITarget || []).find(x => x.kpi === k.id); if (tg) Object.assign(tg, { baseline: b, target: t, targetBy: '2027-12' });
       const prog = (m, i2) => scen === 'stuck' ? 0.04 * (i2 / 23) : Math.max(0, Math.min(1, (i2 - 4) / 19)) * 0.85;
       const span = Math.abs(t - b) || Math.abs(b) * 0.1 || 1;
       (NEW.KPIObservation || []).filter(o => o.kpi === k.id).forEach(o => { const i2 = MONTHS.indexOf(o.period); if (i2 < 0) return;
         let v = b + (t - b) * prog(o.period, i2) + noise(span * 0.05); if (p.unit === '%' || /%/.test(k.unit || '')) v = Math.max(0, Math.min(100, v)); o.actual = r1(v) }) });
+    /* v3.20.0 (operating model method OM5/OM6): the template's named people belong to its own use case; a participant names their own, so copied gate assignments keep the role only */
+    (NEW.AccountabilityAssignment || []).forEach(a => { if (a.person || a.acceptance) { delete a.person; delete a.acceptance; a.note = 'Role only: name the person at your own gate review' } });
     if (drop.size) { ['KPIDefinition', 'KPITarget', 'KPIObservation'].forEach(t => { NEW[t] = (NEW[t] || []).filter(x => !drop.has(x.id) && !drop.has(x.kpi)) }) }
     if (kp.length) uc.principalKPI = kp.map(k => k.name).join('; ');
 

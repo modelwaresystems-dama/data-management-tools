@@ -6,7 +6,7 @@
    Runs in the browser (window.OwnGen) and in node (module.exports) so it can be tested.
    Everything it writes is synthetic and marked dataClass GENERATED. */
 (function (root) {
-  const GEN_VERSION = '1.4.0';
+  const GEN_VERSION = '1.5.0';
   const TEMPLATE = 'U04';
   const MONTHS = (() => { const a = []; for (let y = 2025; y <= 2026; y++) for (let m = 1; m <= 12; m++) a.push(y + '-' + String(m).padStart(2, '0')); return a })();
   /* types whose records belong to one use case and are copied for the participant's */
@@ -202,6 +202,10 @@
       run.observed = r1(fail ? (ge ? th * 0.6 : th * 1.6 + 1) : (ge ? th * 1.15 + 0.5 : Math.max(0, th * 0.7))); if (run.ci95) run.ci95 = [r1(run.observed * 0.9), r1(run.observed * 1.1)] });
     /* own-gen 1.4.0 (operating model card: daily use counts only once live): a generated model in Production is live, so its change readiness record says so */
     if (scen === 'eval' && mdl) (NEW.ReadinessEvidence || []).filter(r => r.dimension === 'Change readiness' && 'live' in r).forEach(r => { r.live = true; r.text = (r.trainedPct != null ? r.trainedPct + '% of affected users trained, ' : '') + (r.adoptionPct != null ? r.adoptionPct + '% using the AI output in their daily work' : 'live: daily use is measured') });
+    /* own-gen 1.5.0 (OM7, readiness_rules.py): the matching scorecard row uses the live rule, the lower of trained % and daily use % */
+    if (scen === 'eval' && mdl) { const re = (NEW.ReadinessEvidence || []).find(r => r.dimension === 'Change readiness' && r.live);
+      (NEW.ReadinessAssessment || []).filter(a => a.dimension === 'Change readiness' && a.kind === 'scorecard').forEach(a => { if (!re) return; const lo = Math.min(re.trainedPct ?? 0, re.adoptionPct ?? 0);
+        a.score = lo >= 80 ? 5 : lo >= 65 ? 4 : lo >= 50 ? 3 : lo >= 35 ? 2 : 1; a.evidence = [re.id + ' ' + re.text]; a.rule = 'Live: lower of trained % and daily use %: 80+ 5, 65 4, 50 3, 35 2, else 1' }) }
     if (scen === 'eval' && mdl) { mdl.deployment = 'Production';
       /* live traces: the AI closed most cases alone although its verdict does not allow it */
       (NEW.AgentExecution || []).filter(t => t.kind === 'Model trace').forEach((t, i) => { if (t.period < '2026-10') return;

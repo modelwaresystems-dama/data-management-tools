@@ -122,3 +122,9 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
   - An **MDA Metadata Pack laid out in Word** (rows coded D1-M10/C1-C5 with a response column) is scored like the xlsx pack (layout `mda_pack_docx`).
 - **Table workbooks** (layout `table_pack`): a workbook with a Table_Catalog, Data_Dictionary, Integrity_Checks and one `META_<table>` sheet per table (as in ZRA's Register_Tables.xlsx). One dataset per Domain on the META sheets. Requirements are built from the table profile, governance, sensitivity, DQ profile, lineage and column metadata. The D12 gate runs on the master table with the most personal columns; FK columns and columns with value rules count as having code lists. Every table is profiled; the Scorer page's Data profile has a table picker.
 - The browser engine (scorer.js) does not read these two new layouts yet; load their results from GitHub on the Scorer page.
+
+## Scorer page 1.17.0 / .py 1.5.1 / scorer.js 1.3.5 (2026-12-23): Inception Report response register
+
+- The fix-list report carries the "Provisional" note until the Client's approval of the MFPI weights is recorded on the console's Inception tab (same browser). It also says that a gap is an acceptable answer.
+- The M5 label note adds that the level of an existing Government marking is still to be confirmed.
+- Scoring rules are unchanged.

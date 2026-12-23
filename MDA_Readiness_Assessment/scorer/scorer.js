@@ -4,7 +4,7 @@
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.3.4';
+const SCORER_VERSION='1.3.5';
 // Responses subfolder code -> institution name, used when a file does not name its institution.
 const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)',ZDH:'Zambia Statistics Agency (ZamStats · ZST)'};
 function institutionFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); const code=(p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim(); return code?(ENTITY_NAMES[code.toUpperCase()]||code):''; }
@@ -340,7 +340,7 @@ const AS=(function(){
      x.asks=['Supply the masked or synthetic sample for this dataset, with record count, masking method and Data Owner approval.']; }
     if(code==='D12'&&sampleCheck) applySampleGate(x,sampleCheck);
     if(code==='C1'&&x.result==='Not met'&&/(privacy|data protection)[^|]*': (Available|Partial)/i.test(text)){ x.result='Partial'; x.score=1; x.notes.push('Privacy / data-protection documents are listed as available or partial, but the DPA duties are not itemised.'); }
-    if(code==='M5'&&x.result!=='Met'&&labels.length) x.notes.push("Provisional mapping of the MDA's own labels to the Government scale, for the assessor to confirm: Public = Level 1, Internal = Level 2, Confidential = Level 3, Restricted = Level 4.");
+    if(code==='M5'&&x.result!=='Met'&&labels.length) x.notes.push("Provisional mapping of the MDA's own labels to the Government scale, for the assessor to confirm: Public = Level 1, Internal = Level 2, Confidential = Level 3, Restricted = Level 4. If the label is an existing Government marking, its level is still to be confirmed.");
     if(['C1','C2','C4','C5'].includes(code)) x.notes.push('The 15-requirement request did not ask for this directly; scored from the Supporting Docs Tracker.');
     x.source_columns=src.map(s=>typeof s==='number'?'Req '+s:s).join(', ');
     return x; });

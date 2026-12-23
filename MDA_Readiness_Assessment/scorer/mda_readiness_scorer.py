@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.0"
-__updated__ = "2026-12-16 05:50 SAST"
+__version__ = "1.5.1"
+__updated__ = "2026-12-23 10:30 SAST"
 
 import argparse
 import datetime as dt
@@ -1016,7 +1016,8 @@ def read_data_pack(wb):
                 sr["notes"].append("Privacy / data-protection documents are listed as available or partial, but the DPA duties are not itemised.")
             if code == "M5" and sr["result"] != "Met" and scheme_labels:
                 sr["notes"].append("Provisional mapping of the MDA's own labels to the Government scale, for the assessor to confirm: "
-                                   "Public = Level 1, Internal = Level 2, Confidential = Level 3, Restricted = Level 4.")
+                                   "Public = Level 1, Internal = Level 2, Confidential = Level 3, Restricted = Level 4."
+                                   " If the label is an existing Government marking, its level is still to be confirmed.")
             if code in ("C1", "C2", "C4", "C5"):
                 sr["notes"].append("The 15-requirement request did not ask for this directly; scored from the Supporting Docs Tracker.")
             sr["source_columns"] = ", ".join(f"Req {s}" if isinstance(s, int) else s for s in src)

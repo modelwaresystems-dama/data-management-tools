@@ -9,7 +9,7 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.18.0">
+<meta name="version" content="2.19.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -2347,6 +2347,74 @@ function addMap(j, origin){
   e.title = e.versions[0].data.map.title;
   return { ok:true };
 }
+/* 2.19.0: every pull leaves two files for one mind map, the raw NotebookLM download and the map built from
+   it. Their node ids never match, so mapSignature cannot pair them; this compares labels and shape only. */
+function treeSig(v){
+  if(v.tsig) return v.tsig;
+  const by = {}, d = v.data;
+  for(const n of d.nodes) (by[n.parent_id || ""] = by[n.parent_id || ""] || []).push(n);
+  const out = [], seen = new Set();
+  (function walk(pid, lvl){
+    for(const n of (by[pid] || []).slice().sort((a,b) => (a.order||0) - (b.order||0))){
+      if(seen.has(n.id)) continue;
+      seen.add(n.id); out.push(n.id);
+      v._s = (v._s || "") + lvl + "|" + String(n.label).trim() + "\n";
+      walk(n.id, lvl + 1);
+    }
+  })("", 0);
+  v.torder = out; v.tsig = v._s || "-"; delete v._s;
+  return v.tsig;
+}
+/* 2 = review or author work, 1 = curation, 0 = nothing worth keeping (folding branches does not count) */
+function viewWeight(v){
+  if(!v) return 0;
+  if(v.review || v.author || (v.comments && Object.keys(v.comments).length)) return 2;
+  const skip = /^(schema|map_id|collapsed|updated_at|created_at|unsaved_since|scorecards)$/;
+  return Object.keys(v).some(k => !skip.test(k) && v[k] && (typeof v[k] !== "object" || Object.keys(v[k]).length)) ? 1 : 0;
+}
+/* Show one card per map. Nothing is removed: the other copy stays in the library with hiddenBy set, so
+   overlays saved against either id still land. The copy carrying review work wins, else the built map. */
+function markTwins(){
+  const isRaw = e => (e.versions[0].data.map.provenance || {}).method === "imported";
+  const audit = e => /-\d{12,14}-raw$/.test(e.key);      /* <stamp>.raw.json kept beside an extraction */
+  const maps = library.filter(e => e.kind !== "asset" && e.versions.length);
+  for(const e of library) e.hiddenBy = null;
+  const bySig = new Map();
+  for(const e of maps) if(isRaw(e)){ const s = treeSig(e.versions[0]);
+    if(!bySig.has(s)) bySig.set(s, []); bySig.get(s).push(e); }
+  for(const x of maps){
+    if(isRaw(x)) continue;
+    const sigs = new Set(x.versions.map(treeSig));
+    const raws = [...sigs].flatMap(s => bySig.get(s) || []).filter(e => e.notebook === x.notebook || audit(e));
+    if(!raws.length) continue;
+    const best = raws.slice().sort((a,b) => viewWeight(b.view) - viewWeight(a.view))[0];
+    const wx = viewWeight(x.view), wr = viewWeight(best.view);
+    /* the raw copy may only stand in for the built map if it holds that map's newest content */
+    const keepRaw = wr > wx && treeSig(best.versions[0]) === treeSig(x.versions[0]);
+    if(keepRaw){ x.hiddenBy = best.key; lendSources(x, best); }
+    const top = keepRaw ? best : x;
+    for(const e of raws) if(e !== top && (viewWeight(e.view) === 0 || viewWeight(e.view) < viewWeight(top.view))) e.hiddenBy = top.key;
+  }
+}
+/* the built map may carry sources and branch citations the raw copy lacks: same tree, so copy them across */
+function lendSources(from, to){
+  const a = from.versions[0], b = to.versions[0];
+  if(!(a.data.sources || []).length || (b.data.sources || []).length) return;
+  b.data.sources = a.data.sources;
+  const ids = {}, an = {};
+  for(const n of a.data.nodes) an[n.id] = n;
+  a.torder.forEach((id, i) => { ids[b.torder[i]] = an[id].source_ids; });
+  for(const n of b.data.nodes) if(ids[n.id] && !n.source_ids) n.source_ids = ids[n.id];
+  b.data.map.provenance = Object.assign({}, b.data.map.provenance,
+    { citations:(a.data.map.provenance || {}).citations || "none" });
+  to.summary = null;
+}
+const shown = () => library.filter(e => !e.hiddenBy);
+/* moving or deleting a card takes its hidden copy along */
+function withTwins(list){
+  const keys = new Set(list.map(e => e.key));
+  return list.concat(library.filter(e => e.hiddenBy && keys.has(e.hiddenBy) && !keys.has(e.key)));
+}
 function addView(v){
   const e = library.find(x => x.key === v.map_id);
   if(!e) return { ok:false, why:"no map with id " + v.map_id };
@@ -2461,7 +2529,7 @@ function forgetSaved(){
 }
 function storageChip(){
   const el = $("storage"); if(!el) return;
-  const saved = library.filter(e => e.origin !== "builtin").length;
+  const saved = shown().filter(e => e.origin !== "builtin").length;
   if(!storageOK){
     el.textContent = "Not saved"; el.className = "badge warn";
     el.title = "Maps are session-only — " + storageWhy + ".";
@@ -2886,8 +2954,10 @@ let nbFilter = "", typeFilter = "", sortBy = "notebook", grouped = true, sourceF
 const treeOpen = new Set();
 const closedGroups = new Set();
 
+/* "M2" and "M02" are the same method: ignore leading zeros after letters when searching titles */
+const noZero = s => String(s).toLowerCase().replace(/\b([a-z]+)0+(?=\d)/g, "$1");
 function visibleEntries(){
-  return library.filter(e => {
+  return shown().filter(e => {
     if(srcFilter !== "all" && e.origin !== srcFilter) return false;
     if(nbFilter && e.notebook !== nbFilter) return false;
     if(typeFilter){
@@ -2900,7 +2970,7 @@ function visibleEntries(){
       if(!(e.summary.tags||[]).some(t=>want.includes(t))) return false; }
     if(query){
       const q = query.toLowerCase();
-      let hit = e.title.toLowerCase().includes(q) || e.notebook.toLowerCase().includes(q);
+      let hit = e.title.toLowerCase().includes(q) || noZero(e.title).includes(noZero(q)) || e.notebook.toLowerCase().includes(q);
       if(!hit && searchScope === "all") hit = e.summary.labels.includes(q);
       if(!hit) return false;
     }
@@ -2917,39 +2987,41 @@ function sortEntries(rows){
   return rows.slice().sort(by[sortBy] || by.notebook);
 }
 function renderInventory(){
+  markTwins();
+  const lib = shown();
   for(const e of library) if(!e.summary) e.summary = summarise(e);
   const rows = sortEntries(visibleEntries());
 
-  const notebooks = new Set(library.map(e=>e.notebook));
-  const versions = library.reduce((n,e)=>n+e.versions.length, 0);
+  const notebooks = new Set(lib.map(e=>e.notebook));
+  const versions = lib.reduce((n,e)=>n+e.versions.length, 0);
   const sources = new Set();
   if(LIBINDEX && LIBINDEX.notebooks){ for(const k in LIBINDEX.notebooks) for(const s of (LIBINDEX.notebooks[k].sources||[])) if(s && s.title) sources.add(s.title); }
-  else for(const e of library) for(const s of (e.versions[0].data.sources||[])) if(s && s.title) sources.add(s.title);
-  const tagged = library.filter(e=>e.summary.tags.length).length;
+  else for(const e of lib) for(const s of (e.versions[0].data.sources||[])) if(s && s.title) sources.add(s.title);
+  const tagged = lib.filter(e=>e.summary.tags.length).length;
   $("tiles").innerHTML = [
-    ["Maps", library.filter(e=>e.kind!=="asset").length],
-    ["Assets", library.filter(e=>e.kind==="asset").length],
+    ["Maps", lib.filter(e=>e.kind!=="asset").length],
+    ["Assets", lib.filter(e=>e.kind==="asset").length],
     ["Notebooks", notebooks.size],
     ["Sources", sources.size], ["Tagged", tagged]
   ].map(([k,v])=>`<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
 
-  $("empty").style.display = library.length ? "none" : "";
-  $("resultCount").textContent = library.length
-    ? rows.length + " of " + library.length + " shown" : "";
+  $("empty").style.display = lib.length ? "none" : "";
+  $("resultCount").textContent = lib.length
+    ? rows.length + " of " + lib.length + " shown" : "";
 
   /* notebook filter, with counts so you can see where the bulk sits */
   const sel = $("nbFilter");
   const counts = {};
-  for(const e of library) counts[e.notebook] = (counts[e.notebook]||0) + 1;
+  for(const e of lib) counts[e.notebook] = (counts[e.notebook]||0) + 1;
   const names = Object.keys(counts).sort();
   sel.innerHTML = `<option value="">All notebooks (${names.length})</option>` +
     names.map(n=>`<option value="${escapeHtml(n)}">${escapeHtml(n)} · ${counts[n]}</option>`).join("");
   sel.value = nbFilter;
   const tsel = $("typeFilter"), tc = {};
-  for(const e of library){ const t = e.kind === "asset" ? e.summary.type : "mind_map";
+  for(const e of lib){ const t = e.kind === "asset" ? e.summary.type : "mind_map";
     tc[t] = (tc[t]||0) + 1; }
   const tkeys = Object.keys(tc).sort();
-  tsel.innerHTML = `<option value="">All types (${library.length})</option>` +
+  tsel.innerHTML = `<option value="">All types (${lib.length})</option>` +
     tkeys.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml((TYPE_META[t]||{label:t}).label)} · ${tc[t]}</option>`).join("");
   tsel.value = typeFilter;
   const ssel = $("sourceFilter");
@@ -2961,7 +3033,7 @@ function renderInventory(){
     ssel.value = sourceFilter; }
   { const tfsel = $("toolFilter");
     if(tfsel){ const tlc = {};
-      for(const e of library){ const tl = e.kind==="asset" ? (e.versions[0].data.asset.tool||"gemini") : "gemini"; tlc[tl]=(tlc[tl]||0)+1; }
+      for(const e of lib){ const tl = e.kind==="asset" ? (e.versions[0].data.asset.tool||"gemini") : "gemini"; tlc[tl]=(tlc[tl]||0)+1; }
       const TOOL_LABEL = { copilot:"CoPilot", gemini:"Gemini / NotebookLM" };
       const tks = Object.keys(tlc).sort();
       tfsel.innerHTML = `<option value="">All tools (${tks.length})</option>` +
@@ -2972,7 +3044,7 @@ function renderInventory(){
 
   /* titles that repeat inside one notebook get flagged rather than silently colliding */
   const dupKey = {};
-  for(const e of library) dupKey[e.notebook + "\u0000" + e.title] =
+  for(const e of lib) dupKey[e.notebook + "\u0000" + e.title] =
     (dupKey[e.notebook + "\u0000" + e.title] || 0) + 1;
 
   const host = $("grid");
@@ -3184,7 +3256,7 @@ function deleteDialog(entries){
      <div class="acts"><button class="s" data-cancel>Cancel</button>
        <button class="s danger" data-ok>Delete</button></div>`,
     () => {
-      const keys = new Set(rows.map(e => e.key));
+      const keys = new Set(withTwins(rows).map(e => e.key));
       library = library.filter(e => !keys.has(e.key));
       if(current && keys.has(current.entry.key)) showInventory();
       persist(); renderInventory();
@@ -3213,7 +3285,7 @@ function moveDialog(entries){
     d => {
       const chosen = (d.querySelector("#mvNew").value || "").trim() || d.querySelector("#mvSel").value;
       if(!chosen){ toast("Pick a notebook or type a name."); return false; }
-      for(const e of entries) setNotebook(e, chosen);
+      for(const e of withTwins(entries)) setNotebook(e, chosen);
       persist(); renderInventory();
       toast((entries.length===1 ? "Moved to " : entries.length + " maps moved to ") + chosen + ".");
     });
@@ -3231,11 +3303,11 @@ function setNotebook(e, name){
   e.summary = null;
 }
 /* an import with no folder to infer from lands as "Imported file (...)" */
-function unassigned(){ return library.filter(e => /^Imported file \(/.test(e.notebook)); }
+function unassigned(){ return shown().filter(e => /^Imported file \(/.test(e.notebook)); }
 function libraryChips(){
   const bar = $("chipbar"); bar.textContent = "";
   const counts = {};
-  for(const e of library) for(const t of (e.summary.tags||[])) counts[t] = (counts[t]||0) + 1;
+  for(const e of shown()) for(const t of (e.summary.tags||[])) counts[t] = (counts[t]||0) + 1;
   const keys = Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);
   if(!keys.length){
     bar.innerHTML = library.length
@@ -4017,7 +4089,7 @@ function renderTaxonomyGroups(host, rows, dupKey){
 function libraryTree(){
   const bar=$("chipbar"); bar.textContent="";
   if(!LIBINDEX||!LIBINDEX.taxonomy){ bar.innerHTML='<span class="lbl">Load the library index (Load from repository) to see the taxonomy.</span>'; return; }
-  const countUnder=(node)=>{ const ids=leavesG(node.children?node.children:[node]).map(l=>l.id); return library.filter(e=>(e.summary.tags||[]).some(t=>ids.includes(t))).length; };
+  const countUnder=(node)=>{ const ids=leavesG(node.children?node.children:[node]).map(l=>l.id); return shown().filter(e=>(e.summary.tags||[]).some(t=>ids.includes(t))).length; };
   const wrap=document.createElement("div"); wrap.className="tree";
   const lbl=document.createElement("span"); lbl.className="lbl"; lbl.textContent="Drill down by taxonomy"; wrap.appendChild(lbl);
   const add=(node,lvl)=>{
@@ -4071,6 +4143,8 @@ const DL = (() => {
     let hit = pool.filter(e => e.key === want);
     if(!hit.length) hit = pool.filter(e => artId(e) === want);
     if(!hit.length) hit = pool.filter(e => slug(e.title) === ws);
+    if(hit.length > 1 && hit.some(e => !e.hiddenBy)) hit = hit.filter(e => !e.hiddenBy);
+    if(hit.length === 1 && hit[0].hiddenBy) hit = library.filter(e => e.key === hit[0].hiddenBy);
     if(hit.length === 1) return { entry:hit[0] };
     if(hit.length > 1)  return { miss:"ambiguous", n:hit.length };
     return { miss:"asset" };
@@ -4421,6 +4495,26 @@ document.addEventListener("DOMContentLoaded", () => {
       else if(document.body.className === "view-map") showInventory();
     }
   });
+
+  /* 2.19.0: a tab or browser cache can keep running an old version after an update. Say so, with a button. */
+  let lastCheck = 0;
+  const checkVersion = async () => {
+    if(location.protocol === "file:" || $("verNote") || Date.now() - lastCheck < 6e5) return;
+    lastCheck = Date.now();
+    try {
+      const r = await fetch(location.pathname, { cache:"reload" });
+      const m = r.ok && /<meta name="version" content="(\d+\.\d+\.\d+)"/.exec(await r.text());
+      if(!m || m[1].localeCompare(BUILD, undefined, { numeric:true }) <= 0) return;
+      const n = document.createElement("div"); n.id = "verNote";
+      n.style.cssText = "position:fixed;right:18px;bottom:18px;z-index:9999;background:#1f2733;color:#fff;padding:12px 14px;border-radius:9px;font-size:13px;display:flex;gap:12px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.28)";
+      n.textContent = "Version " + m[1] + " is available. You are on " + BUILD + ".";
+      const b = document.createElement("button"); b.className = "s go"; b.textContent = "Reload";
+      b.onclick = () => location.reload();
+      n.appendChild(b); document.body.appendChild(n);
+    } catch(e){}
+  };
+  setTimeout(checkVersion, 4000);
+  document.addEventListener("visibilitychange", () => { if(!document.hidden) checkVersion(); });
 
   const start = () => {
     loadSettings();

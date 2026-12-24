@@ -9,9 +9,9 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="UTF-8">
-<meta name="version" content="1.10.0">
+<meta name="version" content="1.11.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-21T07:30+02:00">
+<meta name="build-date" content="2026-12-24T13:40+02:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -457,9 +457,16 @@ async function checkLive(it){
 /* ---------- direct-answer openers (lane F) ---------- */
 function parseRw(text){return String(text||'').split(/\n\s*\n/).map(b=>{const w=(b.match(/^\s*Was:\s*([\s\S]*?)\s*(?:\n\s*Now:|$)/)||[])[1]||'';const n=(b.match(/\n\s*Now:\s*([\s\S]*)$/)||[])[1]||'';return {from:w.trim(),to:n.trim()};}).filter(r=>r.from&&r.to);}
 function rwPattern(from){let x='';for(const ch of from){if(/['’‘]/.test(ch))x+="(?:['’‘]|&#8217;|&#8216;|&rsquo;|&lsquo;)";else if(/["“”]/.test(ch))x+='(?:["“”]|&#8220;|&#8221;|&quot;|&ldquo;|&rdquo;)';else if(/[–—]/.test(ch))x+='(?:[–—]|&#8211;|&#8212;|&ndash;|&mdash;|---|--|-)';else if(ch==='&')x+='(?:&|&amp;)';else if(/\s/.test(ch))x+='\\s+';else x+=ch.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');}return new RegExp(x.replace(/(\\s\+)+/g,'\\s+'));}
-function leadRewrite(raw,text){const rws=parseRw(text);let out=raw,done=0,missed=[];
-  for(const r of rws){const m=out.match(rwPattern(r.from));if(!m){missed.push(r.from.slice(0,60));continue;}out=out.slice(0,m.index)+r.to.replace(/&(?!amp;|#\d+;|[a-z]+;)/g,'&amp;')+out.slice(m.index+m[0].length);done++;}
-  return {raw:out,done,missed,total:rws.length};}
+/* Every match is replaced: page builders such as Spectra keep a hidden copy of the text in the block settings (inside the <!-- wp:... {json} --> comment) as well as the visible copy. Inside a block comment the new text is JSON-escaped so the block stays valid. */
+function inBlockComment(s,i){return s.lastIndexOf('<!--',i)>s.lastIndexOf('-->',i);}
+function leadRewrite(raw,text){const rws=parseRw(text);let out=raw,done=0,missed=[],hits=0;
+  for(const r of rws){const html=r.to.replace(/&(?!amp;|#\d+;|[a-z]+;)/g,'&amp;');const json=JSON.stringify(html).slice(1,-1).replace(/\\"/g,'\\u0022').replace(/</g,'\\u003c').replace(/>/g,'\\u003e');
+    const re=new RegExp(rwPattern(r.from).source,'g');let n=0;
+    out=out.replace(re,(m,...a)=>{const i=a[a.length-2];n++;return inBlockComment(out,i)?json:html;});
+    if(!n){missed.push(r.from.slice(0,60));continue;}done++;hits+=n;}
+  return {raw:out,done,missed,total:rws.length,hits,pairs:rws};}
+/* After saving, read the page as WordPress renders it and confirm each new opener is visible and the old one is gone. */
+function visText(h){const d=document.createElement('div');d.innerHTML=String(h||'').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi,'');return (d.textContent||'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/\s+/g,' ').trim();}
 
 /* ---------- apply / undo ---------- */
 async function applyItem(it){
@@ -486,19 +493,24 @@ async function applyItem(it){
         after={from:pathOf(it.url),to};undo=null;summary='Redirection plugin 301 '+pathOf(it.url)+' to '+to;}
       else throw new Error('MANUAL');break;}
     case 'answer_block':{const pt=t.postType||'posts';const cur=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=edit&_fields=content');const raw=cur.content.raw||'';
-      if(raw.includes('mw-answer-block')){before=after='(answer block already on the page)';summary='Answer block already present on post '+t.objectId+': nothing to add';break;}
+      if(raw.includes('mw-answer-block'))throw new Error('SKIP:Answer block already present on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId+': nothing was added');
       const block='<!-- wp:html -->\n<div class="mw-answer-block">'+it.proposed.html+'</div>\n<!-- /wp:html -->\n\n';
       await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:block+raw}});before='('+raw.length+' characters, kept in the log for undo)';after=it.proposed.html;
       undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary='Answer block added to post '+t.objectId;break;}
     case 'content_fix':{const pt=t.postType||'posts';const cur=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=edit&_fields=content');const raw=cur.content.raw||'';
       const x=contentFix(raw,(it.proposed||{}).ops);
-      if(x.raw===raw){summary='Nothing to change on '+(t.postType||'post')+' '+t.objectId+' ('+cfText(x.c)+')';before=after='(unchanged)';break;}
+      if(x.raw===raw)throw new Error('SKIP:Nothing to change on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId+' ('+cfText(x.c)+')');
       await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});before='('+raw.length+' characters, kept in the log for undo)';after=cfText(x.c);
       undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary=cfText(x.c)+' on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId;break;}
     case 'lead_rewrite':{const pt=t.postType||'posts';const cur=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=edit&_fields=content');const raw=cur.content.raw||'';
       const x=leadRewrite(raw,(it.proposed||{}).rewritesText);
       if(!x.done)throw new Error('None of the '+x.total+' opening sentences were found on the live post (already changed?)');
-      await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});before='('+raw.length+' characters, kept in the log for undo)';after=x.done+' of '+x.total+' openers rewritten'+(x.missed.length?'; not found: '+x.missed.join(' | '):'');
+      await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:x.raw}});
+      {const ren=await wp('wp/v2/'+pt+'/'+t.objectId+'?context=view&_fields=content&_cb='+Date.now());const vis=visText(ren.content&&ren.content.rendered);
+        const norm=v=>visText(v).slice(0,80);const bad=x.pairs.filter(p=>!x.missed.includes(p.from.slice(0,60))&&(!vis.includes(norm(p.to))||vis.includes(norm(p.from))));
+        if(bad.length){await wp('wp/v2/'+pt+'/'+t.objectId,{method:'POST',body:{content:raw}});
+          throw new Error('Saved, but the visible page did not change for '+bad.length+' opener(s), so the page was put back as it was. Not visible: '+bad.map(p=>'"'+p.from.slice(0,50)+'"').join(' | '));}}
+      before='('+raw.length+' characters, kept in the log for undo)';after=x.done+' of '+x.total+' openers rewritten (checked on the rendered page)'+(x.missed.length?'; not found: '+x.missed.join(' | '):'');
       undo={kind:'content',postType:pt,objectId:t.objectId,value:raw};summary=x.done+' section openers rewritten on '+(t.postType||'post').replace(/s$/,'')+' '+t.objectId;break;}
     default:throw new Error('MANUAL');
   }
@@ -552,7 +564,7 @@ async function runApply(items){
   if(!ghOK()){flash('Connect GitHub first',true);return;}
   if(!items.length){flash('Nothing approved to apply',true);return;}
   if(!confirm('Apply '+items.length+' fix'+(items.length>1?'es':'')+' to '+WP.site()+'?'))return;
-  let ok=0,bad=0,man=0,cl=0;S.stopApply=false;S.applying=true;const t0=Date.now();
+  let ok=0,bad=0,man=0,cl=0,sk=0;S.stopApply=false;S.applying=true;const t0=Date.now();
   window.onbeforeunload=()=>S.applying?'Fixes are still being applied. Leave anyway?':undefined;
   progSet({title:'Applying '+items.length+' fix'+(items.length>1?'es':''),pct:0,now:'Checking that the plan has not changed since you opened this page…',stats:''});
   $('apStop').style.display='';$('apStop').disabled=false;$('apStop').textContent='Stop after this one';
@@ -580,19 +592,19 @@ async function runApply(items){
       try{await closeTasks(it.taskIds,r.summary);}catch(e){flash('Applied, but updating tasks failed: '+e.message,true);}
       try{await queueCF(it,'confirm_fix',r.summary);}catch(e){flash('Applied, but queueing the ChatFeatured confirmation failed: '+e.message,true);}
       ok++;
-    }catch(e){if(e.message==='MANUAL'){if(claudeNext(it)){it.status='waiting_claude';cl++;}else{it.status='manual';man++;}}else{it.status='failed';it.error=e.message;bad++;}}
+    }catch(e){if(e.message.startsWith('SKIP:')){it.status='skipped';it.result=e.message.slice(5);it.skippedAt=nowIso();it.error='';sk++;}else if(e.message==='MANUAL'){if(claudeNext(it)){it.status='waiting_claude';cl++;}else{it.status='manual';man++;}}else{it.status='failed';it.error=e.message;bad++;}}
     renderPlan();
     // one post every 1.5 seconds keeps Wordfence calm; save progress every 20 fixes so a closed tab loses little
     if(items.length>1)await new Promise(r=>setTimeout(r,1500));
-    if((ok+bad+man+cl)%20===0){progSet({now:'Saving progress to GitHub ('+(ok+bad+man+cl)+' done)…'});try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
+    if((ok+bad+man+cl+sk)%20===0){progSet({now:'Saving progress to GitHub ('+(ok+bad+man+cl+sk)+' done)…'});try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
   }
   progSet({pct:100,now:'Saving the plan and change log to GitHub…'});
   try{await saveLog();}catch(e){flash('Log save failed: '+e.message,true);}
   await savePlan('applied '+ok+' fix(es)');
-  S.applying=false;window.onbeforeunload=null;const stopped=S.stopApply&&(ok+bad+man+cl)<total;
-  progSet({done:true,title:(stopped?'Stopped':'Finished')+' in '+fmtDur((Date.now()-t0)/1000),pct:(ok+bad+man+cl)/total*100,
-    now:'<b>'+ok+'</b> applied'+(cl?', '+cl+' approved and handed to Claude':'')+(man?', '+man+' need a manual step':'')+(bad?', <span style="color:#b42318">'+bad+' failed (red cards below)</span>':'')+(stopped?', '+(total-ok-bad-man-cl)+' not started (still approved: click Apply all approved to continue)':'')+'. Saved to GitHub.',stats:''});
-  flash(ok+' applied'+(cl?', '+cl+' handed to Claude':'')+(man?', '+man+' need a manual step':'')+(bad?', '+bad+' failed (see the red cards)':''),bad>0);renderAll();
+  S.applying=false;window.onbeforeunload=null;const stopped=S.stopApply&&(ok+bad+man+cl+sk)<total;
+  progSet({done:true,title:(stopped?'Stopped':'Finished')+' in '+fmtDur((Date.now()-t0)/1000),pct:(ok+bad+man+cl+sk)/total*100,
+    now:'<b>'+ok+'</b> applied'+(sk?', '+sk+' skipped (nothing to change)':'')+(cl?', '+cl+' approved and handed to Claude':'')+(man?', '+man+' need a manual step':'')+(bad?', <span style="color:#b42318">'+bad+' failed (red cards below)</span>':'')+(stopped?', '+(total-ok-bad-man-cl-sk)+' not started (still approved: click Apply all approved to continue)':'')+'. Saved to GitHub.',stats:''});
+  flash(ok+' applied'+(sk?', '+sk+' skipped (nothing to change)':'')+(cl?', '+cl+' handed to Claude':'')+(man?', '+man+' need a manual step':'')+(bad?', '+bad+' failed (see the red cards)':''),bad>0);renderAll();
 }
 
 /* ---------- render: plan ---------- */
@@ -639,7 +651,7 @@ function renderPlan(){
       fieldFor(it)+
       (it.error&&it.status==='failed'?'<div class="k">Error</div><div class="down">'+esc(it.error)+'</div>':'')+
       (it.status==='manual'&&it.type==='redirect'?'<div class="k">Manual step</div><div>In WordPress admin go to <b>Rank Math &rarr; Redirections &rarr; Add New</b>. Source: <code>'+esc(pathOf(it.url).replace(/^\//,''))+'</code> (Exact), Destination: <code>'+esc((it.proposed||{}).to||'')+'</code>, type 301. Then click <b>Done</b> here.</div>':'')+
-      (it.result?'<div class="k">Result</div><div class="up">'+esc(it.result)+' · '+esc((it.appliedAt||'').slice(0,16).replace('T',' '))+' UTC by '+esc(it.appliedBy||'')+'</div>':'')+
+      (it.result&&it.status==='skipped'?'<div class="k">Skipped</div><div class="mut">'+esc(it.result)+' · '+esc((it.skippedAt||'').slice(0,16).replace('T',' '))+' UTC</div>':'')+(it.result&&it.status!=='skipped'?'<div class="k">Result</div><div class="up">'+esc(it.result)+' · '+esc((it.appliedAt||'').slice(0,16).replace('T',' '))+' UTC by '+esc(it.appliedBy||'')+'</div>':'')+
       '</div><div class="row" style="margin-top:10px">'+
       '<button data-a="check" data-id="'+it.id+'"><i class="fa-solid fa-magnifying-glass"></i> Check live</button>'+
       (it.status!=='applied'?'<label class="row small" style="gap:4px"><input type="checkbox" data-a="approve" data-id="'+it.id+'"'+(['approved','waiting_claude'].includes(it.status)?' checked':'')+'> Approve</label>'+

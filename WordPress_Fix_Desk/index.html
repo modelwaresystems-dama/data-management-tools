@@ -9,9 +9,9 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="UTF-8">
-<meta name="version" content="1.11.2">
+<meta name="version" content="1.12.0">
 <meta name="mw-asset" content="true">
-<meta name="build-date" content="2026-12-24T14:50+02:00">
+<meta name="build-date" content="2026-12-24T16:20+02:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WordPress Fix Desk | Modelware Systems</title>
 <meta name="description" content="Resolve the website issues ChatFeatured finds on modelwaresystems.com: diagnose broken pages, fix Rank Math titles and meta descriptions, category text, redirects and answer blocks through the WordPress REST API, with preview, approval, a change log with undo, and task updates in the AEO ledger.">
@@ -307,15 +307,27 @@ const b64=x=>btoa(unescape(encodeURIComponent(x)));
 const ghUrl=p=>'https://api.github.com/repos/'+GH.owner()+'/'+GH.repo()+'/contents/'+GH.dir()+'/'+p;
 /* Read a JSON file from the repo. Uses the raw media type, because the normal contents API sends NO content for files over 1 MB
    (v1.7.0 failed with "Unexpected end of JSON input" once wpfix/log.json grew past 1 MB). Missing file = null; other problems name the file. */
-async function ghJson(p){const r=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:Object.assign(ghH(),{'Accept':'application/vnd.github.raw+json'}),cache:'no-store'});
+/* every network call has a time limit, so a stalled request ends with a clear message instead of a frozen screen */
+async function tfetch(url,opt,ms,who){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
+  /* the body is read inside the time limit too, so a download that stalls half-way also ends */
+  try{const r=await fetch(url,Object.assign({},opt||{},{signal:c.signal}));const txt=await r.text();
+    return {ok:r.ok,status:r.status,headers:r.headers,text:async()=>txt,json:async()=>JSON.parse(txt)};}
+  catch(e){if(e.name==='AbortError')throw new Error((who||'The server')+' did not answer within '+Math.round(ms/1000)+' s. Nothing more was sent; reload and try again.');throw e;}
+  finally{clearTimeout(t);}}
+async function ghJson(p){const r=await tfetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:Object.assign(ghH(),{'Accept':'application/vnd.github.raw+json'}),cache:'no-store'},90000,'GitHub (reading '+p+')');
   if(r.status===404)return null;
   if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(GH.dir()+'/'+p+' could not be read: '+(j.message||('HTTP '+r.status)));}
   const txt=await r.text();
   if(!txt.trim()){console.warn('Fix Desk: '+p+' is empty');throw new Error(GH.dir()+'/'+p+' is empty in GitHub. Nothing was changed; restore the file from its git history, then reload.');}
   try{return JSON.parse(txt);}catch(e){throw new Error(GH.dir()+'/'+p+' is not valid JSON ('+txt.length+' characters, '+e.message+'). Nothing was changed; repair the file, then reload.');}}
 async function ghPut(p,str,msg){const body={message:msg,content:b64(str),branch:GH.branch()};
-  const cur=await fetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'});if(cur.ok){body.sha=(await cur.json()).sha;}
-  const r=await fetch(ghUrl(p),{method:'PUT',headers:ghH(),body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.message||('HTTP '+r.status));return j;}
+  const shaOf=async()=>{const cur=await tfetch(ghUrl(p)+'?ref='+encodeURIComponent(GH.branch())+'&t='+Date.now(),{headers:ghH(),cache:'no-store'},60000,'GitHub (checking '+p+')');if(cur.ok){body.sha=(await cur.json()).sha;}};
+  await shaOf();
+  for(let a=0;;a++){const r=await tfetch(ghUrl(p),{method:'PUT',headers:ghH(),body:JSON.stringify(body)},120000,'GitHub (saving '+p+')');const j=await r.json().catch(()=>({}));
+    if(r.ok)return j;
+    /* someone else saved the file a moment ago: take their version number and try once more */
+    if(a<2&&(r.status===409||(r.status===422&&/sha/i.test(j.message||'')))){await shaOf();continue;}
+    throw new Error(j.message||('HTTP '+r.status));}}
 function ghStatus(t,ok){$('ghStat').textContent=t;$('ghStat').className='badge'+(ok?' g':'');$('ghChipTxt').textContent=ok?'GitHub':(t.startsWith('error')?'GitHub error':'GitHub');$('ghChip').style.borderColor=ok?'var(--primary)':(t.startsWith('error')?'var(--danger)':'');}
 async function ghLoad(){
   if(!ghOK()){ghStatus('not connected');$('connectCard').style.display='';return;}
@@ -361,7 +373,7 @@ async function wp(path,opt={}){
   const url=WP.site()+'/wp-json/'+path+(path.includes('?')?'&':'?')+'_fd='+Date.now();
   const h={'Accept':'application/json'};if(wpOK()){const b='Basic '+btoa(WP.user()+':'+WP.pass());h.Authorization=b;if(S.altAuth)h['X-FixDesk-Auth']=b;}
   if(opt.body){h['Content-Type']='application/json';}
-  const r=await fetch(url,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined,cache:'no-store'});
+  const r=await tfetch(url,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined,cache:'no-store'},60000,'WordPress');
   let j=null;try{j=await r.json();}catch(e){}
   if(!r.ok&&!opt.allowFail){const m=(j&&(j.message||j.code))||('HTTP '+r.status);const err=new Error(m);err.status=r.status;err.code=j&&j.code;throw err;}
   return opt.withStatus?{status:r.status,json:j}:j;
@@ -529,6 +541,20 @@ async function undoEntry(e){
 }
 
 /* ChatFeatured confirmation queue (read fresh, append, write) */
+function cfEntry(it,kind,summary){return {id:'CF-'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'-'+it.id,kind,itemId:it.id,type:it.type,url:it.url,issueIds:it.issueIds||[],taskIds:it.taskIds||[],summary,at:nowIso(),by:(S.wpUser&&S.wpUser.name)||S.who||'',status:'pending'};}
+/* one read and one save for a whole run, instead of two per fix */
+async function queueCFMany(list){if(!list.length)return;
+  const cur=await ghJson('wpfix/outbox.json')||{schema:'modelware.wpfix.outbox/1',items:[]};cur.items=cur.items||[];
+  for(const x of list){cur.items.push(cfEntry(x.it,x.kind,x.summary));}
+  cur.updatedAt=nowIso();await ghPut('wpfix/outbox.json',JSON.stringify(cur,null,1),'WordPress Fix Desk: queue ChatFeatured confirm_fix for '+list.length+' fix(es)');S.outbox=cur;list.forEach(x=>x.it.cfSync='queued');}
+async function closeTasksMany(list){const byTask=new Map();
+  for(const x of list)for(const id of (x.it.taskIds||[])){if(!byTask.has(id))byTask.set(id,[]);byTask.get(id).push(x.summary);}
+  if(!byTask.size)return;
+  const pending=id=>S.plan.items.some(i=>(i.taskIds||[]).includes(id)&&!['applied','skipped'].includes(i.status));
+  const tasks=await ghJson('tasks.json');if(!tasks)return;let n=0;
+  for(const t of tasks.tasks||[]){if(byTask.has(t.id)&&t.status!=='done'){const more=pending(t.id);t.status=more?'in-progress':'done';t.updatedAt=nowIso();
+    (t.history=t.history||[]).push({at:nowIso(),by:(S.wpUser&&S.wpUser.name)||S.who||'Fix Desk',event:(more?'Partly fixed in WordPress Fix Desk (more fixes still to apply): ':'Fixed in WordPress Fix Desk: ')+byTask.get(t.id).join(' | ').slice(0,600)});n++;}}
+  if(n){tasks.updatedAt=nowIso();await ghPut('tasks.json',JSON.stringify(tasks,null,1),'WordPress Fix Desk: update '+n+' task(s)');}}
 async function queueCF(it,kind,summary){
   const cur=await ghJson('wpfix/outbox.json')||{schema:'modelware.wpfix.outbox/1',items:[]};cur.items=cur.items||[];
   const e={id:'CF-'+Date.now()+'-'+it.id,kind,itemId:it.id,type:it.type,url:it.url,issueIds:it.issueIds||[],taskIds:it.taskIds||[],summary,at:nowIso(),by:(S.wpUser&&S.wpUser.name)||S.who||'',status:'pending'};
@@ -566,7 +592,7 @@ async function runApply(items){
   if(!ghOK()){flash('Connect GitHub first',true);return;}
   if(!items.length){flash('Nothing approved to apply',true);return;}
   if(!confirm('Apply '+items.length+' fix'+(items.length>1?'es':'')+' to '+WP.site()+'?'))return;
-  let ok=0,bad=0,man=0,cl=0,sk=0;S.stopApply=false;S.applying=true;const t0=Date.now();
+  let ok=0,bad=0,man=0,cl=0,sk=0;const doneList=[];S.stopApply=false;S.applying=true;const t0=Date.now();
   window.onbeforeunload=()=>S.applying?'Fixes are still being applied. Leave anyway?':undefined;
   progSet({title:'Applying '+items.length+' fix'+(items.length>1?'es':''),pct:0,now:'Checking that the plan has not changed since you opened this page…',stats:''});
   $('apStop').style.display='';$('apStop').disabled=false;$('apStop').textContent='Stop after this one';
@@ -583,7 +609,7 @@ async function runApply(items){
     k++;const el=(Date.now()-t0)/1000,left=k>1?el/(k-1)*(total-k+1):total*3;
     progSet({pct:(k-1)/total*100,now:'<b>'+k+' of '+total+':</b> '+esc(TYPES[it.type]||it.type)+' on <a href="'+esc(it.url||'')+'" target="_blank">'+esc((it.url||'').replace(/^https?:\/\/[^\/]+/,'')||it.id)+'</a> <span class="mut">('+esc(it.id)+')</span>',
       stats:'Done so far: <b>'+ok+'</b> applied'+(man?', '+man+' manual':'')+(bad?', <span style="color:#b42318">'+bad+' failed</span>':'')+' &middot; elapsed '+fmtDur(el)+' &middot; about '+fmtDur(left)+' left'});
-    try{const r=await applyItem(it);
+    try{const r=await applyItem(it);progSet({now:'<b>'+k+' of '+total+':</b> changed in WordPress, saving its undo copy…'});
       it.status='applied';it.appliedAt=nowIso();it.appliedBy=(S.wpUser&&S.wpUser.name)||S.who;it.result=r.summary;it.reaudit=true;
       const lid='L-'+Date.now()+'-'+it.id;
       /* page bodies for undo go in their own file (wpfix/undo/), so log.json stays small */
@@ -591,18 +617,22 @@ async function runApply(items){
         try{await ghPut('wpfix/'+vf,JSON.stringify({schema:'modelware.wpfix.undo/1',entryId:lid,itemId:it.id,postType:r.undo.postType,objectId:r.undo.objectId,value:r.undo.value}),'WordPress Fix Desk: undo copy '+it.id);
           r.undo={kind:'content',postType:r.undo.postType,objectId:r.undo.objectId,valueFile:vf,chars:r.undo.value.length};}catch(e){flash('Applied, but saving the undo copy separately failed (kept in the log): '+e.message,true);}}
       S.log.entries.unshift({id:lid,itemId:it.id,at:it.appliedAt,by:it.appliedBy,type:it.type,url:it.url,summary:r.summary,before:r.before,after:r.after,undo:r.undo,issueIds:it.issueIds||[],taskIds:it.taskIds||[]});
-      try{await closeTasks(it.taskIds,r.summary);}catch(e){flash('Applied, but updating tasks failed: '+e.message,true);}
-      try{await queueCF(it,'confirm_fix',r.summary);}catch(e){flash('Applied, but queueing the ChatFeatured confirmation failed: '+e.message,true);}
+      doneList.push({it,kind:'confirm_fix',summary:r.summary});
       ok++;
     }catch(e){if(e.message.startsWith('SKIP:')){it.status='skipped';it.result=e.message.slice(5);it.skippedAt=nowIso();it.error='';sk++;}else if(e.message==='MANUAL'){if(claudeNext(it)){it.status='waiting_claude';cl++;}else{it.status='manual';man++;}}else{it.status='failed';it.error=e.message;bad++;}}
     renderPlan();
     // one post every 1.5 seconds keeps Wordfence calm; save progress every 20 fixes so a closed tab loses little
     if(items.length>1)await new Promise(r=>setTimeout(r,1500));
-    if((ok+bad+man+cl+sk)%20===0){progSet({now:'Saving progress to GitHub ('+(ok+bad+man+cl+sk)+' done)…'});try{await saveLog();await savePlan('applied '+ok+' so far');}catch(e){}}
+    if((ok+bad+man+cl+sk)%20===0){progSet({now:'Saving progress to GitHub ('+(ok+bad+man+cl+sk)+' done)…'});try{await saveLog();await savePlan('applied '+ok+' so far');const batch=doneList.splice(0);await closeTasksMany(batch);await queueCFMany(batch);}catch(e){}}
   }
-  progSet({pct:100,now:'Saving the plan and change log to GitHub…'});
+  progSet({pct:100,now:'Saving the change log to GitHub (1 of 4)…'});
   try{await saveLog();}catch(e){flash('Log save failed: '+e.message,true);}
+  progSet({now:'Saving the plan to GitHub (2 of 4)…'});
   await savePlan('applied '+ok+' fix(es)');
+  progSet({now:'Updating linked tasks (3 of 4)…'});
+  try{await closeTasksMany(doneList);}catch(e){flash('Applied, but updating tasks failed: '+e.message,true);}
+  progSet({now:'Queueing ChatFeatured confirmations (4 of 4)…'});
+  try{await queueCFMany(doneList);}catch(e){flash('Applied, but queueing the ChatFeatured confirmations failed: '+e.message,true);}
   S.applying=false;window.onbeforeunload=null;const stopped=S.stopApply&&(ok+bad+man+cl+sk)<total;
   progSet({done:true,title:(stopped?'Stopped':'Finished')+' in '+fmtDur((Date.now()-t0)/1000),pct:(ok+bad+man+cl+sk)/total*100,
     now:'<b>'+ok+'</b> applied'+(sk?', '+sk+' skipped (nothing to change)':'')+(cl?', '+cl+' approved and handed to Claude':'')+(man?', '+man+' need a manual step':'')+(bad?', <span style="color:#b42318">'+bad+' failed (red cards below)</span>':'')+(stopped?', '+(total-ok-bad-man-cl-sk)+' not started (still approved: click Apply all approved to continue)':'')+'. Saved to GitHub.',stats:''});

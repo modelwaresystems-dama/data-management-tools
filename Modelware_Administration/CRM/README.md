@@ -8,7 +8,7 @@ alongside other applications without any of the `index.html` files colliding.
 | `index.html` | Landing page — three cards |
 | `crm.html` | The CRM application, **build 1.39.0** (`63893563e7ef`, 16 Sep 2026) |
 | `manual.html` | The staff guide, rebuilt against 1.39.0 |
-| `loose-ends.html` | The six open backfill questions |
+| `loose-ends.html` | The six open backfill questions. **Not in this repository since 24 Dec 2026:** this site is public, so the page is kept in the private storage repository, `CRM_Data/from-public-site/` |
 
 `index.html` links to `loose-ends.html` by relative path and probes for it on
 load: if the file is ever absent the card greys out and says so, instead of

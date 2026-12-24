@@ -1,6 +1,6 @@
 # Promotion texts for webinar certificates (decision 10A)
 
-Version 1.0.0 · 2026-12-20 13:45 SAST. Replace `[CLAIM LINK]` with the link `certCreateClaimForm` prints.
+Version 1.1.0 · 2026-12-24 15:40 SAST. Claim link filled in (form created 24 Dec 2026).
 Wording follows decision 1A: a certificate of attendance that *may be submitted as evidence of CPD*. It does
 not promise DAMA CDMP credit, because DAMA's current renewal asks for an annual activity attestation, not hours.
 
@@ -18,7 +18,7 @@ organiser tools), all members. Meetup limits message length and formatting, so i
 > professional development, for example with your employer or professional body, or alongside your
 > CDMP activity attestation.
 >
-> This also covers webinars you attended in 2026. Claim each one here: [CLAIM LINK]
+> This also covers webinars you attended in 2026. Claim each one here: https://forms.gle/tAKpdpAGBKoLfSDe6
 >
 > We check each claim against the attendance records before the certificate goes out, so please use the
 > name you joined the webinar with. Each certificate has an ID that anyone can verify at
@@ -39,11 +39,11 @@ organiser tools), all members. Meetup limits message length and formatting, so i
 
 ## 4. Teams chat at the end
 
-> Thank you for joining! Claim your certificate of attendance (you'll need today's code): [CLAIM LINK]
+> Thank you for joining! Claim your certificate of attendance (you'll need today's code): https://forms.gle/tAKpdpAGBKoLfSDe6
 
 ## 5. LinkedIn thank-you comment (add one line to the comment you already post)
 
-> Attended? Claim your certificate of attendance here: [CLAIM LINK]
+> Attended? Claim your certificate of attendance here: https://forms.gle/tAKpdpAGBKoLfSDe6
 
 ## 6. Meetup event description (add to every new event)
 

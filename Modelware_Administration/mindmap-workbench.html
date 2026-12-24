@@ -9,7 +9,7 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.17.4">
+<meta name="version" content="2.18.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -600,7 +600,7 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
 <div class="toast" id="toast"></div>
 <div class="repoprog" id="repoProg"></div>
 
-<input type="file" id="fileIn" accept=".json,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx,.mp3,.m4a,.wav,.md,.txt" multiple style="display:none">
+<input type="file" id="fileIn" accept=".json,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx,.mp3,.m4a,.wav,.md,.txt,.html,.htm" multiple style="display:none">
 <input type="file" id="dirIn" webkitdirectory directory multiple style="display:none">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -2241,7 +2241,12 @@ function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.add(
    so a normal "Load from repository" only pulls new or changed files. ---- */
 const SEEN_KEY = "mindmap.reposeen.v1";
 let repoSeen = {};
-function restoreSeen(){ try { const r = localStorage.getItem(SEEN_KEY); repoSeen = r ? JSON.parse(r) : {}; } catch(e){ repoSeen = {}; } }
+function restoreSeen(){ try { const r = localStorage.getItem(SEEN_KEY); repoSeen = r ? JSON.parse(r) : {}; } catch(e){ repoSeen = {}; }
+  /* 2.18.0, once per browser: earlier versions marked HTML files as loaded while skipping them */
+  try { if(!localStorage.getItem("mindmap.reposeen.html")){
+    for(const p of Object.keys(repoSeen)) if(/\.html?$/i.test(p)) delete repoSeen[p];
+    persistSeen(); localStorage.setItem("mindmap.reposeen.html", "1"); } } catch(e){}
+}
 function persistSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(repoSeen)); } catch(e){} }
 function clearSeen(){ repoSeen = {}; try { localStorage.removeItem(SEEN_KEY); } catch(e){} }
 
@@ -2594,7 +2599,8 @@ function fileUrlFor(e){
    Caches the blob URL so a thumbnail and a later open share one download. */
 const BLOB_MIME = { png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp",
   gif:"image/gif", svg:"image/svg+xml", pdf:"application/pdf", mp3:"audio/mpeg",
-  m4a:"audio/mp4", wav:"audio/wav", mp4:"video/mp4" };
+  m4a:"audio/mp4", wav:"audio/wav", mp4:"video/mp4",
+  html:"text/html", htm:"text/html" };
 /* Fetch a file's bytes via the Git Blobs API (base64, up to 100 MB) and wrap them in a
    typed object URL. The Contents raw endpoint is unreliable past a few MB; the Blobs API
    is not, so large PDFs and images resolve here. Needs the blob SHA, which ghTree() carries. */
@@ -2628,7 +2634,16 @@ function linkSource(e){
 }
 const FILE_TYPES = { png:"infographic", jpg:"infographic", jpeg:"infographic", webp:"infographic",
                      pdf:"slide_deck", mp3:"audio", m4a:"audio", wav:"audio",
-                     mp4:"video", md:"report", txt:"report", doc:"document", docx:"document" };
+                     mp4:"video", md:"report", txt:"report", doc:"document", docx:"document",
+                     html:"web_page", htm:"web_page" };
+const isHtmlFile = f => /\.html?$/i.test(f||"");
+/* 2.18.0: NotebookLM saves interactive pages with every space and symbol turned into "_"
+   ("Method_M02__Business,_AI,_Data___Data_Management_Strategy_"). Read those back as a title:
+   "___" was " & ", "__" was ": ". A name that already has spaces is left alone. */
+function pageTitle(stem){
+  if(/\s/.test(stem)) return stem;
+  return stem.replace(/_+$/,"").replace(/___/g," & ").replace(/__/g,": ").replace(/_/g," ").trim() || stem;
+}
 function copilotTitle(stem){
   return String(stem)
     .replace(/[_-]?\d{8}[_-]\d{6}$/,"")   /* strip _YYYYMMDD_HHMMSS */
@@ -2642,7 +2657,8 @@ function fileAsset(name, folder, tool){
   if(!type) return null;
   /* CoPilot research inputs: a PDF is a research document, not a slide deck */
   if(tool === "copilot" && type === "slide_deck") type = "document";
-  const title = (tool === "copilot") ? copilotTitle(stemOf(name)) : stemOf(name);
+  const title = (tool === "copilot") ? copilotTitle(stemOf(name))
+              : (type === "web_page") ? pageTitle(stemOf(name)) : stemOf(name);
   const doc = assetDoc(type, title, folder, name, { items:null });
   if(tool) doc.asset.tool = tool;
   return doc;
@@ -2990,7 +3006,7 @@ const TYPE_META = {
   quiz:{label:"Quiz", hue:"#5B78D8"}, flashcards:{label:"Flashcards", hue:"#43B37A"},
   infographic:{label:"Infographic", hue:"#EE7A3C"}, slide_deck:{label:"Slide deck", hue:"#C948C3"},
   report:{label:"Report", hue:"#3FA9DE"}, audio:{label:"Audio", hue:"#98A0AC"},
-  document:{label:"Research document", hue:"#7A6FF0"},
+  document:{label:"Research document", hue:"#7A6FF0"}, web_page:{label:"Interactive page", hue:"#1E9C95"},
   mind_map:{label:"Mind map", hue:"#43B37A"}
 };
 const thumbObserver = ("IntersectionObserver" in window)
@@ -3068,10 +3084,11 @@ function assetCard(e){
   const go = async () => {
     const pdf = s.type === "slide_deck" || /\.pdf$/i.test(a.file||"");
     const img = s.type === "infographic" || /\.(png|jpe?g|webp|gif)$/i.test(a.file||"");
-    if(pdf || img){
+    const page = isHtmlFile(a.file);
+    if(pdf || img || page){
       let url; try { url = await resolveAssetUrl(e); }
       catch(err){ toast("GitHub: " + err.message); return openAsset(e); }
-      if(url) return showFile(e.title, url, pdf ? "pdf" : "img");
+      if(url) return showFile(e.title, url, page ? "html" : pdf ? "pdf" : "img");
     }
     openAsset(e);
   };
@@ -3273,6 +3290,7 @@ function openAsset(e){
   const isReport = a.type === "report" || /\.(md|markdown|txt)$/i.test(a.file||"");
   const isAudio = a.type === "audio" || /\.(mp3|m4a|wav|aac|ogg)$/i.test(a.file||"");
   const isVideo = a.type === "video" || /\.(mp4|webm|mov|m4v)$/i.test(a.file||"");
+  const isPage = isHtmlFile(a.file);
   const ixA = nbIndex(e.notebook);
   const srcHtml = (ixA && ixA.sources && ixA.sources.length)
     ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:#5b6673">Sources (${ixA.sources.length}) behind this notebook</summary>`
@@ -3280,14 +3298,14 @@ function openAsset(e){
       + ixA.sources.map(sx=>`<li>${escapeHtml(sx.title)}</li>`).join("") + `</ul></details>`
     : "";
   const acts = [];
-  const playLabel = isVideo ? "Play" : isAudio ? "Listen" : isPdf ? "View slides" : isReport ? "Read" : "View";
-  if(local && (isImg || isPdf || isReport || isAudio || isVideo))
+  const playLabel = isPage ? "Open page" : isVideo ? "Play" : isAudio ? "Listen" : isPdf ? "View slides" : isReport ? "Read" : "View";
+  if(local && (isImg || isPdf || isReport || isAudio || isVideo || isPage))
     acts.push(`<button class="s go" id="aView">${playLabel}</button>`);
-  else if(a.repo_path && repoReady() && (isImg || isPdf || isReport || isAudio || isVideo))
+  else if(a.repo_path && repoReady() && (isImg || isPdf || isReport || isAudio || isVideo || isPage))
     acts.push(`<button class="s go" id="aFetch">${playLabel}</button>`);
   if(local && src === "session")
     acts.push(`<a class="s" style="text-decoration:none" href="${escapeHtml(local)}" download="${escapeHtml(a.file||"asset")}">Save a copy</a>`);
-  else if(local)
+  else if(local && !isPage)      /* a page opened in its own tab would share this app's storage */
     acts.push(`<a class="s" style="text-decoration:none" href="${escapeHtml(encodeURI(local))}" target="_blank" rel="noopener noreferrer">Open file ↗</a>`);
   if(a.remote_url)
     acts.push(`<a class="s" style="text-decoration:none" href="${escapeHtml(a.remote_url)}" target="_blank" rel="noopener noreferrer">Open in NotebookLM ↗</a>`);
@@ -3308,13 +3326,13 @@ function openAsset(e){
      <div class="acts" style="margin-top:14px"><button class="s" data-cancel>Close</button></div>`,
     () => {});
   const vb = $("dlg").querySelector("#aView");
-  if(vb) vb.onclick = () => showFile(a.title, local, isPdf ? "pdf" : isReport ? "report" : isAudio ? "audio" : isVideo ? "video" : "img");
+  if(vb) vb.onclick = () => showFile(a.title, local, isPage ? "html" : isPdf ? "pdf" : isReport ? "report" : isAudio ? "audio" : isVideo ? "video" : "img");
   const rb = $("dlg").querySelector("#aFetch");
   if(rb) rb.onclick = async () => {
     rb.textContent = "Fetching…";
     try {
       const url = await resolveAssetUrl(e);
-      showFile(a.title, url, isPdf ? "pdf" : isReport ? "report" : isAudio ? "audio" : isVideo ? "video" : "img");
+      showFile(a.title, url, isPage ? "html" : isPdf ? "pdf" : isReport ? "report" : isAudio ? "audio" : isVideo ? "video" : "img");
     } catch(err){ rb.textContent = "Fetch failed"; toast("GitHub: " + err.message); }
   };
 }
@@ -3330,6 +3348,9 @@ function showFile(title, url, kind){
     : kind === "report"
     ? `<div id="mdScroll" class="md-view" style="width:min(92vw,900px);height:78vh;overflow:auto;
          border:1px solid var(--line);border-radius:8px;background:#fff;padding:28px 40px"></div>`
+    : kind === "html"
+    ? `<iframe id="pageFrame" title="${escapeHtml(title)}" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"
+         style="width:min(94vw,1280px);height:82vh;display:block;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe>`
     : kind === "audio"
     ? `<div style="width:min(92vw,640px);padding:44px 32px;border:1px solid var(--line);border-radius:8px;background:#0f1320;display:flex;flex-direction:column;align-items:center;gap:20px">
          <div style="font-size:46px;line-height:1">\u{1F3A7}</div>
@@ -3352,6 +3373,20 @@ function showFile(title, url, kind){
   if(c) c.onclick = () => { d.style.width = ""; d.style.maxWidth = ""; closeDialog(); };
   if(kind === "pdf") renderPdf(url, d.querySelector("#pdfScroll"));
   if(kind === "report") renderReport(url, d.querySelector("#mdScroll"));
+  if(kind === "html") renderPage(url, d.querySelector("#pageFrame"));
+}
+/* 2.18.0: show an interactive HTML page. Its scripts run, but the sandbox deliberately leaves out
+   allow-same-origin, so the page cannot read this app's storage, where the GitHub token is kept. */
+async function renderPage(url, frame){
+  if(!frame) return;
+  try {
+    if(/^blob:/.test(url)){ frame.src = url; return; }
+    const r = await fetch(url);
+    if(!r.ok) throw new Error(r.status + " " + r.statusText);
+    const b = URL.createObjectURL(new Blob([await r.text()], { type:"text/html;charset=utf-8" }));
+    frame.onload = () => URL.revokeObjectURL(b);
+    frame.src = b;
+  } catch(err){ toast("Could not load this page: " + (err && err.message || err)); }
 }
 /* Fetch a Markdown/plain-text report and render it with marked.js so reports read
    inline like slides and infographics. Content comes from the repo file (trusted). */
@@ -3689,8 +3724,8 @@ async function loadFromGitHub(full){
         repoSeen[f.path] = f.sha;
       } else {
         const a = fileAsset(name, folder, tool);
-        if(a){ a.asset.repo_path = f.path; a.asset.repo_sha = f.sha; a.asset.present = true; assets.push(a); }
-        repoSeen[f.path] = f.sha;
+        if(a){ a.asset.repo_path = f.path; a.asset.repo_sha = f.sha; a.asset.present = true; assets.push(a);
+          repoSeen[f.path] = f.sha; }   /* 2.18.0: an unsupported file is not marked as loaded, so a later version can pick it up */
       }
       if((done % 8) === 0 || done === total) repoProgress(done, total);
     }
@@ -4236,7 +4271,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("btnAdd").onclick = ()=>$("fileIn").click();
   $("btnAddDir").onclick = ()=>$("dirIn").click();
   $("dirIn").onchange = e => {
-    const fs2 = [...e.target.files].filter(f => /\.(json|png|jpe?g|webp|pdf|mp3|m4a|wav|md|txt)$/i.test(f.name));
+    const fs2 = [...e.target.files].filter(f => /\.(json|png|jpe?g|webp|pdf|mp3|m4a|wav|md|txt|html?)$/i.test(f.name));
     if(!fs2.length){ toast("No .json files in that folder."); e.target.value = ""; return; }
     readFiles(fs2); e.target.value = "";
   };
@@ -4324,7 +4359,7 @@ document.addEventListener("DOMContentLoaded", () => {
     dragDepth = 0; document.body.classList.remove("dropping"); } });
   document.addEventListener("drop", e => {
     e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping");
-    const fs = [...(e.dataTransfer.files||[])].filter(f => /\.(json|png|jpe?g|webp|pdf|mp3|m4a|wav|md|txt)$/i.test(f.name));
+    const fs = [...(e.dataTransfer.files||[])].filter(f => /\.(json|png|jpe?g|webp|pdf|mp3|m4a|wav|md|txt|html?)$/i.test(f.name));
     if(!fs.length){ toast("Nothing to read — drop .json files."); return; }
     if(document.body.className !== "view-inventory") showInventory();
     readFiles(fs);

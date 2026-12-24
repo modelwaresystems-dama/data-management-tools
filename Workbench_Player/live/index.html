@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="version" content="1.31.3">
+<meta name="version" content="1.32.0">
+<!-- v1.32.0 · 2026-12-24 11:53 SAST · Class lists need the host's repo token; learners get their class's names from the host's live room. Needs Worker v1.10.0 -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e8f7e'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23042a25'%3Eds%3C/text%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -91,7 +92,7 @@
   .btn2:hover{border-color:var(--accent);}
   .repohint{font-size:12px;color:var(--faint);margin:6px 0;text-align:left;}
   .reposub{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-ink);margin:12px 0 6px;text-align:left;}
-  .gmodal{position:fixed;inset:0;background:rgba(6,10,20,.72);display:grid;place-items:center;z-index:1200;padding:20px;}
+  .gmodal{position:fixed;inset:0;background:rgba(6,10,20,.72);display:grid;place-items:center;z-index:10050;padding:20px;}
   .gmodal[hidden]{display:none;}
   .gmodalcard{background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--shadow);width:100%;max-width:440px;padding:22px;max-height:92vh;overflow:auto;text-align:left;}
   .gmodalcard h3{font-family:"Sora",sans-serif;font-size:18px;margin:0 0 6px;}
@@ -336,7 +337,7 @@
 <div class="gmodal" id="repoModal" hidden>
   <div class="gmodalcard">
     <h3>Connect your private repo</h3>
-    <p>Live sessions are saved to your private repository so a trainer can resume them on any machine. Use a <b>fine-grained</b> token limited to that one repo with <b>Contents: read &amp; write</b>. It stays in this browser and is sent only to api.github.com — treat it as a password.</p>
+    <p>Live sessions are saved to your private repository so a trainer can resume them on any machine. Use a <b>fine-grained</b> token limited to that one repo with <b>Contents: read &amp; write</b>. It stays in this browser and is sent only to api.github.com and your own quiz backend, which checks it before showing class lists. Treat it as a password.</p>
     <div class="field"><label for="gr_owner">Owner</label><input id="gr_owner" placeholder="modelwaresystems-dama"></div>
     <div class="field"><label for="gr_repo">Repository</label><input id="gr_repo" placeholder="modelware_app_storage"></div>
     <div class="field"><label for="gr_branch">Branch</label><input id="gr_branch" placeholder="main"></div>
@@ -358,7 +359,9 @@ async function fetchAsset(pathRel, devFallback){
   let r;
   if(c.assetApi){
     const u=c.assetApi+(c.assetApi.includes("?")?"&":"?")+"path="+encodeURIComponent(pathRel);
-    r=await fetch(u,{cache:"no-store"}); if(!r.ok) throw new Error("asset backend "+r.status);
+    const o={cache:"no-store"};
+    if(pathRel==="rosters.json" && REPO.on()) o.headers={"X-GH-Token":ghRawCfg().token};   // class lists are only given to a signed-in host
+    r=await fetch(u,o); if(!r.ok) throw new Error("asset backend "+r.status);
   } else {
     r=await fetch(devFallback,{cache:"no-store"});
   }
@@ -502,11 +505,13 @@ function saveRepoCfg(){ const prev=ghRawCfg(); const tok=document.getElementById
   const c={ owner:document.getElementById("gr_owner").value.trim()||"modelwaresystems-dama", repo:document.getElementById("gr_repo").value.trim()||"modelware_app_storage",
     branch:(document.getElementById("gr_branch").value.trim()||"main"), folder:(prev.folder||"Workbench_Player/data/sessions"), token:(tok||prev.token||"") };
   try{ localStorage.setItem("ds_gh_cfg", JSON.stringify(c)); }catch(e){} closeRepoCfg();
+  ROSTERS=null;   // read the class lists again with the new token
   if(role==="host"){   // mid-room: keep the room running, save what we have now
     if(REPO.on()){ hideNotSaving(); try{ if(PLAN||SOLO) REPO.save(sessionSnapshot()); }catch(e){} } else showNotSaving("");
+    loadRosters().then(r=>{ setCohortChoices(r,(PLAN&&PLAN.id)||""); if(cohortMissing()){ hideCohortGate(); showCohortGate(); } shareClassNames(); });
     return; }
   renderLanding(""); }
-let ably=null, chState=null, chAns=null, chBase=null;
+let ably=null, chState=null, chAns=null, chBase=null, chNames=null;
 
 /* host authoritative model */
 let H = null; // {phase,qi,players:Map,answers:Map,counts,startTs,endsAt,timer}
@@ -574,8 +579,8 @@ function classesApiUrl(){ const c=window.APP_CONFIG||{};
   if(c.assetApi)   return c.assetApi.replace(/\/asset\/?$/,"")+"/classes-index";
   return ""; }
 async function loadLiveClasses(){
-  const u=classesApiUrl(); if(!u) return null;
-  try{ const r=await fetch(u+(u.includes("?")?"&":"?")+"t="+Date.now(),{cache:"no-store"});
+  const u=classesApiUrl(); if(!u||!REPO.on()) return null;
+  try{ const r=await fetch(u+(u.includes("?")?"&":"?")+"t="+Date.now(),{cache:"no-store",headers:{"X-GH-Token":ghRawCfg().token}});
     if(!r.ok) return null; const j=await r.json();
     return Array.isArray(j&&j.classes)?j.classes:null; }catch(e){ return null; }
 }
@@ -602,6 +607,17 @@ async function loadRosters(){
   if(live&&live.length){ ROSTERS.classes=mergeLiveClasses(ROSTERS.classes, ROSTERS.sessions, live); }
   return ROSTERS;
 }
+/* Why a host sees no classes: the backend hides them unless the browser's repo token is accepted. */
+function classListNote(r){
+  if(r&&r.classesHidden) return REPO.on() ? "Your GitHub token was not accepted, so class lists are hidden. Check GitHub settings."
+                                          : "Class lists need your GitHub token. Add it in GitHub settings.";
+  return ""; }
+function setCohortChoices(r, sid){
+  const cls=(r&&r.classes)||[]; const matched=[],others=[];
+  cls.forEach(c=>((c.sessionIds||[]).includes(sid)?matched:others).push(c));
+  COHORT_CHOICES={ matched:matched.map(c=>({id:c.id,name:c.name})), others:others.map(c=>({id:c.id,name:c.name})), note:classListNote(r) };
+  try{ const rem=JSON.parse(localStorage.getItem("ds_host_cohort")||"null"); REMEMBERED_COHORT=(rem&&cls.some(c=>c.id===rem.id))?rem.id:""; }catch(e){ REMEMBERED_COHORT=""; }
+}
 function joinBase(){ return (CFG.joinBaseUrl&&CFG.joinBaseUrl.trim()) || (location.origin+location.pathname); }
 function newCode(){ const A="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s=""; for(let i=0;i<5;i++)s+=A[Math.floor(Math.random()*A.length)]; return s; }
 /* ---------- course-stable room + deck launch (Stage 1) ---------- */
@@ -624,11 +640,7 @@ async function hostLaunchCourse(planId, qN){
   const paths=(sx.quizzes||[]).map(p=> (typeof p==="string")? p : ((p&&p.path)||""));
   SOLO=null; RESUME_SCORES={}; RESUME_QI=null; hostClassId=""; hostClassName=""; hostAdhoc=false;
   // Cohort gate: offer the classes linked to this course (then any others) so the host must tag this room before Start.
-  { const cls=(r&&r.classes)||[]; const matched=[],others=[];
-    cls.forEach(c=>((c.sessionIds||[]).includes(planId)?matched:others).push(c));
-    COHORT_CHOICES={ matched:matched.map(c=>({id:c.id,name:c.name})), others:others.map(c=>({id:c.id,name:c.name})) };
-    try{ const rem=JSON.parse(localStorage.getItem("ds_host_cohort")||"null"); REMEMBERED_COHORT=(rem&&cls.some(c=>c.id===rem.id))?rem.id:""; }catch(e){ REMEMBERED_COHORT=""; }
-  }
+  setCohortChoices(r, planId);
   PLAN={ id:sx.id, title:sx.title, course:(sx.course||null), items:paths.map(p=>({path:p,title:(quizzes.find(x=>x.path===p)||{}).title||p,weight:1})), idx:0 };
   COURSE_NAME=(sx.course||""); COURSE_DAYS = sx.course ? sessions.filter(z=>z.course===sx.course) : [sx];
   const idx=Math.max(0, Math.min((parseInt(qN,10)||1)-1, PLAN.items.length-1));
@@ -798,7 +810,7 @@ async function renderHostSetup(body){
     return {kind:"quiz", quizPath:v.replace(/^quiz:/,"")};
   }
   function fillClasses(){
-    if(!r.classes||!r.classes.length){ csel.innerHTML='<option value="">Open join (no class list)</option>'; note.textContent="Add a CSV to data/classes/ to link a class."; return; }
+    if(!r.classes||!r.classes.length){ csel.innerHTML='<option value="">Open join (no class list)</option>'; note.textContent=classListNote(r)||"Add a CSV to data/classes/ to link a class."; return; }
     const info=selInfo();
     const q=quizzes.find(x=>x.path===info.quizPath)||{};
     let matched=[], others=[];
@@ -1014,10 +1026,7 @@ async function renderHostSetup(body){
     const c=(r.classes||[]).find(x=>x.id===csel.value);
     if(c){ hostClassId=c.id; hostClassName=c.name; } else { hostClassId=""; hostClassName=""; }
     hostAdhoc=false;
-    { const cls=(r.classes||[]); const sid=(PLAN&&PLAN.id)||""; const matched=[],others=[];
-      cls.forEach(x=>((x.sessionIds||[]).includes(sid)?matched:others).push(x));
-      COHORT_CHOICES={ matched:matched.map(x=>({id:x.id,name:x.name})), others:others.map(x=>({id:x.id,name:x.name})) };
-      try{ const rem=JSON.parse(localStorage.getItem("ds_host_cohort")||"null"); REMEMBERED_COHORT=(rem&&cls.some(x=>x.id===rem.id))?rem.id:""; }catch(e){} }
+    setCohortChoices(r, (PLAN&&PLAN.id)||"");
     { const se=document.getElementById("hsecs"), un=document.getElementById("huntimed"), fl=document.getElementById("hflat"); TIMER.seconds=Math.max(5,Math.min(300,+(se&&se.value)||TIMER.seconds)); TIMER.untimed=!!(un&&un.checked); TIMER.flat=!!(fl&&fl.checked); saveTimer(); }
     { const qc=document.getElementById("hqcap"); const v=qc?parseInt(qc.value,10):0; QCAP=(v>0)?v:0; }
     SESSION=makeSession(PLAN?PLAN.title:(SOLO?SOLO.title:"Session"));
@@ -1028,45 +1037,50 @@ async function renderHostSetup(body){
 async function renderJoinForm(body, preRoom, preClass){
   body.innerHTML=`
     <div class="field"><label for="jcode">Room code</label><input id="jcode" class="code" maxlength="6" placeholder="ABCDE" value="${esc(preRoom)}"></div>
-    <div class="field" id="jclasswrap"><label for="jclass">Your class <span style="color:var(--faint);font-weight:400">(optional)</span></label><select id="jclass"><option value="">Loading classes…</option></select></div>
-    <div class="field"><label for="jname">Your name</label><select id="jname"><option value="">Pick your class first</option></select></div>
+    <div class="field" id="jclasswrap" style="display:none"><span id="jclass" style="color:var(--accent-ink);font-weight:700"></span></div>
+    <div class="field"><label for="jname">Your name</label><select id="jname"><option value="">Enter the room code first</option></select></div>
     <div class="field" id="jnewwrap" style="display:none"><label for="jnew">Type your name</label><input id="jnew" maxlength="24" placeholder="Your name" autocomplete="off"></div>
     <div class="err" id="jerr"></div>
     <button class="bigbtn" id="jgo">Join →</button>
     <button class="tinylink" id="jback">← back</button>`;
   const jerr=(m)=>{document.getElementById("jerr").textContent=m||"";};
-  const back=document.getElementById("jback"); if(back)back.onclick=()=>renderLanding("");
-  const csel=document.getElementById("jclass"), nsel=document.getElementById("jname"),
+  const back=document.getElementById("jback"); if(back)back.onclick=()=>{ clearTimeout(waitT); clearTimeout(codeT); if(stopAsk) stopAsk(); renderLanding(""); };
+  const clab=document.getElementById("jclass"), cwrap=document.getElementById("jclasswrap"), jcode=document.getElementById("jcode"),
+        nsel=document.getElementById("jname"), nameField=nsel.closest(".field"),
         newwrap=document.getElementById("jnewwrap"), newinp=document.getElementById("jnew");
-  const r=await loadRosters();
-  if(!r.classes||!r.classes.length){ csel.innerHTML='<option value="">No class list — type your name</option>'; nsel.innerHTML='<option value="__new__">Type your name below</option>'; newwrap.style.display=""; }
-  else { csel.innerHTML='<option value="">— No class (I\'ll type my name) —</option>'+r.classes.map((c,i)=>`<option value="${i}">${esc(c.name)}</option>`).join(""); }
-  if(preClass && r.classes){
-    const li=r.classes.findIndex(c=>c.id===preClass);
-    if(li>=0){ csel.value=String(li); const w=document.getElementById("jclasswrap"); if(w)w.style.display="none"; }
-  }
-  function fillNames(){
-    const ci=csel.value;
-    const nameField=nsel.closest(".field");
-    if(ci===""||!r.classes||!r.classes[+ci]){
-      // No class picked (or no class list) — let them just type a name, no dead end.
-      if(nameField) nameField.style.display="none";
-      newwrap.style.display="";
-      return;
-    }
-    if(nameField) nameField.style.display="";
-    newwrap.style.display="none"; if(newinp)newinp.value="";
-    const mem=r.classes[+ci].members||[];
+  let stopAsk=null, asked="", waitT=null, codeT=null;
+  function typeName(){ nameField.style.display="none"; cwrap.style.display="none"; newwrap.style.display=""; }
+  function pickName(d){
+    if(!newwrap.isConnected) return;
+    const mem=(d.names||[]).filter(n=>typeof n==="string"&&n);
+    if((newinp.value||"").trim()) return;             // already typing a name: leave it alone
+    clearTimeout(waitT);
+    if(!mem.length){ typeName(); return; }
+    const had=nsel.value;
+    clab.textContent=d.className||""; cwrap.style.display=d.className?"":"none";
     nsel.innerHTML='<option value="">Select your name…</option>'+mem.map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join("")+'<option value="__new__">➕ I\'m not on the list…</option>';
+    if(had&&(had==="__new__"||mem.includes(had))) nsel.value=had;
+    nameField.style.display=""; newwrap.style.display=nsel.value==="__new__"?"":"none";
   }
-  csel.onchange=fillNames;
-  fillNames();   // populate names if a class is pre-locked from the host QR
+  function lookUp(){
+    const code=(jcode.value||"").trim().toUpperCase();
+    if(code===asked) return;
+    if(stopAsk){ stopAsk(); stopAsk=null; } clearTimeout(waitT); asked=code;
+    if(code.length<5){ nameField.style.display=""; newwrap.style.display="none"; cwrap.style.display="none"; nsel.innerHTML='<option value="">Enter the room code first</option>'; return; }
+    if(liveUnconfigured()){ typeName(); return; }
+    nameField.style.display=""; newwrap.style.display="none"; cwrap.style.display="none"; nsel.innerHTML='<option value="">Finding your class list…</option>';
+    stopAsk=askClassNames(code, pickName);
+    waitT=setTimeout(typeName,5000);                  // no host answer: never a dead end
+  }
+  jcode.addEventListener("input",()=>{ clearTimeout(codeT); codeT=setTimeout(lookUp,400); });
+  lookUp();
   nsel.onchange=()=>{ if(nsel.value==="__new__"){ newwrap.style.display=""; if(newinp)newinp.focus(); } else newwrap.style.display="none"; };
   const go=()=>{
     const code=(document.getElementById("jcode").value||"").trim().toUpperCase();
     if(code.length<4){ jerr("Enter the room code from the screen."); return; }
     let nm = (nsel.value==="__new__"||newwrap.style.display!=="none") ? (newinp.value||"").trim() : nsel.value;
     if(!nm){ jerr("Pick your name (or add it) so you appear on the leaderboard."); return; }
+    clearTimeout(waitT); clearTimeout(codeT); if(stopAsk){ stopAsk(); stopAsk=null; }
     myName=nm; room=code; role="player"; startPlayer();
   };
   document.getElementById("jgo").onclick=go;
@@ -1082,6 +1096,28 @@ function connect(){
   chBase  = ably.channels.get(ns);
   chState = ably.channels.get(ns+":state", { params:{ rewind:"1" } });
   chAns   = ably.channels.get(ns+":ans");
+  chNames = ably.channels.get(ns+":names");
+}
+/* ---------- class names for the join screen (v1.32.0) ----------
+   Learners have no token, so the backend never gives them a class list. The join screen asks the
+   running room instead ("ask") and the signed-in host answers with the names of the class picked for
+   that room ("names"), and nothing else. No host, no class or no answer: the learner types a name. */
+let _nt=null;
+function shareClassNames(){ if(_nt||role!=="host"||!chNames) return;
+  _nt=setTimeout(async()=>{ _nt=null; let names=[];
+    try{ const cid=hostClassId; if(cid){ const c=((await loadRosters()).classes||[]).find(x=>x.id===cid); names=(c&&c.members)||[]; } if(cid!==hostClassId) return shareClassNames(); }catch(e){}
+    try{ chNames.publish("names",{className:hostClassName||"",names}); }catch(e){} },250); }
+function askClassNames(code, onNames){
+  let client=null, closed=false, tries=0, timer=null;
+  function close(){ if(closed) return; closed=true; clearInterval(timer); try{ client&&client.close(); }catch(e){} }
+  try{
+    const id=pid+"_j"; client=new Ably.Realtime({ authUrl:CFG.tokenUrl, authParams:{clientId:id}, clientId:id, echoMessages:false });
+    const ch=client.channels.get("quiz:"+code+":names");
+    ch.subscribe("names",(m)=>{ if(closed) return; clearInterval(timer); onNames((m&&m.data)||{names:[]}); });
+    const ask=()=>{ if(closed) return; if(++tries>4){ clearInterval(timer); return; } try{ ch.publish("ask",{}); }catch(e){} };
+    ask(); timer=setInterval(ask,2000);
+  }catch(e){ close(); }
+  return close;
 }
 
 /* ================= HOST ================= */
@@ -1106,6 +1142,7 @@ function startHost(){
   refreshRoster();
   // answers
   chAns.subscribe("a",(msg)=>onAnswer(msg.data));
+  chNames.subscribe("ask",()=>shareClassNames());
   wireHostButtons();
   publishState(); renderHost();
   if((PLAN||SOLO)&&REPO.on()){ try{ REPO.save(sessionSnapshot()); }catch(e){} }
@@ -1364,6 +1401,7 @@ function showCohortGate(){
   const hasAny=(ch.matched.length+ch.others.length)>0;
   const bodyHtml = hasAny
     ? `<select id="cgSel" style="width:100%;padding:12px;font-size:16px;border-radius:10px;margin:16px 0 18px;background:#0b171c;color:#eaf2f0;border:1px solid rgba(255,255,255,.2)">${sel}</select>`
+    : ch.note ? `<p style="color:var(--faint);margin:14px 0 18px;font-size:14px;line-height:1.5">${esc(ch.note)}</p><button id="cgRepo" class="bigbtn" style="width:100%">Open GitHub settings</button>`
     : `<p style="color:var(--faint);margin:14px 0 18px;font-size:14px;line-height:1.5">No class list was found for this course. Add a class CSV in <b>data/classes/</b>, or run this as an ad-hoc room below.</p>`;
   const el=document.createElement("div"); el.id="cohortGate";
   el.style.cssText="position:fixed;inset:0;background:rgba(3,10,14,.88);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px";
@@ -1376,6 +1414,7 @@ function showCohortGate(){
   </div>`;
   document.body.appendChild(el);
   const use=document.getElementById("cgUse"); if(use) use.onclick=()=>{ const v=document.getElementById("cgSel").value; applyCohort(v); };
+  const cgr=document.getElementById("cgRepo"); if(cgr) cgr.onclick=openRepoCfg;
   document.getElementById("cgAdhoc").onclick=()=>{
     if(!confirm("Run as an ad-hoc room with NO cohort?\n\nResults will NOT be tagged to a class — use this only for a demo or public taster.")) return;
     hostAdhoc=true; hostClassId=""; hostClassName="";
@@ -1388,7 +1427,7 @@ async function applyCohort(classId){
   const ch=COHORT_CHOICES||{matched:[],others:[]};
   const c=[...ch.matched,...ch.others].find(x=>x.id===classId);
   if(!c) return;
-  hostClassId=c.id; hostClassName=c.name; hostAdhoc=false;
+  hostClassId=c.id; hostClassName=c.name; hostAdhoc=false; shareClassNames();
   try{ localStorage.setItem("ds_host_cohort", JSON.stringify({id:c.id,name:c.name,at:new Date().toISOString()})); }catch(e){}
   SESSION=makeSession(PLAN?PLAN.title:(SOLO?SOLO.title:"Session"));
   // Mid-session re-launch: reload any saved scores for THIS cohort's session so the leaderboard carries over.

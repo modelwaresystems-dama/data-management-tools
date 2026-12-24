@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.3.1">
+<meta name="version" content="2.4.0">
+<!-- v2.4.0 · 2026-12-24 11:53 SAST · Saved learner files are read with the repo token (X-GH-Token); needs Worker v1.10.0 -->
 <meta name="build" content="2026-12-23 17:02 SAST">
 <title>Course Readiness · Workbench</title>
 <style>
@@ -173,6 +174,7 @@ var OVERRIDES = {};     // email(lower) -> {first,last}  manual name edits (loca
 var INVITE = null;      // {eventId, subject, start, end, invitees[], counts}
 var EVENTS = [];        // candidate calendar events for the picker
 var backendLive = false;
+var overridesLoaded = false;   // never write name overrides back unless the saved ones were read first
 
 function log(m){ var el=document.getElementById('log'); var t=new Date().toLocaleTimeString(); el.textContent=(el.textContent==='—'?'':el.textContent+'\n')+'['+t+'] '+m; el.scrollTop=el.scrollHeight; }
 function norm(e){ return (e||'').trim().toLowerCase(); }
@@ -185,17 +187,20 @@ function assetUrl(path){ var a=cfg().assetApi; return a+(a.indexOf('?')>=0?'&':'
 /* ---------- init ---------- */
 async function init(){
   try{
-    var mc = await getJSON(assetUrl('analytics/moodle-config.json'));
+    var mc = await getJSON(assetUrl('analytics/moodle-config.json'), {headers:authHeaders(false)});
     COHORTS = (mc && mc.cohortMap) || {};
     log('Loaded cohort map ('+Object.keys(COHORTS).length+' cohorts) from Engagement Analytics.');
-  }catch(e){ log('Could not load analytics/moodle-config.json: '+e.message); document.getElementById('stateBar').innerHTML='<b>No cohort map.</b> The readiness app reads your Engagement Analytics cohort map (analytics/moodle-config.json). Set up a cohort there first.'; }
+  }catch(e){ log('Could not load analytics/moodle-config.json: '+e.message);
+    if(/^401 /.test(e.message)) document.getElementById('stateBar').innerHTML='<b>GitHub token '+(ghToken()?'not accepted':'needed')+'.</b> Saved cohorts can only be read with your GitHub token. Add it in ⚙ Backend.';
+    else document.getElementById('stateBar').innerHTML='<b>No cohort map.</b> The readiness app reads your Engagement Analytics cohort map (analytics/moodle-config.json). Set up a cohort there first.'; }
   try{
     var cs = await getJSON(cfg().moodleApi+'?fn=courses', {headers:authHeaders(false)});
     (Array.isArray(cs)?cs:(cs.courses||[])).forEach(function(c){ COURSES[String(c.id)]=(c.fullname||'').replace(/&amp;/g,'&'); });
   }catch(e){ log('Course names unavailable: '+e.message); }
   // name overrides: repo (shared) merged with local edits (local wins)
   OVERRIDES={};
-  try{ OVERRIDES = (await getJSON(assetUrl('readiness/name-overrides.json'))) || {}; }catch(e){ /* none yet */ }
+  overridesLoaded=false;
+  try{ OVERRIDES = (await getJSON(assetUrl('readiness/name-overrides.json'), {headers:authHeaders(false)})) || {}; overridesLoaded=true; }catch(e){ overridesLoaded=/^404 /.test(e.message); /* 404 = none yet */ }
   var _lo=localNames(); Object.keys(_lo).forEach(function(k){ OVERRIDES[k]=_lo[k]; });
   // populate cohort dropdown, newest first
   var sel=document.getElementById('cohortSel');
@@ -314,7 +319,7 @@ async function ghWriteJSON(relPath, obj, message){
   if(!pr.ok){ var t=await pr.text().catch(function(){return'';}); throw new Error('github '+pr.status+' '+t.slice(0,120)); }
   return true;
 }
-async function saveOverridesRepo(){ try{ await ghWriteJSON('readiness/name-overrides.json', OVERRIDES, 'readiness: update name overrides'); return true; }catch(e){ log('Name repo-sync skipped: '+e.message); return false; } }
+async function saveOverridesRepo(){ if(!overridesLoaded){ log('Name repo-sync skipped: the saved names were not loaded. Check the GitHub token in ⚙ Backend.'); return false; } try{ await ghWriteJSON('readiness/name-overrides.json', OVERRIDES, 'readiness: update name overrides'); return true; }catch(e){ log('Name repo-sync skipped: '+e.message); return false; } }
 function editNameDialog(inv){
   var cur=OVERRIDES[norm(inv.email)]||parseName(inv.name||'');
   openModal('Edit name',
@@ -489,10 +494,10 @@ document.getElementById('bulkAddMoodle').onclick=function(){ if(!CUR)return; if(
 /* ---------- controls ---------- */
 document.getElementById('btnRefresh').onclick=function(){ if(CUR) selectCohort(CUR.className); else alert('Pick a cohort first.'); };
 document.getElementById('btnCfg').onclick=function(){ var c=cfg();
-  openModal('Backend endpoints','<label>Asset API</label><input id="cA" value="'+esc(c.assetApi)+'"><label>Moodle API</label><input id="cM" value="'+esc(c.moodleApi)+'"><label>Graph API</label><input id="cG" value="'+esc(c.graphApi)+'"><label>Organiser mailbox (invites)</label><input id="cMB" value="'+esc(c.mailbox)+'"><label>GitHub token (for send / enrol / invite writes)</label><input id="cT" type="password" value="'+esc(c.ghToken||"")+'" placeholder="reuses ds_gh_cfg if blank">',
+  openModal('Backend endpoints','<label>Asset API</label><input id="cA" value="'+esc(c.assetApi)+'"><label>Moodle API</label><input id="cM" value="'+esc(c.moodleApi)+'"><label>Graph API</label><input id="cG" value="'+esc(c.graphApi)+'"><label>Organiser mailbox (invites)</label><input id="cMB" value="'+esc(c.mailbox)+'"><label>GitHub token (needed to read learner data, send and enrol)</label><input id="cT" type="password" value="'+esc(c.ghToken||"")+'" placeholder="reuses ds_gh_cfg if blank">',
     '<span></span><div style="display:flex;gap:8px"><button class="b-act" id="cCancel">Cancel</button><button class="b-go" id="cSave">Save</button></div>');
   document.getElementById('cCancel').onclick=closeModal;
-  document.getElementById('cSave').onclick=function(){ localStorage.setItem('ds_readiness_cfg',JSON.stringify({assetApi:v('cA'),moodleApi:v('cM'),graphApi:v('cG'),mailbox:v('cMB'),ghToken:v('cT')})); closeModal(); log('Backend settings saved.'); if(CUR) selectCohort(CUR.className); };
+  document.getElementById('cSave').onclick=function(){ localStorage.setItem('ds_readiness_cfg',JSON.stringify({assetApi:v('cA'),moodleApi:v('cM'),graphApi:v('cG'),mailbox:v('cMB'),ghToken:v('cT')})); closeModal(); log('Backend settings saved.'); var cn=CUR&&CUR.className; init().then(function(){ if(cn&&COHORTS[cn]){ document.getElementById('cohortSel').value=cn; selectCohort(cn); } }); };
   function v(id){ return document.getElementById(id).value.trim(); }
 };
 document.getElementById('btnTpl').onclick=function(){ var t=tpl();

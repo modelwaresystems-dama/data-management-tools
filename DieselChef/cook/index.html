@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.2.0">
-<meta name="build-timestamp" content="2026-12-26 18:46 SAST">
+<meta name="version" content="1.3.0">
+<meta name="build-timestamp" content="2026-12-26 19:00 SAST">
 <title>Diesel Chef — Cook</title>
 <style>
 :root{
@@ -76,7 +76,10 @@ select,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--p
 .tbtn{font:inherit;font-weight:700;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:8px;padding:5px 11px;cursor:pointer}
 .ctbtn{font:700 13px var(--mono);border:1px solid var(--line);background:var(--chip);color:var(--chip-ink);border-radius:8px;padding:5px 10px;cursor:pointer;margin-top:8px}
 .ctbtn.run{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--accent)}
+.ctbtn.paused{background:var(--mid-bg);color:var(--mid);border-color:var(--mid)}
 .ctbtn.done{background:var(--bad-bg);color:var(--bad);border-color:var(--bad);animation:tflash 1s steps(2) infinite}
+.ctwrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.ctreset{font:700 13px var(--mono);border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:8px;padding:5px 9px;cursor:pointer}
 @keyframes tflash{50%{opacity:.4}}
 .actual{display:inline-flex;align-items:center;gap:7px;margin-top:7px;font:700 12px var(--mono);color:var(--ok);background:var(--ok-bg);border:1px solid var(--line);border-radius:8px;padding:3px 9px}
 .actual .clr_actual{font:inherit;border:none;background:transparent;color:var(--muted);cursor:pointer;padding:0 2px}
@@ -208,17 +211,33 @@ function orderedEntries(r,v,prog){
 let CURPROG=null, CURRV=null, tickerOn=false; const ALARMED=new Set();
 function fmtClock(ms){ ms=Math.max(0,ms); const s=Math.round(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),se=s%60,pad=n=>String(n).padStart(2,'0'); return (h>0?h+':':'')+pad(m)+':'+pad(se); }
 function elapsedMs(t){ if(!t)return 0; return (t.accumMs||0)+((t.running&&t.startedAt)?(Date.now()-t.startedAt):0); }
-function beep(){ try{ const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return; const c=new AC(),o=c.createOscillator(),g=c.createGain(); o.connect(g); g.connect(c.destination); o.type='sine'; o.frequency.value=880; const t0=c.currentTime; for(let i=0;i<3;i++){ const t=t0+i*0.32; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.3,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.24); } o.start(t0); o.stop(t0+1); }catch(e){} }
-function alarm(){ beep(); try{ navigator.vibrate&&navigator.vibrate([250,120,250,120,250]); }catch(e){} }
-function ctLabel(id,mins){ const t=CURPROG&&CURPROG.timers&&CURPROG.timers[id]; if(t){ const rem=t.endsAt-Date.now(); return rem>0?{cls:'ctbtn run',txt:'\u23f3 '+fmtClock(rem)}:{cls:'ctbtn done',txt:'\u23f0 Time! (tap to clear)'}; } return {cls:'ctbtn',txt:'\u23f1 Start '+mins+' min'}; }
+let AUDIOCTX=null;
+function initAudio(){ try{ const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return; if(!AUDIOCTX)AUDIOCTX=new AC(); if(AUDIOCTX.state==='suspended')AUDIOCTX.resume(); }catch(e){} }
+function buzzer(){ try{ initAudio(); const c=AUDIOCTX; if(!c)return; const now=c.currentTime; for(let i=0;i<4;i++){ const t=now+i*0.5; const o=c.createOscillator(),o2=c.createOscillator(),g=c.createGain(); o.type='square'; o.frequency.value=510; o2.type='square'; o2.frequency.value=523; o.connect(g); o2.connect(g); g.connect(c.destination); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.42,t+0.015); g.gain.setValueAtTime(0.42,t+0.33); g.gain.exponentialRampToValueAtTime(0.0001,t+0.38); o.start(t); o2.start(t); o.stop(t+0.4); o2.stop(t+0.4); } }catch(e){} }
+function alarm(){ buzzer(); try{ navigator.vibrate&&navigator.vibrate([400,150,400,150,400,150,400]); }catch(e){} }
+function ctState(id,mins){ const plannedMs=Math.round(mins*60000); const t=CURPROG&&CURPROG.timers&&CURPROG.timers[id];
+  if(!t) return {state:'idle',plannedMs,remMs:plannedMs,ranMs:0};
+  const rem=t.running?Math.max(0,(t.remainingMs||0)-(Date.now()-(t.startedAt||Date.now()))):Math.max(0,t.remainingMs||0);
+  const state=rem<=0?'done':(t.running?'running':'paused');
+  return {state,plannedMs,remMs:rem,ranMs:plannedMs-rem}; }
+function ctBtnHtml(id,mins){ const s=ctState(id,mins); let cls='ctbtn',txt;
+  if(s.state==='idle'){ txt='\u23f1 Start '+mins+' min'; }
+  else if(s.state==='running'){ cls='ctbtn run'; txt='\u23f3 '+fmtClock(s.remMs); }
+  else if(s.state==='paused'){ cls='ctbtn paused'; txt='\u23f8 '+fmtClock(s.remMs)+' left \u00b7 resume'; }
+  else { cls='ctbtn done'; txt='\u23f0 Time!'; }
+  let h='<div class="ctwrap"><button class="'+cls+'" id="ct_'+id+'" data-step="'+id+'" data-mins="'+mins+'" type="button">'+txt+'</button>';
+  if(s.state!=='idle') h+='<button class="ctreset" data-step="'+id+'" type="button" title="reset this timer">\u21ba</button>';
+  if(s.state==='paused'||s.state==='done') h+='<span class="actual">\u23f1 Ran '+fmtClock(s.ranMs)+' of '+fmtClock(s.plannedMs)+(s.ranMs<s.plannedMs-1500?' \u00b7 stopped early':'')+'</span>';
+  h+='</div>'; return h; }
 function ensureTicker(){ if(tickerOn)return; tickerOn=true; setInterval(tick,1000); }
 function tick(){
   if(!CURPROG) return; const prog=CURPROG;
   const el=document.getElementById('elapsedVal'); if(el){ el.textContent=fmtClock(elapsedMs(prog.timer)); el.classList.toggle('run',!!(prog.timer&&prog.timer.running)); }
   const timers=prog.timers||{};
-  Object.keys(timers).forEach(id=>{ const btn=document.getElementById('ct_'+id); const rem=timers[id].endsAt-Date.now();
+  Object.keys(timers).forEach(id=>{ const t=timers[id]; if(!t.running) return; // paused timers are static until tapped
+    const rem=(t.remainingMs||0)-(Date.now()-(t.startedAt||Date.now())); const btn=document.getElementById('ct_'+id);
     if(rem>0){ if(btn){ btn.textContent='\u23f3 '+fmtClock(rem); btn.className='ctbtn run'; } }
-    else { if(btn){ btn.textContent='\u23f0 Time! (tap to clear)'; btn.className='ctbtn done'; } if(!ALARMED.has(id)){ ALARMED.add(id); alarm(); } }
+    else { t.running=false; t.remainingMs=0; if(CURRV)saveProg(CURRV.r,CURRV.v,prog); if(!ALARMED.has(id)){ ALARMED.add(id); alarm(); } renderCook(); }
   });
 }
 
@@ -228,7 +247,7 @@ function renderCook(){
   const r=DATA.recipes.find(x=>x.recipeId===currentId); if(!r){ host.innerHTML=''; CURPROG=null; CURRV=null; return; }
   const v=prefVersion(r);
   const prog=loadProg(r,v);
-  prog.timer=prog.timer||{running:false,accumMs:0,startedAt:null}; prog.timers=prog.timers||{}; prog.comments=prog.comments||{}; prog.timerLog=prog.timerLog||{};
+  prog.timer=prog.timer||{running:false,accumMs:0,startedAt:null}; prog.timers=prog.timers||{}; prog.comments=prog.comments||{};
   CURPROG=prog; CURRV={r:r,v:v};
   const entries=orderedEntries(r,v,prog);
   const total=entries.length;
@@ -298,8 +317,7 @@ function stepHtml(e,num,isDone,isCur){
     if(st.duration&&st.duration.minutes) pills.push(st.duration.minutes+' min');
     if(st.temperature&&st.temperature.value!=null) pills.push(st.temperature.value+'°'+((st.temperature.unit||'celsius')[0].toUpperCase()));
     if(pills.length) h+='<div class="pills">'+pills.map(p=>'<span class="pill">'+esc(p)+'</span>').join('')+'</div>';
-    if(st.duration&&st.duration.minutes){ const lab=ctLabel(e.id,st.duration.minutes); h+='<div><button class="'+lab.cls+'" id="ct_'+e.id+'" data-step="'+e.id+'" data-mins="'+st.duration.minutes+'" type="button">'+lab.txt+'</button></div>'; }
-    { const tl=CURPROG&&CURPROG.timerLog&&CURPROG.timerLog[e.id]; if(tl){ const early=tl.ranMs<tl.plannedMs-1500; h+='<div class="actual">\u23f1 Ran '+fmtClock(tl.ranMs)+' of '+fmtClock(tl.plannedMs)+(early?' \u00b7 stopped early':'')+'<button class="clr_actual" data-step="'+e.id+'" type="button" title="clear">\u00d7</button></div>'; } }
+    if(st.duration&&st.duration.minutes){ h+=ctBtnHtml(e.id,st.duration.minutes); }
     (st.safetyNotes||[]).forEach(s=>{ h+='<div class="tt safe"><b>Safety</b>'+esc(s)+'</div>'; });
     (st.techniques||[]).forEach(t=>{ h+='<div class="tt tech"><b>Technique</b>'+esc(t)+'</div>'; });
     (st.tips||[]).forEach(t=>{ h+='<div class="tt tip"><b>Tip</b>'+esc(t)+'</div>'; });
@@ -345,14 +363,12 @@ function wireCook(r,v,prog){
   const et=$('elapToggle'); if(et) et.onclick=()=>{ if(prog.timer.running){ prog.timer.accumMs=elapsedMs(prog.timer); prog.timer.running=false; prog.timer.startedAt=null; } else { prog.timer.running=true; prog.timer.startedAt=Date.now(); } saveProg(r,v,prog); renderCook(); };
   const er=$('elapReset'); if(er) er.onclick=()=>{ if(confirm('Reset the elapsed timer to 00:00?')){ prog.timer={running:false,accumMs:0,startedAt:null}; saveProg(r,v,prog); renderCook(); } };
   // per-step countdown timers
-  document.querySelectorAll('.ctbtn').forEach(b=>b.onclick=()=>{ const id=b.dataset.step, mins=parseFloat(b.dataset.mins)||0; prog.timers=prog.timers||{}; prog.timerLog=prog.timerLog||{};
-    const t=prog.timers[id];
-    if(t){ // stopping — record how long it actually ran (incl. stopping a step early)
-      const started=t.startedAt||Date.now(); const ran=Math.max(0,Date.now()-started);
-      prog.timerLog[id]={plannedMs:Math.round((t.mins||mins)*60000),ranMs:ran,stoppedAt:Date.now()}; delete prog.timers[id];
-    } else { prog.timers[id]={endsAt:Date.now()+Math.round(mins*60000),startedAt:Date.now(),mins:mins}; delete prog.timerLog[id]; }
-    ALARMED.delete(id); saveProg(r,v,prog); renderCook(); });
-  document.querySelectorAll('.clr_actual').forEach(b=>b.onclick=()=>{ delete prog.timerLog[b.dataset.step]; saveProg(r,v,prog); renderCook(); });
+  document.querySelectorAll('.ctbtn').forEach(b=>b.onclick=()=>{ initAudio(); const id=b.dataset.step, mins=parseFloat(b.dataset.mins)||0, plannedMs=Math.round(mins*60000); prog.timers=prog.timers||{}; const t=prog.timers[id];
+    if(!t){ prog.timers[id]={mins:mins,remainingMs:plannedMs,running:true,startedAt:Date.now()}; ALARMED.delete(id); }
+    else if(t.running){ t.remainingMs=Math.max(0,(t.remainingMs||0)-(Date.now()-(t.startedAt||Date.now()))); t.running=false; t.startedAt=null; } // stop (pause) — keep the time, don't clear
+    else { if((t.remainingMs||0)<=0){ t.remainingMs=plannedMs; ALARMED.delete(id); } t.running=true; t.startedAt=Date.now(); } // resume / restart on next click
+    saveProg(r,v,prog); renderCook(); });
+  document.querySelectorAll('.ctreset').forEach(b=>b.onclick=()=>{ delete prog.timers[b.dataset.step]; ALARMED.delete(b.dataset.step); saveProg(r,v,prog); renderCook(); });
   // per-step comments (this cook) — autosave locally
   document.querySelectorAll('.cmt_txt').forEach(t=>{ const g=()=>{ t.style.height='auto'; t.style.height=(t.scrollHeight+2)+'px'; }; g(); t.addEventListener('input',()=>{ prog.comments[t.dataset.step]=t.value; saveProg(r,v,prog); g(); }); });
   document.querySelectorAll('.cmt_save').forEach(b=>b.onclick=()=>{ const id=b.dataset.step; const ta=document.querySelector('.cmt_txt[data-step="'+id+'"]'); const msg=document.querySelector('.cmt_msg[data-step="'+id+'"]'); saveCommentToRecipe(r,v,id,(ta?ta.value:'').trim(),msg); });
@@ -390,7 +406,7 @@ async function logCook(r,v,prog){
   const owner=(DATA.people[0]&&DATA.people[0].personId)||null;
   const now=new Date().toISOString();
   const noteList=[]; entries.forEach((e,i)=>{ const c=prog.comments&&prog.comments[e.id]; if(c&&c.trim()) noteList.push('Step '+(i+1)+': '+c.trim()); });
-  entries.forEach((e,i)=>{ const tl=prog.timerLog&&prog.timerLog[e.id]; if(tl){ const early=tl.ranMs<tl.plannedMs-1500; noteList.push('Step '+(i+1)+' timer: ran '+fmtClock(tl.ranMs)+' of '+fmtClock(tl.plannedMs)+(early?' (stopped early)':'')); } });
+  entries.forEach((e,i)=>{ const t=prog.timers&&prog.timers[e.id]; if(t){ const planned=Math.round((t.mins||0)*60000); const rem=t.running?Math.max(0,(t.remainingMs||0)-(Date.now()-(t.startedAt||Date.now()))):Math.max(0,t.remainingMs||0); const ran=planned-rem; if(ran>0) noteList.push('Step '+(i+1)+' timer: ran '+fmtClock(ran)+' of '+fmtClock(planned)+(rem>1500?' (stopped early)':'')); } });
   const ev={cookEventId:uid('cook'),recipeId:r.recipeId,recipeVersionId:v.recipeVersionId,cookedAt:now,
     status:allDone?'completed':'in_progress',completedAt:allDone?now:null,cookedBy:owner?[owner]:[],
     servings:(v.yield&&v.yield.quantity!=null)?v.yield.quantity:null,rating:null,notes:noteList,

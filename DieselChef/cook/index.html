@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.0.0">
-<meta name="build-timestamp" content="2026-12-26 11:52 SAST">
+<meta name="version" content="1.1.0">
+<meta name="build-timestamp" content="2026-12-26 18:27 SAST">
 <title>Diesel Chef — Cook</title>
 <style>
 :root{
@@ -70,6 +70,14 @@ select,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--p
 .ing input{width:22px;height:22px;margin-top:1px}
 .ing.done label{text-decoration:line-through;color:var(--muted)}
 .addbox{display:flex;gap:8px;margin:8px 0}
+.timerbar{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.elapsed{font:800 18px var(--mono);color:var(--ink)}
+.elapsed.run{color:var(--ok)}
+.tbtn{font:inherit;font-weight:700;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:8px;padding:5px 11px;cursor:pointer}
+.ctbtn{font:700 13px var(--mono);border:1px solid var(--line);background:var(--chip);color:var(--chip-ink);border-radius:8px;padding:5px 10px;cursor:pointer;margin-top:8px}
+.ctbtn.run{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--accent)}
+.ctbtn.done{background:var(--bad-bg);color:var(--bad);border-color:var(--bad);animation:tflash 1s steps(2) infinite}
+@keyframes tflash{50%{opacity:.4}}
 .foot{margin-top:18px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 details>summary{cursor:pointer;font-weight:650;margin-bottom:6px}
 dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--ink);box-shadow:var(--shadow);max-width:460px;width:92%}
@@ -189,12 +197,32 @@ function orderedEntries(r,v,prog){
 }
 
 /* ===== render the cook view ===== */
+/* ===== timers: one elapsed clock + per-step countdowns ===== */
+let CURPROG=null, CURRV=null, tickerOn=false; const ALARMED=new Set();
+function fmtClock(ms){ ms=Math.max(0,ms); const s=Math.round(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),se=s%60,pad=n=>String(n).padStart(2,'0'); return (h>0?h+':':'')+pad(m)+':'+pad(se); }
+function elapsedMs(t){ if(!t)return 0; return (t.accumMs||0)+((t.running&&t.startedAt)?(Date.now()-t.startedAt):0); }
+function beep(){ try{ const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return; const c=new AC(),o=c.createOscillator(),g=c.createGain(); o.connect(g); g.connect(c.destination); o.type='sine'; o.frequency.value=880; const t0=c.currentTime; for(let i=0;i<3;i++){ const t=t0+i*0.32; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.3,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.24); } o.start(t0); o.stop(t0+1); }catch(e){} }
+function alarm(){ beep(); try{ navigator.vibrate&&navigator.vibrate([250,120,250,120,250]); }catch(e){} }
+function ctLabel(id,mins){ const t=CURPROG&&CURPROG.timers&&CURPROG.timers[id]; if(t){ const rem=t.endsAt-Date.now(); return rem>0?{cls:'ctbtn run',txt:'\u23f3 '+fmtClock(rem)}:{cls:'ctbtn done',txt:'\u23f0 Time! (tap to clear)'}; } return {cls:'ctbtn',txt:'\u23f1 Start '+mins+' min'}; }
+function ensureTicker(){ if(tickerOn)return; tickerOn=true; setInterval(tick,1000); }
+function tick(){
+  if(!CURPROG) return; const prog=CURPROG;
+  const el=document.getElementById('elapsedVal'); if(el){ el.textContent=fmtClock(elapsedMs(prog.timer)); el.classList.toggle('run',!!(prog.timer&&prog.timer.running)); }
+  const timers=prog.timers||{};
+  Object.keys(timers).forEach(id=>{ const btn=document.getElementById('ct_'+id); const rem=timers[id].endsAt-Date.now();
+    if(rem>0){ if(btn){ btn.textContent='\u23f3 '+fmtClock(rem); btn.className='ctbtn run'; } }
+    else { if(btn){ btn.textContent='\u23f0 Time! (tap to clear)'; btn.className='ctbtn done'; } if(!ALARMED.has(id)){ ALARMED.add(id); alarm(); } }
+  });
+}
+
 function renderCook(){
   const host=document.getElementById('cookView');
-  if(!currentId){ host.innerHTML=''; return; }
-  const r=DATA.recipes.find(x=>x.recipeId===currentId); if(!r){ host.innerHTML=''; return; }
+  if(!currentId){ host.innerHTML=''; CURPROG=null; CURRV=null; return; }
+  const r=DATA.recipes.find(x=>x.recipeId===currentId); if(!r){ host.innerHTML=''; CURPROG=null; CURRV=null; return; }
   const v=prefVersion(r);
   const prog=loadProg(r,v);
+  prog.timer=prog.timer||{running:false,accumMs:0,startedAt:null}; prog.timers=prog.timers||{};
+  CURPROG=prog; CURRV={r:r,v:v};
   const entries=orderedEntries(r,v,prog);
   const total=entries.length;
   const done=entries.filter(e=> e.kind==='recipe'?prog.steps[e.id]:(e.added.done)).length;
@@ -211,7 +239,11 @@ function renderCook(){
 
   // progress
   const pct=total?Math.round(100*done/total):0;
-  h+='<div class="prog"><div class="progtext"><span>Step '+Math.min(done+1,total)+' of '+total+'</span><span>'+done+'/'+total+' done · '+pct+'%</span></div><div class="progbar"><i style="width:'+pct+'%"></i></div></div>';
+  const est=(v.times&&v.times.totalMinutes)?('/ ~'+v.times.totalMinutes+' min'):'';
+  h+='<div class="prog"><div class="progtext"><span>Step '+Math.min(done+1,total)+' of '+total+'</span><span>'+done+'/'+total+' done · '+pct+'%</span></div><div class="progbar"><i style="width:'+pct+'%"></i></div>'+
+     '<div class="timerbar"><span class="elapsed'+(prog.timer.running?' run':'')+'" id="elapsedVal">'+fmtClock(elapsedMs(prog.timer))+'</span><span class="muted small">'+est+'</span>'+
+     '<button class="tbtn" id="elapToggle" type="button">'+(prog.timer.running?'Pause':'Start')+'</button>'+
+     '<button class="tbtn" id="elapReset" type="button" title="Reset the elapsed timer">\u21ba</button></div></div>';
   h+='</div>';
 
   // ingredients (collapsible cross-off)
@@ -259,6 +291,7 @@ function stepHtml(e,num,isDone,isCur){
     if(st.duration&&st.duration.minutes) pills.push(st.duration.minutes+' min');
     if(st.temperature&&st.temperature.value!=null) pills.push(st.temperature.value+'°'+((st.temperature.unit||'celsius')[0].toUpperCase()));
     if(pills.length) h+='<div class="pills">'+pills.map(p=>'<span class="pill">'+esc(p)+'</span>').join('')+'</div>';
+    if(st.duration&&st.duration.minutes){ const lab=ctLabel(e.id,st.duration.minutes); h+='<div><button class="'+lab.cls+'" id="ct_'+e.id+'" data-step="'+e.id+'" data-mins="'+st.duration.minutes+'" type="button">'+lab.txt+'</button></div>'; }
     (st.safetyNotes||[]).forEach(s=>{ h+='<div class="tt safe"><b>Safety</b>'+esc(s)+'</div>'; });
     (st.techniques||[]).forEach(t=>{ h+='<div class="tt tech"><b>Technique</b>'+esc(t)+'</div>'; });
     (st.tips||[]).forEach(t=>{ h+='<div class="tt tip"><b>Tip</b>'+esc(t)+'</div>'; });
@@ -293,6 +326,12 @@ function wireCook(r,v,prog){
   $('resetProg').onclick=()=>{ if(confirm('Reset progress for “'+r.name+'”? (Clears ticks and any added steps for this cook.)')){ try{localStorage.removeItem(progKey(r,v));}catch(e){} renderCook(); } };
   // log this cook
   $('logCook').onclick=()=>logCook(r,v,prog);
+  // elapsed timer controls
+  const et=$('elapToggle'); if(et) et.onclick=()=>{ if(prog.timer.running){ prog.timer.accumMs=elapsedMs(prog.timer); prog.timer.running=false; prog.timer.startedAt=null; } else { prog.timer.running=true; prog.timer.startedAt=Date.now(); } saveProg(r,v,prog); renderCook(); };
+  const er=$('elapReset'); if(er) er.onclick=()=>{ if(confirm('Reset the elapsed timer to 00:00?')){ prog.timer={running:false,accumMs:0,startedAt:null}; saveProg(r,v,prog); renderCook(); } };
+  // per-step countdown timers
+  document.querySelectorAll('.ctbtn').forEach(b=>b.onclick=()=>{ const id=b.dataset.step, mins=parseFloat(b.dataset.mins)||0; prog.timers=prog.timers||{}; if(prog.timers[id]){ delete prog.timers[id]; } else { prog.timers[id]={endsAt:Date.now()+Math.round(mins*60000)}; } ALARMED.delete(id); saveProg(r,v,prog); renderCook(); });
+  ensureTicker();
 }
 
 /* ===== log this cook -> writes a cook event into recipes.json ===== */

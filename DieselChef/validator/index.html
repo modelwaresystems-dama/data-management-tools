@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.1">
-<meta name="build-timestamp" content="2026-11-29 16:58 SAST">
+<meta name="version" content="1.2.0">
+<meta name="build-timestamp" content="2026-12-26 10:58 SAST">
 <title>Diesel Chef — Referential Integrity Validator</title>
 <style>
 :root{
@@ -114,7 +114,7 @@ document.getElementById('verBadge').textContent='v'+document.querySelector('meta
 document.getElementById('buildStamp').textContent='build '+(document.querySelector('meta[name="build-timestamp"]')||{content:''}).content;
 
 /* ===================== VALIDATOR (ports the spec pseudocode) ===================== */
-function createResult(){ return {validationId:'val_'+new Date().toISOString().replace(/[-:T.Z]/g,'').slice(0,14)+'_001',schemaVersion:'1.0',validatedAt:new Date().toISOString(),result:'pending',summary:{errors:0,warnings:0},violations:[]}; }
+function createResult(){ return {validationId:'val_'+new Date().toISOString().replace(/[-:T.Z]/g,'').slice(0,14)+'_001',schemaVersion:'1.1',validatedAt:new Date().toISOString(),result:'pending',summary:{errors:0,warnings:0},violations:[]}; }
 function addV(res,ruleId,severity,entityType,entityId,property,referencedId,message){
   res.violations.push({ruleId,severity,entityType,entityId,property,referencedId:referencedId==null?null:referencedId,message});
   if(severity==='error')res.summary.errors++; else if(severity==='warning')res.summary.warnings++;
@@ -232,7 +232,10 @@ function validateNotesRatings(d,ix,res){
   (d.notes||[]).forEach(n=>{ const tgt=n.target||{}; const ti=entityIndexFor(tgt.entityType,ix); if(!ti) addV(res,'RI-900','error','note',n.noteId,'target.entityType',tgt.entityType,'Unsupported target entity type.'); else ref(res,'note',n.noteId,'target.entityId',tgt.entityId,ti,'RI-900'); if(n.createdBy!=null) ref(res,'note',n.noteId,'createdBy',n.createdBy,ix.people,'RI-901'); });
   (d.ratings||[]).forEach(r=>{ const tgt=r.target||{}; const ti=entityIndexFor(tgt.entityType,ix); if(!ti) addV(res,'RI-902','error','rating',r.ratingId,'target.entityType',tgt.entityType,'Unsupported target entity type.'); else ref(res,'rating',r.ratingId,'target.entityId',tgt.entityId,ti,'RI-902'); if(r.ratedBy!=null) ref(res,'rating',r.ratingId,'ratedBy',r.ratedBy,ix.people,'RI-903'); });
 }
-function validateCookEvents(d,ix,res){ (d.cookEvents||[]).forEach(e=>{ const rOk=ref(res,'cookEvent',e.cookEventId,'recipeId',e.recipeId,ix.recipes,'RI-1000'); const vOk=ref(res,'cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,ix.recipeVersions,'RI-1001'); if(rOk&&vOk){ const vc=ix.recipeVersions.get(e.recipeVersionId); if(vc&&vc.recipeId!==e.recipeId) addV(res,'RI-1002','error','cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,'Recipe Version does not belong to the referenced Recipe.'); } (e.cookedBy||[]).forEach(p=>ref(res,'cookEvent',e.cookEventId,'cookedBy',p,ix.people,'RI-1003')); (e.mediaIds||[]).forEach(m=>ref(res,'cookEvent',e.cookEventId,'mediaIds',m,ix.media,'RI-703')); }); }
+function validateCookEvents(d,ix,res){ (d.cookEvents||[]).forEach(e=>{ const rOk=ref(res,'cookEvent',e.cookEventId,'recipeId',e.recipeId,ix.recipes,'RI-1000'); const vOk=ref(res,'cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,ix.recipeVersions,'RI-1001'); if(rOk&&vOk){ const vc=ix.recipeVersions.get(e.recipeVersionId); if(vc&&vc.recipeId!==e.recipeId) addV(res,'RI-1002','error','cookEvent',e.cookEventId,'recipeVersionId',e.recipeVersionId,'Recipe Version does not belong to the referenced Recipe.'); } (e.cookedBy||[]).forEach(p=>ref(res,'cookEvent',e.cookEventId,'cookedBy',p,ix.people,'RI-1003')); (e.mediaIds||[]).forEach(m=>ref(res,'cookEvent',e.cookEventId,'mediaIds',m,ix.media,'RI-703'));
+  if(e.status!=null&&['in_progress','completed'].indexOf(e.status)<0) addV(res,'RI-1004','error','cookEvent',e.cookEventId,'status',e.status,'Cook Event status must be in_progress or completed.');
+  if(e.status==='completed'){ if(!e.completedAt) addV(res,'RI-1005','error','cookEvent',e.cookEventId,'completedAt',null,'A completed Cook Event must record completedAt.'); else if(e.cookedAt&&e.completedAt<e.cookedAt) addV(res,'RI-1005','error','cookEvent',e.cookEventId,'completedAt',e.completedAt,'completedAt precedes cookedAt.'); }
+  }); }
 function validateMealPlans(d,ix,res){ (d.mealPlans||[]).forEach(p=>{ if(p.householdId!=null) ref(res,'mealPlan',p.mealPlanId,'householdId',p.householdId,ix.households,'RI-1100'); if(p.endDate&&p.startDate&&p.endDate<p.startDate) addV(res,'RI-1600','error','mealPlan',p.mealPlanId,'endDate',null,'Meal Plan end date precedes start date.');
   (p.items||[]).forEach(it=>{ if(it.date&&(it.date<p.startDate||it.date>p.endDate)) addV(res,'RI-1105','error','mealPlanItem',it.mealPlanItemId,'date',null,'Meal Plan Item falls outside Meal Plan date range.');
     if(it.recipeVersionId!=null&&it.recipeId==null) addV(res,'RI-1104','error','mealPlanItem',it.mealPlanItemId,'recipeVersionId',it.recipeVersionId,'Recipe Version cannot be specified without Recipe.');

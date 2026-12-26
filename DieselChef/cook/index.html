@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.1.0">
-<meta name="build-timestamp" content="2026-12-26 18:27 SAST">
+<meta name="version" content="1.2.0">
+<meta name="build-timestamp" content="2026-12-26 18:46 SAST">
 <title>Diesel Chef — Cook</title>
 <style>
 :root{
@@ -78,6 +78,13 @@ select,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--p
 .ctbtn.run{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--accent)}
 .ctbtn.done{background:var(--bad-bg);color:var(--bad);border-color:var(--bad);animation:tflash 1s steps(2) infinite}
 @keyframes tflash{50%{opacity:.4}}
+.actual{display:inline-flex;align-items:center;gap:7px;margin-top:7px;font:700 12px var(--mono);color:var(--ok);background:var(--ok-bg);border:1px solid var(--line);border-radius:8px;padding:3px 9px}
+.actual .clr_actual{font:inherit;border:none;background:transparent;color:var(--muted);cursor:pointer;padding:0 2px}
+.tt.note{background:var(--panel2)}.tt.note b{color:var(--muted)}
+.cmt{margin-top:9px;border-top:1px dashed var(--line2);padding-top:9px}
+.cmt textarea{width:100%;font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:38px;line-height:1.4;overflow:hidden;resize:vertical}
+.cmtrow{display:flex;gap:8px;align-items:center;margin-top:5px;flex-wrap:wrap}
+.cmtlbl{font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .foot{margin-top:18px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 details>summary{cursor:pointer;font-weight:650;margin-bottom:6px}
 dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--ink);box-shadow:var(--shadow);max-width:460px;width:92%}
@@ -221,7 +228,7 @@ function renderCook(){
   const r=DATA.recipes.find(x=>x.recipeId===currentId); if(!r){ host.innerHTML=''; CURPROG=null; CURRV=null; return; }
   const v=prefVersion(r);
   const prog=loadProg(r,v);
-  prog.timer=prog.timer||{running:false,accumMs:0,startedAt:null}; prog.timers=prog.timers||{};
+  prog.timer=prog.timer||{running:false,accumMs:0,startedAt:null}; prog.timers=prog.timers||{}; prog.comments=prog.comments||{}; prog.timerLog=prog.timerLog||{};
   CURPROG=prog; CURRV={r:r,v:v};
   const entries=orderedEntries(r,v,prog);
   const total=entries.length;
@@ -292,12 +299,20 @@ function stepHtml(e,num,isDone,isCur){
     if(st.temperature&&st.temperature.value!=null) pills.push(st.temperature.value+'°'+((st.temperature.unit||'celsius')[0].toUpperCase()));
     if(pills.length) h+='<div class="pills">'+pills.map(p=>'<span class="pill">'+esc(p)+'</span>').join('')+'</div>';
     if(st.duration&&st.duration.minutes){ const lab=ctLabel(e.id,st.duration.minutes); h+='<div><button class="'+lab.cls+'" id="ct_'+e.id+'" data-step="'+e.id+'" data-mins="'+st.duration.minutes+'" type="button">'+lab.txt+'</button></div>'; }
+    { const tl=CURPROG&&CURPROG.timerLog&&CURPROG.timerLog[e.id]; if(tl){ const early=tl.ranMs<tl.plannedMs-1500; h+='<div class="actual">\u23f1 Ran '+fmtClock(tl.ranMs)+' of '+fmtClock(tl.plannedMs)+(early?' \u00b7 stopped early':'')+'<button class="clr_actual" data-step="'+e.id+'" type="button" title="clear">\u00d7</button></div>'; } }
     (st.safetyNotes||[]).forEach(s=>{ h+='<div class="tt safe"><b>Safety</b>'+esc(s)+'</div>'; });
     (st.techniques||[]).forEach(t=>{ h+='<div class="tt tech"><b>Technique</b>'+esc(t)+'</div>'; });
     (st.tips||[]).forEach(t=>{ h+='<div class="tt tip"><b>Tip</b>'+esc(t)+'</div>'; });
+    (st.userNotes||[]).forEach(u=>{ h+='<div class="tt note"><b>Note</b>'+esc(u)+'</div>'; });
   } else {
     h+='<button class="btn danger tiny rm_added" type="button" style="margin-top:7px">Remove added step</button>';
   }
+  // per-step comment (this cook); recipe steps can save it onto the recipe
+  const cmt=(CURPROG&&CURPROG.comments&&CURPROG.comments[e.id])||'';
+  h+='<div class="cmt"><div class="cmtlbl">Comment — what you discovered</div>'+
+     '<textarea class="cmt_txt" data-step="'+e.id+'" rows="1" placeholder="Jot anything you noticed this cook…">'+esc(cmt)+'</textarea>';
+  if(e.kind==='recipe') h+='<div class="cmtrow"><button class="btn ghost tiny cmt_save" data-step="'+e.id+'" type="button">Save to recipe</button><span class="cmt_msg small muted" data-step="'+e.id+'"></span></div>';
+  h+='</div>';
   h+='</div></div>';
   return h;
 }
@@ -330,8 +345,40 @@ function wireCook(r,v,prog){
   const et=$('elapToggle'); if(et) et.onclick=()=>{ if(prog.timer.running){ prog.timer.accumMs=elapsedMs(prog.timer); prog.timer.running=false; prog.timer.startedAt=null; } else { prog.timer.running=true; prog.timer.startedAt=Date.now(); } saveProg(r,v,prog); renderCook(); };
   const er=$('elapReset'); if(er) er.onclick=()=>{ if(confirm('Reset the elapsed timer to 00:00?')){ prog.timer={running:false,accumMs:0,startedAt:null}; saveProg(r,v,prog); renderCook(); } };
   // per-step countdown timers
-  document.querySelectorAll('.ctbtn').forEach(b=>b.onclick=()=>{ const id=b.dataset.step, mins=parseFloat(b.dataset.mins)||0; prog.timers=prog.timers||{}; if(prog.timers[id]){ delete prog.timers[id]; } else { prog.timers[id]={endsAt:Date.now()+Math.round(mins*60000)}; } ALARMED.delete(id); saveProg(r,v,prog); renderCook(); });
+  document.querySelectorAll('.ctbtn').forEach(b=>b.onclick=()=>{ const id=b.dataset.step, mins=parseFloat(b.dataset.mins)||0; prog.timers=prog.timers||{}; prog.timerLog=prog.timerLog||{};
+    const t=prog.timers[id];
+    if(t){ // stopping — record how long it actually ran (incl. stopping a step early)
+      const started=t.startedAt||Date.now(); const ran=Math.max(0,Date.now()-started);
+      prog.timerLog[id]={plannedMs:Math.round((t.mins||mins)*60000),ranMs:ran,stoppedAt:Date.now()}; delete prog.timers[id];
+    } else { prog.timers[id]={endsAt:Date.now()+Math.round(mins*60000),startedAt:Date.now(),mins:mins}; delete prog.timerLog[id]; }
+    ALARMED.delete(id); saveProg(r,v,prog); renderCook(); });
+  document.querySelectorAll('.clr_actual').forEach(b=>b.onclick=()=>{ delete prog.timerLog[b.dataset.step]; saveProg(r,v,prog); renderCook(); });
+  // per-step comments (this cook) — autosave locally
+  document.querySelectorAll('.cmt_txt').forEach(t=>{ const g=()=>{ t.style.height='auto'; t.style.height=(t.scrollHeight+2)+'px'; }; g(); t.addEventListener('input',()=>{ prog.comments[t.dataset.step]=t.value; saveProg(r,v,prog); g(); }); });
+  document.querySelectorAll('.cmt_save').forEach(b=>b.onclick=()=>{ const id=b.dataset.step; const ta=document.querySelector('.cmt_txt[data-step="'+id+'"]'); const msg=document.querySelector('.cmt_msg[data-step="'+id+'"]'); saveCommentToRecipe(r,v,id,(ta?ta.value:'').trim(),msg); });
   ensureTicker();
+}
+
+/* ===== save a step comment onto the recipe (userNotes) ===== */
+async function saveCommentToRecipe(r,v,stepId,text,msgEl){
+  const setM=(t,tone)=>{ if(msgEl){ msgEl.textContent=t; msgEl.style.color=tone==='bad'?'var(--bad)':tone==='ok'?'var(--ok)':'var(--muted)'; } };
+  if(!text){ setM('Type a comment first.','bad'); return; }
+  if(!ghToken()){ setM('Set a token (Contents: write) to save to the recipe.','bad'); return; }
+  setM('Saving to the recipe…','muted');
+  try{
+    const g=await fetch(ghUrl(GH.dataPath,true),{headers:ghHeaders(false),cache:'no-store'}); if(!g.ok){ setM('Could not read recipes.json ('+g.status+').','bad'); return; }
+    const meta=await g.json(); const pkg=JSON.parse(decodeURIComponent(escape(atob(meta.content.replace(/\s/g,'')))));
+    const rr=(pkg.recipes||[]).find(x=>x.recipeId===r.recipeId); if(!rr){ setM('Recipe not found in the store.','bad'); return; }
+    const vv=(rr.versions||[]).find(x=>x.recipeVersionId===v.recipeVersionId)||rr.versions[0];
+    let st=null; (vv.instructionSections||[]).forEach(sec=>{ const f=(sec.steps||[]).find(s=>s.recipeStepId===stepId); if(f)st=f; });
+    if(!st){ setM('Step not found (recipe may have changed — reload).','bad'); return; }
+    st.userNotes=st.userNotes||[]; st.userNotes.push(text); rr.modifiedAt=new Date().toISOString(); pkg.exportedAt=rr.modifiedAt;
+    const body={message:'Diesel Chef: step note on "'+r.name+'" from Cook',content:b64(JSON.stringify(pkg,null,2)),branch:GH.ref,sha:meta.sha};
+    const put=await fetch(ghUrl(GH.dataPath,false),{method:'PUT',headers:ghHeaders(false),body:JSON.stringify(body)});
+    if(!put.ok){ const t=await put.text(); setM('Save failed: HTTP '+put.status+(put.status===403?' (token needs write)':'')+' '+t.slice(0,100),'bad'); return; }
+    DATA=pkg; const prog=loadProg(r,v); delete prog.comments[stepId]; saveProg(r,v,prog);
+    setM('Saved to the recipe.','ok'); renderCook();
+  }catch(e){ setM('Save error: '+e.message,'bad'); }
 }
 
 /* ===== log this cook -> writes a cook event into recipes.json ===== */
@@ -342,9 +389,11 @@ async function logCook(r,v,prog){
   const allDone=entries.length>0 && entries.every(e=> e.kind==='recipe'?prog.steps[e.id]:e.added.done);
   const owner=(DATA.people[0]&&DATA.people[0].personId)||null;
   const now=new Date().toISOString();
+  const noteList=[]; entries.forEach((e,i)=>{ const c=prog.comments&&prog.comments[e.id]; if(c&&c.trim()) noteList.push('Step '+(i+1)+': '+c.trim()); });
+  entries.forEach((e,i)=>{ const tl=prog.timerLog&&prog.timerLog[e.id]; if(tl){ const early=tl.ranMs<tl.plannedMs-1500; noteList.push('Step '+(i+1)+' timer: ran '+fmtClock(tl.ranMs)+' of '+fmtClock(tl.plannedMs)+(early?' (stopped early)':'')); } });
   const ev={cookEventId:uid('cook'),recipeId:r.recipeId,recipeVersionId:v.recipeVersionId,cookedAt:now,
     status:allDone?'completed':'in_progress',completedAt:allDone?now:null,cookedBy:owner?[owner]:[],
-    servings:(v.yield&&v.yield.quantity!=null)?v.yield.quantity:null,rating:null,notes:[],
+    servings:(v.yield&&v.yield.quantity!=null)?v.yield.quantity:null,rating:null,notes:noteList,
     changesMade:prog.added.map(a=>({description:'Added step: '+a.text})),mediaIds:[]};
   setLM('Saving the cook to the log…','muted');
   try{

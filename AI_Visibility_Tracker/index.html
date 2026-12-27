@@ -9,8 +9,8 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="UTF-8">
-<meta name="version" content="1.2.0">
-<meta name="build-date" content="2026-12-24T13:24+02:00">
+<meta name="version" content="1.2.1">
+<meta name="build-date" content="2026-12-27T11:59+02:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Visibility Tracker | Modelware Systems</title>
 <meta name="description" content="Track and manage Modelware Systems' AI search visibility (ChatGPT, Google AI, Perplexity, Claude, Grok): dashboard, gap & fix tracker, content pipeline and DIY log entry. Reads your own data from the private GitHub repo.">
@@ -219,9 +219,14 @@ const data = { baseline:null, log:null, fix:null, pipe:null, weekly:[] };
    The 28 Nov baseline is only used when no snapshot is loaded, and for prompt topics. */
 function addWeekly(j){ data.weekly=data.weekly.filter(w=>w.asOf!==j.asOf).concat(j).sort((a,b)=>a.asOf<b.asOf?-1:1);
   // only the newest week needs its prompt list; dropping the rest keeps the browser cache small
-  data.weekly=data.weekly.map((w,i,all)=>({asOf:w.asOf,summary:w.summary,engines:w.engines,competitors:w.competitors,brief:w.brief&&{headline:w.brief.headline},
+  data.weekly=data.weekly.map((w,i,all)=>({asOf:w.asOf,window:w.window,summary:w.summary,engines:w.engines,competitors:w.competitors,brief:w.brief&&{headline:w.brief.headline},
     prompts:i===all.length-1?w.prompts:undefined})); }
 const niceDate=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+/* last day covered: "7d to 2026-12-18" or "2026-12-18 to 2026-12-24 (UTC, inclusive) vs ..." */
+const windowEnd=(w,k)=>{ const m=/to (\d{4}-\d{2}-\d{2})/.exec((w.window&&w.window[k])||''); return m?m[1]:w.asOf; };
+/* ChatFeatured sometimes recalculates past weeks (for example when prompts are paused). A run is not comparable
+   with the one before it when the previous-week figure it reports differs from what that week showed at the time. */
+const restated=(w,prev)=>!!prev&&Date.parse(w.asOf)-Date.parse(prev.asOf)<9*864e5&&w.summary.previousVisibility!=null&&Math.abs(w.summary.previousVisibility-prev.summary.visibility)>1;
 function promptMarket(t){ return /south africa/i.test(t)?'ZA':/saudi/i.test(t)?'SA':/\buae\b|emirates/i.test(t)?'AE':/botswana/i.test(t)?'BW':'Global'; }
 function promptTopic(t){ return /maturity/i.test(t)?'Maturity Assessments':/literacy/i.test(t)?'Data & AI Literacy':/cdmp|dama|dmbok/i.test(t)?'CDMP / DAMA Certification'
   :/\bAI\b/.test(t)?'AI Training & Governance':'Data Management, Governance & Quality'; }
@@ -235,7 +240,7 @@ function view(){
   const comp=(w.competitors||[]).slice().sort((x,y)=>y.visibility-x.visibility).map(c=>Object.assign({self:/^modelware/i.test(c.name)},c));
   const prompts=(w.prompts||[]).map(p=>Object.assign({},p,{topic:topics[p.text]||promptTopic(p.text),country:promptMarket(p.text)}));
   const rank=comp.findIndex(c=>c.self)+1;
-  return {weekly:w,label:'7 days to '+niceDate(w.asOf),label30:'30 days to '+niceDate(w.asOf),
+  return {weekly:w,label:'7 days to '+niceDate(windowEnd(w,'headline')),label30:'30 days to '+niceDate(windowEnd(w,'prompts')),
     headline:{visibility:w.summary.visibility,rank:rank||null,sentiment:w.summary.sentiment30d},
     platforms:(w.engines||[]).map(e=>Object.assign({name:e.engine},e)),competitors:comp,prompts,
     countries:pooled(prompts,'country').map(c=>({code:c.name,visibility:c.visibility}))};
@@ -362,7 +367,7 @@ function renderOverview(){
   const asOf=gen?' Baseline data is dated <b>'+esc(gen)+'</b>'+(data.baseline.window?' (window '+esc(data.baseline.window.replace('..',' to '))+')':'')+'.':'';
   const w=v&&v.weekly;
   const age=w?Math.floor((Date.now()-Date.parse(w.asOf+'T00:00:00Z'))/864e5):0;
-  const week=w?'<div style="margin-bottom:.45rem"><b>Week to '+niceDate(w.asOf)+'.</b> '+esc((w.brief&&w.brief.headline)||'')+'</div>'
+  const week=w?'<div style="margin-bottom:.45rem"><b>Week to '+niceDate(windowEnd(w,'headline'))+'.</b> '+esc((w.brief&&w.brief.headline)||'')+'</div>'
     +(age>8?'<div style="margin-bottom:.45rem;color:var(--danger)">These figures are '+age+' days old. The weekly run normally adds new ones every Friday.</div>':''):'';
   const older=w&&(data.fix||data.pipe)?' The fix list and content pipeline are still the '+esc((data.fix||data.pipe).generated||'original')+' versions.':'';
   note.innerHTML = week+(miss.length===5? 'No data loaded yet. Connect to the private GitHub repo above.'
@@ -433,23 +438,30 @@ function renderTrend(){
     if(changes.length) parts.push('The number of prompts changed in the week to '+changes.join(', ')+', so part of that move is the mix of questions.');
     const thin=[]; weeks.forEach(w=>(w.engines||[]).forEach(e=>{ if(e.mentionRuns<200) thin.push(e.engine+', '+niceDate(w.asOf)+' ('+e.mentionRuns+' answers)'); }));
     if(thin.length) parts.push('Small samples, read with care: '+thin.join('; ')+'.'); }
+  const breaks=weeks.map((w,i)=>({w,prev:weeks[i-1]})).filter(x=>restated(x.w,x.prev));
+  breaks.forEach(({w,prev})=>parts.push('The lines break after '+niceDate(prev.asOf)+' because ChatFeatured recalculated earlier weeks: that week now reads '+w.summary.previousVisibility+'%, not '+prev.summary.visibility+'%. Compare only points on the same side of the break.'));
   if(groups.length) parts.push('Dashed lines are your DIY log runs (branded prompts excluded). Small samples, so directional only.');
   note.textContent=parts.join(' ');
-  const dates=[...new Set(weeks.map(w=>w.asOf).concat(groups.map(g=>g.date)))].sort();
+  // '|' is the gap and '~' the recalculated previous week; both sort straight after the plain date
+  const dates=[...new Set(weeks.map(w=>w.asOf).concat(groups.map(g=>g.date),breaks.flatMap(b=>[b.prev.asOf+'|',b.prev.asOf+'~'])))].sort();
+  const gapAt=dates.map((d,i)=>d.endsWith('|')?i:-1).filter(i=>i>=0);
+  const segment={borderColor:c=>gapAt.some(i=>c.p0DataIndex<=i&&i<=c.p1DataIndex)?'transparent':undefined};
+  const point=(d,now,before)=>{ const b=d.endsWith('~')&&breaks.find(x=>x.prev.asOf+'~'===d); if(b) return before(b.w); const w=weeks.find(x=>x.asOf===d); return w?now(w):null; };
+  const eng=(w,n)=>(w.engines||[]).find(x=>x.engine===n);
   const palette={'Claude':'#2d6a4f','Grok':'#1d4e89','ChatGPT':'#b55400','Google AI':'#7048aa','Perplexity':'#0d7d8c','Gemini':'#1d4e89','Bing Copilot Search':'#8a6d00'};
   const line=(label,color,get,extra)=>Object.assign({label,borderColor:color,backgroundColor:color+'22',tension:.25,spanGaps:true,data:dates.map(get)},extra);
   const ds=[];
   if(weeks.length){
-    ds.push(line('All engines','#1f2a2e',d=>{const w=weeks.find(x=>x.asOf===d);return w?w.summary.visibility:null;},{borderWidth:4}));
+    ds.push(line('All engines','#1f2a2e',d=>point(d,w=>w.summary.visibility,w=>w.summary.previousVisibility),{borderWidth:4,segment}));
     [...new Set(weeks.flatMap(w=>(w.engines||[]).map(e=>e.engine)))].forEach(n=>ds.push(line(n,palette[n]||'#888888',
-      d=>{const w=weeks.find(x=>x.asOf===d), e=w&&(w.engines||[]).find(x=>x.engine===n);return e?e.visibility:null;},{borderWidth:2})));
+      d=>point(d,w=>{const e=eng(w,n);return e?e.visibility:null;},w=>{const e=eng(w,n);return e&&e.delta!=null?Math.round((e.visibility-e.delta)*100)/100:null;}),{borderWidth:2,segment})));
   }
   [...new Set(groups.map(g=>g.platform))].forEach(p=>ds.push(line(p+' (DIY)',palette[p]||'#888888',
     d=>{const m=groups.find(g=>g.date===d&&g.platform===p);return m?m.vis:null;},{borderDash:[6,4],borderWidth:2})));
   if(!window.Chart){ note.textContent+=' (Chart library unavailable offline — numbers are in the table.)'; return; }
   if(trendChart) trendChart.destroy();
   trendChart=new Chart(document.getElementById('trendChart'),{type:'line',
-    data:{labels:dates,datasets:ds},
+    data:{labels:dates.map(d=>d.endsWith('|')?'':d.endsWith('~')?[d.slice(0,-1),'(recalculated)']:d),datasets:ds},
     options:{animation:false,responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'}},
       scales:{y:{beginAtZero:true,title:{display:true,text:'Visibility %'},ticks:{callback:v=>v+'%'}}}}});
 }

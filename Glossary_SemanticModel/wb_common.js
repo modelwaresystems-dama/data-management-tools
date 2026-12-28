@@ -45,7 +45,9 @@ const EXPOSE = [
  */
 function loadApp(opts = {}) {
   const { JSDOM } = require('jsdom');
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  // The app reads its version from the <meta name="version"> tag, so carry the real one over.
+  const versionMeta = (readHtml().match(/<meta name="version"[^>]*>/) || [''])[0];
+  const dom = new JSDOM('<!doctype html><html><head>' + versionMeta + '</head><body><div id="root"></div></body></html>',
     { url: 'https://localhost/', pretendToBeVisual: true });
   const win = dom.window;
 

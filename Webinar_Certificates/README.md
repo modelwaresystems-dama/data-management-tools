@@ -1,6 +1,6 @@
 # Webinar attendance certificates (DAMA South Africa)
 
-Version 1.0.0 · 2026-12-20 13:45 SAST
+Version 1.1.0 · 2026-12-30 12:15 SAST (certificate-claims.gs 1.1.0: retries brief GitHub connection failures; emails only after 3 failed runs in a row, or at once for a token or missing-file error, and once when it recovers)
 
 Attendees claim a **Certificate of Attendance** for a DAMA SA webinar, you approve each claim in the
 Meetup Member Register, and the certificate is emailed as a PDF from president@dama.org.za. Anyone can

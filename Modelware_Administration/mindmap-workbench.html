@@ -9,7 +9,7 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.19.0">
+<meta name="version" content="2.20.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -103,6 +103,7 @@ button.t.back{flex:0 0 auto}
 .nbgroup.closed .chev{transform:rotate(-90deg)}
 .nbgroup.closed .grid{display:none}
 .nbtitle{font-size:13.5px;font-weight:700;letter-spacing:.01em}
+.nbadded{font-size:11px;color:var(--ink-faint);white-space:nowrap}
 .nbcount{font-size:11px;color:var(--ink-faint);background:#EFEDEA;border-radius:999px;padding:2px 9px}
 .card .dup{font-size:10.5px;color:#B4443E;background:#FBEDE9;border-radius:4px;padding:2px 6px;
   margin-left:6px;font-weight:700;letter-spacing:.04em}
@@ -503,7 +504,9 @@ html.embed .hint{bottom:46px}   /* make room for the full-workbench link */
     <select id="sortBy" class="ctl" title="Sort order">
       <option value="notebook">Sort: notebook</option>
       <option value="title">Sort: title</option>
-      <option value="recent">Sort: newest</option>
+      <option value="addedNew">Sort: added (newest)</option>
+      <option value="addedOld">Sort: added (oldest)</option>
+      <option value="recent">Sort: newest item</option>
       <option value="size">Sort: largest</option>
     </select>
     <select id="groupMode" class="ctl" title="How to group the inventory">
@@ -2609,6 +2612,76 @@ async function loadIndex(){
     renderInventory();
   } catch(err){ /* index is optional; leave prior LIBINDEX (cache) in place */ }
 }
+/* 2.20.0: when was each notebook added? The repository's own history knows: the oldest commit that
+   touched the notebook's folder. That date never changes, so it is asked once per folder and cached;
+   a newly pulled notebook is looked up on the load that brings it in. */
+const ADDED_KEY = "mindmap.nbadded.v1";
+let nbAddedAt = {};            /* "owner/repo@branch:folder path" -> ISO date */
+try { nbAddedAt = JSON.parse(localStorage.getItem(ADDED_KEY) || "{}") || {}; } catch(e){}
+const addedKey = path => repoCfg.owner + "/" + repoCfg.repo + "@" + repoCfg.branch + ":" + path;
+/* notebook name -> its folder paths. The folder is normally the notebook's title; a map filed on its own
+   sits in a folder named after the map id, used only when the notebook has no folder of its own. */
+function notebookFolders(){
+  const root = (repoCfg.folder || "").replace(/^\/+|\/+$/g, ""), pre = root ? root + "/" : "";
+  const byTitle = new Map(), byName = new Map(), out = new Map();
+  for(const p of Object.keys(repoSeen)){
+    if(!p.startsWith(pre)) continue;
+    const rest = p.slice(pre.length), i = rest.indexOf("/");
+    if(i < 1) continue;
+    const f = rest.slice(0, i), t = tidyNotebook(f);
+    if(byName.has(f)) continue;
+    byName.set(f, pre + f);
+    if(!byTitle.has(t)) byTitle.set(t, []);
+    byTitle.get(t).push(pre + f);
+  }
+  const own = new Map();
+  for(const e of library){
+    if(!out.has(e.notebook)) out.set(e.notebook, byTitle.get(e.notebook) || []);
+    if(byName.has(e.key)){ if(!own.has(e.notebook)) own.set(e.notebook, []); own.get(e.notebook).push(byName.get(e.key)); }
+  }
+  for(const [nb, list] of out) if(!list.length && own.has(nb)) out.set(nb, own.get(nb));
+  return out;
+}
+/* notebook name -> ISO date it was added; notebooks with no known date are left out */
+function notebookDates(){
+  const out = new Map();
+  for(const [nb, paths] of notebookFolders()){
+    const ds = paths.map(p => nbAddedAt[addedKey(p)]).filter(Boolean).sort();
+    if(ds.length) out.set(nb, ds[0]);
+  }
+  return out;
+}
+async function firstCommitDate(path){
+  const q = "/commits?sha=" + encodeURIComponent(repoCfg.branch) + "&path=" + encodeURIComponent(path) + "&per_page=100&page=";
+  let last = null;
+  for(let page = 1; page <= 50; page++){          /* newest first, so the last one is the oldest */
+    const j = await (await gh(q + page)).json();
+    if(j.length) last = j[j.length-1].commit.committer.date;
+    if(j.length < 100) return last;
+  }
+  return null;                                     /* did not reach the first commit: leave undated, not wrong */
+}
+let datesBusy = false;
+async function loadNotebookDates(){
+  if(datesBusy || !repoReady()) return;
+  const todo = [...new Set([...notebookFolders().values()].flat())].filter(p => !nbAddedAt[addedKey(p)]);
+  if(!todo.length) return;
+  datesBusy = true;
+  let got = 0, err = null;
+  const worker = async () => {
+    while(todo.length && !err){
+      const p = todo.shift(), k = addedKey(p);
+      try { const d = await firstCommitDate(p); if(d){ nbAddedAt[k] = d; got++; } }
+      catch(x){ err = x; }
+    }
+  };
+  try { await Promise.all([1,2,3,4,5,6].map(worker)); } finally { datesBusy = false; }
+  if(got){
+    try { localStorage.setItem(ADDED_KEY, JSON.stringify(nbAddedAt)); } catch(e){}
+    renderInventory();
+  }
+  if(err) toast("Some notebook dates could not be read from GitHub: " + err.message);
+}
 function repoReady(){ return !!(repoCfg.owner && repoCfg.repo); }
 
 /* ---------- GitHub ----------
@@ -2977,8 +3050,16 @@ function visibleEntries(){
     return true;
   });
 }
-function sortEntries(rows){
+function sortEntries(rows, dates){
+  /* undated notebooks go last in both directions; same-date notebooks stay A to Z */
+  const added = dir => (a,b) => {
+    const x = dates.get(a.notebook), y = dates.get(b.notebook);
+    if(x !== y){ if(!x) return 1; if(!y) return -1; return dir * x.localeCompare(y); }
+    return by.notebook(a,b);
+  };
   const by = {
+    addedNew: added(-1),
+    addedOld: added(1),
     notebook: (a,b) => a.notebook.localeCompare(b.notebook) || a.title.localeCompare(b.title),
     title:    (a,b) => a.title.localeCompare(b.title) || a.notebook.localeCompare(b.notebook),
     recent:   (a,b) => String(b.versions[0].at).localeCompare(String(a.versions[0].at)),
@@ -2990,7 +3071,8 @@ function renderInventory(){
   markTwins();
   const lib = shown();
   for(const e of library) if(!e.summary) e.summary = summarise(e);
-  const rows = sortEntries(visibleEntries());
+  const nbDates = notebookDates();
+  const rows = sortEntries(visibleEntries(), nbDates);
 
   const notebooks = new Set(lib.map(e=>e.notebook));
   const versions = lib.reduce((n,e)=>n+e.versions.length, 0);
@@ -3062,7 +3144,8 @@ function renderInventory(){
       const sec = document.createElement("section");
       sec.className = "nbgroup" + (closedGroups.has(nb) ? " closed" : "");
       const head = document.createElement("div"); head.className = "nbhead"; head.tabIndex = 0;
-      head.innerHTML = `<span class="chev">▼</span><span class="nbtitle">${escapeHtml(nb)}</span><span class="nbcount">${list.length} item${list.length===1?"":"s"}</span>`;
+      head.innerHTML = `<span class="chev">▼</span><span class="nbtitle">${escapeHtml(nb)}</span><span class="nbcount">${list.length} item${list.length===1?"":"s"}</span>` +
+        (nbDates.has(nb) ? `<span class="nbadded" title="When this notebook first reached the repository">Added ${escapeHtml(new Date(nbDates.get(nb)).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}))}</span>` : "");
       if(list.some(e=>e.origin!=="builtin")){ const nd=document.createElement("button"); nd.className="nbdel"; nd.textContent="Delete all"; nd.onclick=ev=>{ev.stopPropagation();deleteDialog(list);}; head.appendChild(nd); }
       const toggle=()=>{ closedGroups.has(nb)?closedGroups.delete(nb):closedGroups.add(nb); sec.classList.toggle("closed"); };
       head.onclick=toggle; head.onkeydown=ev=>{ if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); toggle(); } };
@@ -3813,6 +3896,7 @@ async function loadFromGitHub(full){
           " from " + repoCfg.owner + "/" + repoCfg.repo;
     toast(head + (incremental && skipped ? " · " + skipped + " unchanged" : "") +
           (failed ? " · " + failed + " file(s) unreadable" : ""));
+    loadNotebookDates();
   } finally { setRepoBusy(false); }
 }
 

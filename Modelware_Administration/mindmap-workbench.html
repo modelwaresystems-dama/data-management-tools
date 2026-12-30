@@ -9,7 +9,7 @@ if(m==="GET"&&/vnd\.github\.raw/i.test(a)&&/^https:\/\/api\.github\.com\/repos\/
 return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.headers.get("content-type")||"").indexOf("json")<0)return r;return r.clone().text().then(function(t){var o;try{o=JSON.parse(t);}catch(e){return r;}
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta name="mw-asset" content="true">
-<meta name="version" content="2.20.0">
+<meta name="version" content="2.21.0">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mind Map Renderer — mindmap.v1</title>
@@ -296,6 +296,13 @@ aside.wide{width:440px}
   width:26px;height:26px;font:inherit;font-size:12px;line-height:1;cursor:pointer;color:var(--ink-soft)}
 .cardacts button:hover{background:#fff;color:var(--ink);border-color:#C9C6C1}
 .cardacts button.del:hover{color:#B4443E;border-color:#EBD3D1}
+.nbhead{flex-wrap:wrap}
+.nbacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.nbacts button,.nbacts a{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;
+  font:inherit;font-size:11px;padding:3px 9px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.nbacts button:hover,.nbacts a:hover{border-color:var(--accent)}
+.nbacts button:disabled{opacity:.6;cursor:default}
+.nbacts + .nbdel{margin-left:0 !important}
 .nbhead .nbdel{margin-left:auto;border:1px solid transparent;background:none;color:var(--ink-faint);
   font:inherit;font-size:11.5px;cursor:pointer;border-radius:6px;padding:3px 8px}
 .nbhead .nbdel:hover{color:#B4443E;border-color:#EBD3D1;background:#FBEDE9}
@@ -2682,6 +2689,90 @@ async function loadNotebookDates(){
   }
   if(err) toast("Some notebook dates could not be read from GitHub: " + err.message);
 }
+/* 2.21.0: a notebook's folder as something to hand on: its GitHub address, and its files in one zip.
+   The library is private, so the address opens only for people and tools with access to the repository;
+   anything else (NotebookLM, CoPilot) needs the files themselves, hence the zip. */
+const folderUrl = path => "https://github.com/" + encodeURIComponent(repoCfg.owner) + "/" + encodeURIComponent(repoCfg.repo) +
+  "/tree/" + repoCfg.branch.split("/").map(encodeURIComponent).join("/") + "/" + path.split("/").map(encodeURIComponent).join("/");
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for(let n = 0; n < 256; n++){ let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t; })();
+function crc32(b){ let c = 0xFFFFFFFF; for(let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+/* Uncompressed zip: the big files (png, pdf, audio, video) are already compressed. */
+function zipBuilder(){
+  const parts = [], dir = [], enc = new TextEncoder(); let off = 0, count = 0;
+  const d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1,
+        date = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
+  const rec = (central, n, crc, size, at) => {
+    const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let o = 0;
+    const u2 = v => { h.setUint16(o, v, true); o += 2; }, u4 = v => { h.setUint32(o, v, true); o += 4; };
+    u4(central ? 0x02014b50 : 0x04034b50); if(central) u2(20);
+    u2(20); u2(0x0800); u2(0); u2(time); u2(date); u4(crc); u4(size); u4(size); u2(n.length); u2(0);
+    if(central){ u2(0); u2(0); u2(0); u4(0); u4(at); }
+    return h.buffer;
+  };
+  return {
+    add(name, bytes){
+      const n = enc.encode(name), crc = crc32(bytes);
+      parts.push(new Blob([rec(false, n, crc, bytes.length), n, bytes]));
+      dir.push(rec(true, n, crc, bytes.length, off), n);
+      off += 30 + n.length + bytes.length; count++;
+    },
+    blob(){
+      const size = dir.reduce((t, x) => t + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+      e.setUint32(0, 0x06054b50, true); e.setUint16(8, count, true); e.setUint16(10, count, true);
+      e.setUint32(12, size, true); e.setUint32(16, off, true);
+      return new Blob([...parts, ...dir, e.buffer], { type:"application/zip" });
+    }
+  };
+}
+let zipBusy = "";                /* notebook being zipped; survives the list being redrawn */
+function zipLabel(text){ const b = document.querySelector(".nbacts button[data-zipping]"); if(b) b.textContent = text; }
+async function downloadNotebook(nb, paths){
+  if(zipBusy){ toast("Already preparing a download."); return; }
+  zipBusy = nb; renderInventory();
+  try {
+    const root = (repoCfg.folder || "").replace(/^\/+|\/+$/g, "");
+    const files = (await ghTree()).filter(f => paths.some(p => f.path.startsWith(p + "/")) && !f.path.includes("/_to_delete/"));
+    if(!files.length) throw new Error("no files found in this folder");
+    const total = files.reduce((t, f) => t + (f.size || 0), 0), mb = n => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+    if(total > 3.9e9) throw new Error("this folder is too large for one zip");
+    const zip = zipBuilder(); let next = 0, got = 0, err = null;
+    const worker = async () => {
+      while(next < files.length && !err){
+        const f = files[next++];
+        try {
+          const b = new Uint8Array(await (await gh("/git/blobs/" + f.sha, { raw:true })).arrayBuffer());
+          if(f.size != null && b.length !== f.size) throw new Error("incomplete download");
+          zip.add(root ? f.path.slice(root.length + 1) : f.path, b);
+          got += b.length; zipLabel("Downloading " + mb(got) + " of " + mb(total) + " MB");
+        } catch(x){ err = new Error(f.path.split("/").pop() + ": " + x.message); }
+      }
+    };
+    await Promise.all([1,2,3,4].map(worker));
+    if(err) throw err;                             /* never hand over a zip with files missing */
+    const a = document.createElement("a"), u = URL.createObjectURL(zip.blob());
+    a.href = u; a.download = paths[0].split("/").pop() + ".zip";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+    toast(files.length + " files saved as a zip.");
+  } catch(x){ toast("Download failed. " + x.message); }
+  finally { zipBusy = ""; renderInventory(); }
+}
+function folderActions(nb, paths){
+  const box = document.createElement("span"); box.className = "nbacts";
+  box.onclick = box.onkeydown = ev => ev.stopPropagation();   /* the header itself folds the group */
+  const btn = (text, title, fn) => { const b = document.createElement("button"); b.type = "button";
+    b.textContent = text; b.title = title; b.onclick = fn; box.appendChild(b); return b; };
+  btn("Copy folder link", "Copy the GitHub address of this notebook's folder", () => DL.copy(paths.map(folderUrl).join("\n")));
+  for(const p of paths){
+    const a = document.createElement("a"); a.href = folderUrl(p); a.target = "_blank"; a.rel = "noopener";
+    a.textContent = "Open folder \u2197"; a.title = p; box.appendChild(a);
+  }
+  const z = btn("Download files", "Download every file in this folder as one zip, to add as sources in NotebookLM or CoPilot", () => downloadNotebook(nb, paths));
+  if(zipBusy) z.disabled = true;
+  if(zipBusy === nb){ z.dataset.zipping = "1"; z.textContent = "Downloading\u2026"; }
+  return box;
+}
 function repoReady(){ return !!(repoCfg.owner && repoCfg.repo); }
 
 /* ---------- GitHub ----------
@@ -3071,7 +3162,7 @@ function renderInventory(){
   markTwins();
   const lib = shown();
   for(const e of library) if(!e.summary) e.summary = summarise(e);
-  const nbDates = notebookDates();
+  const nbDates = notebookDates(), nbFolders = repoReady() ? notebookFolders() : new Map();
   const rows = sortEntries(visibleEntries(), nbDates);
 
   const notebooks = new Set(lib.map(e=>e.notebook));
@@ -3146,6 +3237,7 @@ function renderInventory(){
       const head = document.createElement("div"); head.className = "nbhead"; head.tabIndex = 0;
       head.innerHTML = `<span class="chev">▼</span><span class="nbtitle">${escapeHtml(nb)}</span><span class="nbcount">${list.length} item${list.length===1?"":"s"}</span>` +
         (nbDates.has(nb) ? `<span class="nbadded" title="When this notebook first reached the repository">Added ${escapeHtml(new Date(nbDates.get(nb)).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}))}</span>` : "");
+      if((nbFolders.get(nb) || []).length) head.appendChild(folderActions(nb, nbFolders.get(nb)));
       if(list.some(e=>e.origin!=="builtin")){ const nd=document.createElement("button"); nd.className="nbdel"; nd.textContent="Delete all"; nd.onclick=ev=>{ev.stopPropagation();deleteDialog(list);}; head.appendChild(nd); }
       const toggle=()=>{ closedGroups.has(nb)?closedGroups.delete(nb):closedGroups.add(nb); sec.classList.toggle("closed"); };
       head.onclick=toggle; head.onkeydown=ev=>{ if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); toggle(); } };

@@ -46,6 +46,15 @@ const KAW = (() => {
     return out;
   }
 
+  // The rules for one classification. "byClassification" may change a protocol, or an exhibit's columns, claim or guidance.
+  function cfgFor(cfg, cls) {
+    const o = (cfg.byClassification || {})[cls];
+    if (!o) return cfg;
+    const out = { ...cfg, protocols: cfg.protocols.map(p => ({ ...p, ...((o.protocols || {})[p.id] || {}) })) };
+    for (const k of ["exhibitColumns", "exhibitNeeds", "exhibitClaims"]) out[k] = { ...(cfg[k] || {}), ...(o[k] || {}) };
+    return out;
+  }
+
   // Follow the gates from the first one. Returns where the answers lead.
   function route(cfg, answers) {
     let g = cfg.gates[0], path = [];
@@ -66,6 +75,7 @@ const KAW = (() => {
     if (!base && !made) fail("Unknown proposal.");
     const w = { ...(base ? base.wording : made.wording) };
     for (const e of ev) if (e.act === "revise") Object.assign(w, e.changes);
+    cfg = cfgFor(cfg, w.classification);
     const h = hash(w);
     const agreed = !!(base && base.agreed && hash(base.wording) === h) || ev.some(e => e.act === "agree" && e.hash === h);
     const appeals = ev.filter(e => e.act === "appeal").map(a => ({ ...a, ruling: ev.find(e => e.act === "rule" && e.target === a.n) || null }));
@@ -282,7 +292,7 @@ const KAW = (() => {
       }
       case "finding": {
         if (!CODES.includes(a.code)) fail("Choose a finding.");
-        const open = unranked(cfg, s, cfg.protocols.find(p => p.id === tgt).uses || [], r => r.by.role === role);
+        const open = unranked(cfg, s, cfgFor(cfg, s.wording.classification).protocols.find(p => p.id === tgt).uses || [], r => r.by.role === role);
         if (open.length) fail("Rank every piece of evidence in " + open.join(" and ") + " first.");
         if ("PF".includes(a.code) && !ev.length) fail("This finding needs evidence. With no evidence, record it as insufficient.");
         return go({ target: tgt, code: a.code, text: text(true), evidence: ev, hash: H });
@@ -423,7 +433,7 @@ const KAW = (() => {
       }
     };
   }
-  return { FIELDS, TEXT, route, derive, view, act, bases, hash, slug, fileOf, newCode, digest, service, github };
+  return { FIELDS, TEXT, cfgFor, route, derive, view, act, bases, hash, slug, fileOf, newCode, digest, service, github };
 })();
 /* ENGINE-END */
 if (typeof module !== "undefined") module.exports = KAW;

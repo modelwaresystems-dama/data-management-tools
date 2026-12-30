@@ -21,7 +21,7 @@ const KAW = (() => {
   // Evidence the master design file already holds. It is a draft, so it never makes an exhibit complete.
   function onFile(master, k) {
     const name = id => (master.knowledgeAreas.find(x => x.id === id) || { label: id }).label, f = { EX1: [], EX2: [], EX5: [] };
-    const put = (ex, label, text, source) => { if (text) f[ex].push({ label, text, source: source || "" }); };
+    const put = (ex, label, text, source) => { if (text) (f[ex] = f[ex] || []).push({ label, text, source: source || "" }); };
     put("EX1", "Definition", k.definition, k.definitionSource);
     put("EX1", "Professional concern", k.professionalConcern, k.concernSource);
     put("EX1", "Activities", (k.candidateActivities || []).join(", "), k.concernSource);
@@ -29,6 +29,7 @@ const KAW = (() => {
     for (const s of master.scopeBoundaries || []) if (s.claimedBy.includes(k.id)) put("EX2", s.subject, "Owner: " + name(s.owner) + ". " + s.ruling, s.status);
     for (const r of master.relations || []) if (r.subject === k.id || r.object === k.id)
       put("EX5", name(r.subject) + " " + r.predicate.split(":").pop().replace(/[A-Z]/g, c => " " + c.toLowerCase()) + " " + name(r.object), (r.carries ? "Carries: " + r.carries + ". " : "") + (r.sourcePassage || "No source passage recorded."), r.source);
+    for (const [ex, list] of Object.entries(k.evidenceOnFile || {})) for (const e of list) put(ex, e.label, e.text, e.source);
     return f;
   }
 

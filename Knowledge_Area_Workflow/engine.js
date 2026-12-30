@@ -13,13 +13,24 @@ const KAW = (() => {
     return s;
   };
   // A short fingerprint of the wording, so a finding can be tied to the wording it was made on.
-  const hash = w => {
-    let h = 0x811c9dc5;
-    for (const c of JSON.stringify(FIELDS.map(f => w[f] || ""))) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
-    return h.toString(16).padStart(8, "0");
-  };
+  const hash = w => h32(JSON.stringify(FIELDS.map(f => w[f] || "")));
+  const h32 = s => { let h = 0x811c9dc5; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, "0"); };
   const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   const fileOf = id => slug(id) + ".json";
+
+  // Evidence the master design file already holds. It is a draft, so it never makes an exhibit complete.
+  function onFile(master, k) {
+    const name = id => (master.knowledgeAreas.find(x => x.id === id) || { label: id }).label, f = { EX1: [], EX2: [], EX5: [] };
+    const put = (ex, label, text, source) => { if (text) f[ex].push({ label, text, source: source || "" }); };
+    put("EX1", "Definition", k.definition, k.definitionSource);
+    put("EX1", "Professional concern", k.professionalConcern, k.concernSource);
+    put("EX1", "Activities", (k.candidateActivities || []).join(", "), k.concernSource);
+    if (k.nearestCompetingArea) put("EX2", "Boundary with " + name(k.nearestCompetingArea), k.boundary, k.concernSource);
+    for (const s of master.scopeBoundaries || []) if (s.claimedBy.includes(k.id)) put("EX2", s.subject, "Owner: " + name(s.owner) + ". " + s.ruling, s.status);
+    for (const r of master.relations || []) if (r.subject === k.id || r.object === k.id)
+      put("EX5", name(r.subject) + " " + r.predicate.split(":").pop().replace(/[A-Z]/g, c => " " + c.toLowerCase()) + " " + name(r.object), (r.carries ? "Carries: " + r.carries + ". " : "") + (r.sourcePassage || "No source passage recorded."), r.source);
+    return f;
+  }
 
   // The proposals held in the master design file.
   function bases(master) {
@@ -27,7 +38,7 @@ const KAW = (() => {
     const add = (o, p, extra) => {
       const w = { label: o.label, classification: p.classification, introducedBy: extra || "" };
       for (const f of TEXT) w[f] = p[f] || "";
-      out.push({ id: o.id, wording: w, agreed: !!p.proposerAgreed, proposer: p.proposedBy || "" });
+      out.push({ id: o.id, wording: w, agreed: !!p.proposerAgreed, proposer: p.proposedBy || "", onFile: onFile(master, o) });
     };
     for (const k of master.knowledgeAreas) if (k.proposal && k.proposal.stage !== "Suggested") add(k, k.proposal);
     for (const c of master.otherConcepts) if (c.proposal && c.proposal.stage !== "Suggested") add(c, c.proposal, c.introducedBy);
@@ -60,12 +71,28 @@ const KAW = (() => {
     const appealOf = f => appeals.find(a => a.finding === f.n);
 
     const defs = cfg.protocols.filter(p => p.appliesTo.includes(w.classification));
+    const uses = p => p.uses || [], exIds = [...new Set([...(cfg.exhibitBase || []), ...defs.flatMap(uses)])].sort();
+    // Every exhibit is a list of pieces: what the master file holds, then each row or note the proposer added. Each piece is ranked by the roles that check the exhibit.
+    const ranked = ev.filter(e => e.act === "rank");
+    const exhibits = exIds.map(x => {
+      const file = (base && base.onFile && base.onFile[x]) || [], by = defs.filter(p => uses(p).includes(x)), key = new Map();
+      const entries = ev.filter(e => e.act === "evidence" && e.target === x).map(e => ({ ...e, withdrawn: ev.find(w => w.act === "withdraw" && w.target === x && w.entry === e.n) || null })), live = entries.filter(e => !e.withdrawn), last = live[live.length - 1];
+      const piece = (k, o) => { const q = { key: k, ...o, ranks: [] }; key.set(k, q); return q; };
+      const onFile = file.map(f => piece("f" + h32(f.label + f.text), f));
+      const added = entries.map(e => ({ n: e.n, at: e.at, by: e.by, text: e.text, complete: e.complete, hash: e.hash, file: e.file || null, withdrawn: e.withdrawn,
+        tables: e.withdrawn ? [] : (e.tables || []).map((t, i) => ({ name: t.name, columns: t.columns, rows: t.rows.map((cells, r) => piece([e.n, i, r].join("."), { cells })) })),
+        piece: e.withdrawn || (e.tables || []).length ? null : piece(String(e.n), {}) }));
+      for (const e of ranked) if (e.target === x) for (const k in e.ranks) if (key.has(k)) { const q = key.get(k); q.ranks = [...q.ranks.filter(r => r.by.id !== e.by.id || r.by.role !== e.by.role), { rank: e.ranks[k], by: e.by }]; }
+      return { id: x, onFile, added, count: key.size, checkedBy: by.map(p => p.id), rankedBy: by.length ? [...new Set(by.map(p => p.role))] : [cfg.steps.review],
+        status: last ? (last.complete ? "supplied" : "partial") : file.length ? "partial" : "missing" };
+    });
     const protocols = defs.map(p => {
       const history = ev.filter(e => e.target === p.id && ["finding", "respond", "confirm"].includes(e.act));
       const last = history.filter(e => e.act === "finding").pop();
       const x = { id: p.id, phase: p.phase, history, last: last || null, status: "waiting" };
       if (!last) return x;
       const sure = history.filter(e => e.act === "confirm" && e.n > last.n).pop();
+      x.newEvidence = exhibits.some(y => uses(p).includes(y.id) && y.added.some(e => e.n > (sure || last).n));
       const answered = history.some(e => e.act === "respond" && e.n > last.n);
       const before = history.some(e => e.act === "respond" && e.n < last.n);
       const ap = appealOf(last);
@@ -115,7 +142,8 @@ const KAW = (() => {
       if (closed && !pendingP.length && (!current || current.code === "I")) add("decide", null, [mainRole.decision]);
     }
     const can = [];
-    if (!approved) can.push({ act: "revise", roles: [mainRole.proposal] });
+    if (!approved) can.push({ act: "revise", roles: [mainRole.proposal] }, ...exhibits.flatMap(x => [{ act: "evidence", target: x.id, roles: [mainRole.proposal] }, ...(x.added.some(e => !e.withdrawn) ? [{ act: "withdraw", target: x.id, roles: [mainRole.proposal] }] : []),
+      ...((cfg.evidenceRanks || []).length && agreed && x.count ? [{ act: "rank", target: x.id, roles: x.rankedBy }] : [])]));
     if (A) {
       const who = A.who === "proposer" ? [mainRole.proposal] : cfg.roles.map(r => r.id);
       if (A.decider !== "decisionOnly" && !closed)
@@ -131,7 +159,7 @@ const KAW = (() => {
 
     const step = approved ? "approved" : !agreed ? "proposal" : !tested ? "protocols" : !closed ? "review" : current && current.code !== "I" ? "ended" : "decision";
     const stage = approved ? cfg.stages[2] : closed ? cfg.stages[1] : cfg.stages[0];
-    return { id: base ? base.id : rec.id, isNew: !base, wording: w, hash: h, agreed, stage, step, phases, protocols, views, closes, closed, tested, decisions,
+    return { id: base ? base.id : rec.id, isNew: !base, wording: w, hash: h, agreed, stage, step, phases, exhibits, protocols, views, closes, closed, tested, decisions,
       decision: current, reopened, approved, appeals, todo, can, overlaps, parts, gates: made ? made.gates : null, events: ev, lastAt: ev.length ? ev[ev.length - 1].at : null };
   }
 
@@ -140,9 +168,11 @@ const KAW = (() => {
     const s = derive(cfg, base, rec), roles = (me && me.roles) || [];
     const mineOnly = roles.includes(cfg.steps.review) && !s.views.some(v => v.by.id === me.id) && !s.closed;
     delete s.parts;
+    const slim = e => e && e.tables ? { ...e, tables: e.tables.map(t => ({ name: t.name, count: t.rows.length })) } : e;
+    s.events = s.events.map(slim);
     const own = e => e.by.id === me.id;
     if (mineOnly) {
-      const cover = e => (own(e) || !["finding", "respond", "confirm", "view", "close", "appeal", "rule", "decide"].includes(e.act)) ? e :
+      const cover = e => (own(e) || !["finding", "respond", "confirm", "view", "close", "appeal", "rule", "decide", "rank"].includes(e.act)) ? e :
         { n: e.n, at: e.at, act: e.act, target: e.target, by: e.by, hidden: true };
       s.events = s.events.map(cover);
       s.views = s.views.map(cover); s.closes = s.closes.map(cover); s.decisions = s.decisions.map(cover);
@@ -153,6 +183,7 @@ const KAW = (() => {
         p.history = p.history.map(cover); p.last = p.last && cover(p.last);
         if (hide) p.status = ["waiting", "recheck", "returned", "outdated"].includes(p.status) ? "underway" : "recorded";
       }
+      for (const x of s.exhibits) for (const q of piecesOf(x)) q.ranks = q.ranks.filter(own);
       s.blind = true;
       // An offer to appeal or answer would itself reveal the code.
       s.can = s.can.filter(c => c.act !== "appeal");
@@ -163,6 +194,25 @@ const KAW = (() => {
     s.can = s.can.map(t => ({ ...t, mine: mine(t) }));
     return s;
   }
+
+  const piecesOf = x => [...x.onFile, ...x.added.flatMap(e => e.piece ? [e.piece] : e.tables.flatMap(t => t.rows))];
+  // The contents of an exhibit, typed in or read from a workbook, as plain text cells.
+  const ROWS = 300, CELL = 2000;
+  const tables = list => {
+    let left = ROWS, size = 0;
+    const out = (Array.isArray(list) ? list : []).slice(0, 20).map(t => {
+      const columns = (Array.isArray(t.columns) ? t.columns : []).slice(0, 20).map(c => String(c === null || c === undefined ? "" : c).slice(0, 120));
+      const rows = (Array.isArray(t.rows) ? t.rows : []).map(r => columns.map((_, i) => String(Array.isArray(r) && r[i] !== null && r[i] !== undefined ? r[i] : "").trim())).filter(r => r.some(Boolean));
+      for (const r of rows) for (const c of r) { size += c.length; if (c.length > CELL) fail("One cell holds more than " + CELL + " characters. Shorten it, or put the detail in a file."); }
+      if ((left -= rows.length) < 0) fail("That is more than " + ROWS + " rows. Split it, or keep only the rows that support this exhibit.");
+      return { name: String(t.name || "").slice(0, 80), columns, rows };
+    }).filter(t => t.rows.length);
+    if (size > 80000) fail("That is too much text for one entry. Split it into parts.");
+    return out;
+  };
+  const FILE = /^[a-z0-9-]{1,80}\/[0-9a-f]{16}-[A-Za-z0-9._-]{1,100}$/, TYPES = /\.(xlsx|xls|csv|docx|pptx|pdf|png|jpg|jpeg|txt|md)$/i, MB = 5;
+  // Someone must rank every piece an exhibit holds before judging it.
+  const unranked = (cfg, s, ids, by) => (cfg.evidenceRanks || []).length ? s.exhibits.filter(x => ids.includes(x.id) && piecesOf(x).some(q => !q.ranks.some(by))).map(x => x.id) : [];
 
   const evidence = list => (Array.isArray(list) ? list : []).slice(0, 20).map(e => ({ ref: str(e && e.ref, "Evidence"), exhibit: str(e && e.exhibit, "Exhibit").slice(0, 20) })).filter(e => e.ref);
 
@@ -210,8 +260,29 @@ const KAW = (() => {
         const was = {}; for (const f in changes) was[f] = s.wording[f];
         return go({ changes, was, text: text(true) });
       }
+      case "evidence": {
+        if (typeof a.complete !== "boolean") fail("Say whether this completes the exhibit.");
+        const t = tables(a.tables), note = str(a.text, "What this evidence shows"), f = a.file && typeof a.file === "object" ? { name: str(a.file.name, "The file name", true).slice(0, 120), path: String(a.file.path) } : null;
+        if (f && (!FILE.test(f.path) || !f.path.startsWith(slug(id) + "/"))) fail("That file does not belong to this proposal.");
+        if (!t.length && !f && !note) fail("Add a file, type the contents or write a note.");
+        if (t.length && JSON.stringify(events).length > 600000) fail("This proposal holds as many rows as one record can. Add a file without its rows, or a note.");
+        return go({ target: tgt, text: note, tables: t, ...(f ? { file: f } : {}), complete: a.complete, hash: H });
+      }
+      case "withdraw": {
+        const e = s.exhibits.find(x => x.id === tgt).added.find(e => e.n === a.entry);
+        if (!e || e.withdrawn) fail("That entry cannot be withdrawn.");
+        return go({ target: tgt, entry: a.entry, text: text(true) });
+      }
+      case "rank": {
+        const has = new Set(piecesOf(s.exhibits.find(x => x.id === tgt)).map(q => q.key)), ranks = {};
+        for (const [k, v] of Object.entries(a.ranks || {})) { if (!has.has(k) || !cfg.evidenceRanks.includes(v)) fail("That evidence has changed. Reload and rank it again."); ranks[k] = v; }
+        if (!Object.keys(ranks).length) fail("Choose a rank first.");
+        return go({ target: tgt, ranks });
+      }
       case "finding": {
         if (!CODES.includes(a.code)) fail("Choose a finding.");
+        const open = unranked(cfg, s, cfg.protocols.find(p => p.id === tgt).uses || [], r => r.by.role === role);
+        if (open.length) fail("Rank every piece of evidence in " + open.join(" and ") + " first.");
         if ("PF".includes(a.code) && !ev.length) fail("This finding needs evidence. With no evidence, record it as insufficient.");
         return go({ target: tgt, code: a.code, text: text(true), evidence: ev, hash: H });
       }
@@ -219,6 +290,8 @@ const KAW = (() => {
       case "respond": return go({ target: tgt, text: text(true), evidence: ev, hash: H });
       case "view": {
         if (s.views.some(v => v.by.id === me.id)) fail("You have already recorded your view. It cannot be replaced.");
+        const open = unranked(cfg, s, s.exhibits.filter(x => !x.checkedBy.length).map(x => x.id), r => r.by.id === me.id);
+        if (open.length) fail("Rank every piece of evidence in " + open.join(" and ") + " first.");
         if (!CONFIDENCE.includes(a.confidence)) fail("Choose how confident you are in the evidence.");
         return go({ text: text(true), confidence: a.confidence, gaps: str(a.gaps, "What is missing", true), hash: H });
       }
@@ -294,6 +367,24 @@ const KAW = (() => {
             return { proposal: view(x.cfg, base, next, me) };
         }
         fail("Others are saving at the same time. Try again.");
+      },
+      // Keep an evidence file. Its name carries a fingerprint of its contents, so a kept file never changes.
+      async upload(id, pid, name, data) {
+        const x = await setup(), me = who(x, id);
+        if (!me.roles.includes(x.cfg.steps.proposal)) fail("Your role cannot do this.");
+        const safe = String(name || "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(-100);
+        if (!TYPES.test(safe)) fail("Use an Excel, Word, PowerPoint, PDF, CSV, image or text file.");
+        if (!data || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) fail("The file could not be read.");
+        if (data.length > MB * 1024 * 1024 * 4 / 3 + 4) fail("The file is larger than " + MB + " MB.");
+        if (!x.bases.some(b => b.id === pid) && !(await store.list(x.dir)).includes(fileOf(pid))) fail("Unknown proposal.");
+        const path = slug(pid) + "/" + (await digest(data)).slice(0, 16) + "-" + safe;
+        await store.keep(x.dir + "/files/" + path, data, `Workflow ${x.cfg.mode}: evidence file, ${slug(pid.split(":").pop())}, by ${me.name}`);
+        return { name: String(name).slice(0, 120), path };
+      },
+      async file(id, path) {
+        const x = await setup(); who(x, id);
+        if (!FILE.test(path)) fail("Unknown file.");
+        return store.raw(x.dir + "/files/" + path);
       }
     };
   }
@@ -311,6 +402,17 @@ const KAW = (() => {
     return {
       async read(p) { const f = await get(p); return f && { sha: f.sha, text: new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g, "")), c => c.charCodeAt(0))) }; },
       async list(p) { return ((await get(p)) || []).filter(f => f.type === "file").map(f => f.name); },
+      async raw(p) {
+        const r = await fetch(url(p) + `?ref=${encodeURIComponent(o.branch)}`, { headers: { ...H, Accept: "application/vnd.github.raw+json" } });
+        if (!r.ok) fail("The file could not be opened (" + r.status + ").");
+        return r;
+      },
+      // Save a new file from base64. The same file saved twice is already there, which is fine.
+      async keep(p, content, message) {
+        const r = await fetch(url(p), { method: "PUT", headers: H, body: JSON.stringify({ message, content, branch: o.branch }) });
+        if (r.status === 409) fail("Others are saving at the same time. Try again.");
+        if (!r.ok && !(r.status === 422 && await get(p))) fail("The file could not be saved (" + r.status + ").");
+      },
       async write(p, text, sha, message) {
         const b = new TextEncoder().encode(text); let s = ""; for (const c of b) s += String.fromCharCode(c);
         const r = await fetch(url(p), { method: "PUT", headers: H, body: JSON.stringify({ message, content: btoa(s), branch: o.branch, ...(sha ? { sha } : {}) }) });

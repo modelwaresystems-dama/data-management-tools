@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Knowledge Area Workflow</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.3.0">
-<meta name="updated" content="2026-12-30T15:16:00+02:00">
+<meta name="version" content="1.4.0">
+<meta name="updated" content="2026-12-30T15:28:00+02:00">
 <meta name="mw-asset" content="true">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
@@ -58,7 +58,7 @@ const h=(tag,...a)=>{const[t,...c]=tag.split("."),e=document.createElement(t);if
   e.append(...a.flat(9).filter(x=>x!==null&&x!==undefined&&x!==false&&x!==""));return e};
 const mem={get(k){try{return sessionStorage.getItem("kaw."+k)||""}catch(e){return mem[k]||""}},set(k,v){mem[k]=v;try{v?sessionStorage.setItem("kaw."+k,v):sessionStorage.removeItem("kaw."+k)}catch(e){}}};
 let S=null,open=null,filter="all",q="",people=null;const drafts={};
-const L=k=>S.cfg.labels[k]||k,roleName=r=>(S.cfg.roles.find(x=>x.id===r)||{name:r}).name,prot=i=>S.cfg.protocols.find(p=>p.id===i),when=t=>new Date(t).toLocaleString("en-ZA",{dateStyle:"medium",timeStyle:"short"});
+const L=k=>S.cfg.labels[k]||k,roleName=r=>(S.cfg.roles.find(x=>x.id===r)||{name:r}).name,rules=p=>KAW.cfgFor(S.cfg,p.wording.classification),prot=(p,i)=>rules(p).protocols.find(x=>x.id===i),when=t=>new Date(t).toLocaleString("en-ZA",{dateStyle:"medium",timeStyle:"short"});
 
 // Two ways in: a GitHub token acting as anyone on the list, or a personal access code through the worker.
 const store=()=>KAW.github({...REPO,token:mem.get("token")});
@@ -170,7 +170,7 @@ async function openFile(f,b){b.disabled=true;try{const u=URL.createObjectURL(awa
 // One tab for each exhibit. Pieces are listed strongest first, by the ranks their checkers gave.
 function evidenceSection(p,forms){
   const xs=p.exhibits||[];if(!xs.length)return null;
-  const info=S.cfg.exhibitNeeds||{},ranks=S.cfg.evidenceRanks||[],n=s=>xs.filter(x=>x.status===s).length,box=h("div");
+  const info=rules(p).exhibitNeeds||{},claims=rules(p).exhibitClaims||{},ranks=S.cfg.evidenceRanks||[],n=s=>xs.filter(x=>x.status===s).length,box=h("div");
   const pos=q=>q.ranks.length?q.ranks.reduce((a,r)=>a+ranks.indexOf(r.rank),0)/q.ranks.length:99,sorted=l=>[...l].sort((a,b)=>pos(a)-pos(b));
   const show=(id,focus)=>{tabs[p.id]=id;const x=xs.find(y=>y.id===id)||xs[0],may=p.can.some(t=>t.act==="rank"&&t.target===x.id&&t.mine),key=p.id+"|rank|"+x.id,d=drafts[key]||{},all=[];
     const mineRank=q=>(q.ranks.find(r=>r.by.id===S.me.id)||{}).rank||"";
@@ -186,7 +186,7 @@ function evidenceSection(p,forms){
     const saver=()=>{const all1=h("select",{ariaLabel:"Rank for the unranked pieces",onchange(){if(all1.value)for(const[,s]of all)if(!s.value){s.value=all1.value;s.onchange()}all1.value=""}},h("option",{value:""},"Set all unranked to"),ranks.map(r=>h("option",{value:r},r)));
       return form(key+"-save","",[],"Save ranks",()=>({proposal:p.id,act:"rank",target:x.id,ranks:Object.fromEntries(all.filter(([q,s])=>s.value&&s.value!==mineRank(q)).map(([q,s])=>[q.key,s.value]))}),[h("p","You check this exhibit. Rank every piece before you record your "+(x.checkedBy.length?"finding.":"view.")),h("p",all1)],()=>delete drafts[key])};
     box.replaceChildren(h("div.tabs",{role:"tablist",ariaLabel:"Exhibits",onkeydown(e){const m={ArrowRight:1,ArrowLeft:-1}[e.key];if(m)show(xs[(xs.indexOf(x)+m+xs.length)%xs.length].id,1)}},xs.map(y=>h("button",{role:"tab",id:"tab-"+y.id,"aria-controls":"ex",ariaSelected:String(y===x),tabIndex:y===x?0:-1,onclick(){show(y.id,1)}},h("b",y.id),h("span"+(y.status==="missing"?".you":""),EXS[y.status])))),
-      h("div.pane",{role:"tabpanel",id:"ex","aria-labelledby":"tab-"+x.id},h("h3",S.cfg.exhibits[x.id]),info[x.id]&&h("p","Must show: "+info[x.id]),h("p.soft.small",(x.checkedBy.length?"Checked in: "+x.checkedBy.map(i=>i+" "+prot(i).name).join(", ")+". ":"")+(ranks.length?"Ranked by: "+x.rankedBy.map(roleName).join(", ")+".":"")),
+      h("div.pane",{role:"tabpanel",id:"ex","aria-labelledby":"tab-"+x.id},h("h3",S.cfg.exhibits[x.id]),claims[x.id]&&h("p",h("b","Claim it must support: "),claims[x.id]),info[x.id]&&h("p","Must show: "+info[x.id]),h("p.soft.small",(x.checkedBy.length?"Checked in: "+x.checkedBy.map(i=>i+" "+prot(p,i).name).join(", ")+". ":"")+(ranks.length?"Ranked by: "+x.rankedBy.map(roleName).join(", ")+".":"")),
         ranks.length>0&&x.count>0&&h("p.small","Ranked by strength, strongest first."),base.length>0&&h("ol.pieces",base),added,!x.count&&h("p.box","Nothing is on file for this exhibit."),may&&saver(),forms(["evidence",x.id])));
     if(focus)$("#tab-"+x.id,box).focus()};
   show(tabs[p.id]||xs[0].id);
@@ -207,7 +207,7 @@ async function readFile(f){
   return{name:f.name,data,tables,total};
 }
 function evidenceForm(p,t,key,base){
-  const d=drafts[key]=drafts[key]||{},cols=(S.cfg.exhibitColumns||{})[t.target]||["Item","Statement","Source"],wrap=h("details",{open:!!d.how});
+  const d=drafts[key]=drafts[key]||{},cols=(rules(p).exhibitColumns||{})[t.target]||["Item","Statement","Source"],wrap=h("details",{open:!!d.how});
   const paint=()=>{
     const grid=()=>{const rows=d.rows=d.rows||[cols.map(()=>"")],g=h("div"),fill=()=>g.replaceChildren(...rows.map((r,i)=>h("div.box",h("div.cells",cols.map((c,k)=>{const a=h("textarea",{rows:2,oninput(){r[k]=a.value},value:r[k]});return h("label",c,a)})),rows.length>1&&h("button",{type:"button",onclick(){rows.splice(i,1);fill()}},"Remove row"))));fill();
       return h("div",h("p.soft","One row for each piece of evidence."),g,h("button",{type:"button",onclick(){rows.push(cols.map(()=>""));fill();g.lastChild.querySelector("textarea").focus()}},"Add a row"))};
@@ -229,8 +229,8 @@ function drawOne(p){
     h("div",p.overlaps.length>0&&h("div.box",h("b","One person holds several roles here"),p.overlaps.map(o=>h("p.text",`${o.person}: ${o.roles.map(roleName).join(", ")}. ${o.reasons.length?"Reason given: "+o.reasons.join("; "):""}`)))),
     h("section",h("h3","Proposal"),forms(["agree"]),h("dl",KAW.FIELDS.filter(f=>!["label","classification"].includes(f)&&p.wording[f]).map(f=>[h("dt",L(f)),h("dd.text",f==="introducedBy"?intro(p.wording[f]):p.wording[f])])),forms(["revise"])),
     evidenceSection(p,forms),
-    h("section",h("h3",L("protocols")),!p.agreed&&h("p.soft","Opens when the justification is agreed."),p.protocols.map(x=>{const d=prot(x.id);return h("div.box",h("div.row",h("b",`${d.id} ${d.name}`),h("span.tag"+(["returned","disputed","outdated"].includes(x.status)?".hot":""),!x.open&&x.status==="waiting"?"Not open yet":STATUS[x.status])),h("p",d.task+". ",h("span.soft",roleName(d.role))),
-      (d.uses||[]).length>0&&exhibit(p,d.uses[0])&&h("p","Evidence to check: ",d.uses.map((i,k)=>[k>0&&", ",h("a",{href:"#evidence",onclick(e){e.preventDefault();$("#evidence").show(i)}},i+" "+S.cfg.exhibits[i])," ("+EXS[exhibit(p,i).status].toLowerCase()+")"])),x.newEvidence&&h("p.err","Evidence was added after this finding."),
+    h("section",h("h3",L("protocols")),!p.agreed&&h("p.soft","Opens when the justification is agreed."),p.protocols.map(x=>{const d=prot(p,x.id),claims=(d.uses||[]).filter(i=>(rules(p).exhibitClaims||{})[i]);return h("div.box",h("div.row",h("b",`${d.id} ${d.name}`),h("span.tag"+(["returned","disputed","outdated"].includes(x.status)?".hot":""),!x.open&&x.status==="waiting"?"Not open yet":STATUS[x.status])),h("p",d.task+". ",h("span.soft",roleName(d.role))),
+      (d.uses||[]).length>0&&exhibit(p,d.uses[0])&&h("p","Evidence to check: ",d.uses.map((i,k)=>[k>0&&", ",h("a",{href:"#evidence",onclick(e){e.preventDefault();$("#evidence").show(i)}},i+" "+S.cfg.exhibits[i])," ("+EXS[exhibit(p,i).status].toLowerCase()+")"])),claims.length>0&&h("div",claims.map(i=>h("p",h("b","Claim to test in "+i+": "),rules(p).exhibitClaims[i])),S.cfg.passNote&&h("p.soft.small",S.cfg.passNote)),x.newEvidence&&h("p.err","Evidence was added after this finding."),
       x.history.map(entry),appeals(x.id),forms(["finding",x.id],["respond",x.id],["appeal",x.id]))})),
     h("section",h("h3",L("review")),p.step==="review"&&wait(["view","close"])&&h("p.soft","Waiting for: "+wait(["view","close"])),!p.tested&&!p.views.length&&h("p.soft","Opens when every finding is recorded."),p.views.map(entry),forms(["view"],["close"]),p.closes.map(entry)),
     h("section",h("h3",L("decision")),p.step==="decision"&&wait(["decide"])&&h("p.soft","Waiting for: "+wait(["decide"])),!p.closed&&!p.decisions.length&&h("p.soft","Opens when the review is finished."),p.decisions.map(entry),p.reopened&&h("p","An appeal succeeded, so this needs a new decision."),appeals("decision"),forms(["decide"],["appeal","decision"])),

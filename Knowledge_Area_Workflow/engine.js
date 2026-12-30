@@ -248,6 +248,15 @@ const KAW = (() => {
     if (miss.length) { const e = new Error("The proposal is incomplete."); e.missing = miss; throw e; }
   }
 
+  // Access codes. Only a fingerprint is stored, so the list never shows a code that works.
+  const CODE = /^ka(-[a-z2-9]{5}){5}$/;
+  const newCode = () => {
+    const abc = "abcdefghjkmnpqrstuvwxyz23456789"; let s = "";
+    while (s.length < 25) for (const b of crypto.getRandomValues(new Uint8Array(40))) if (b < 248 && s.length < 25) s += abc[b % 31];
+    return "ka-" + s.match(/.{5}/g).join("-");
+  };
+  const digest = async c => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(c)))].map(b => b.toString(16).padStart(2, "0")).join("");
+
   // Reads and writes through a small store: read(path) -> {text, sha} or null, list(dir) -> names, write(path, text, sha, message) -> true, or false when the file has moved on.
   function service(store, root) {
     const j = async (p, needed) => { const f = await store.read(p); if (!f) { if (needed) fail("A data file is missing."); return null; } return { data: JSON.parse(f.text), sha: f.sha }; };
@@ -259,6 +268,12 @@ const KAW = (() => {
     const who = (x, id) => x.people.find(p => p.id === id) || fail("That person is not on the list.");
     const pub = m => ({ id: m.id, name: m.name, roles: m.roles });
     return {
+      // Who holds this code, or null.
+      async holder(code) {
+        if (!CODE.test(code)) return null;
+        const h = await digest(code), p = (await j(root + "/workflow_app/people.json", 1)).data.people.find(p => p.codeHash === h);
+        return p ? p.id : null;
+      },
       async state(id) {
         const x = await setup(), me = who(x, id), names = (await store.list(x.dir)).filter(n => n.endsWith(".json"));
         const recs = await Promise.all(names.map(async n => (await j(x.dir + "/" + n)).data)), byId = new Map(recs.map(r => [r.id, r]));
@@ -305,7 +320,7 @@ const KAW = (() => {
       }
     };
   }
-  return { FIELDS, TEXT, route, derive, view, act, bases, hash, slug, fileOf, service, github };
+  return { FIELDS, TEXT, route, derive, view, act, bases, hash, slug, fileOf, newCode, digest, service, github };
 })();
 /* ENGINE-END */
 if (typeof module !== "undefined") module.exports = KAW;

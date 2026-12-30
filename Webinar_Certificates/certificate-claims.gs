@@ -1,7 +1,10 @@
 /**
  * DAMA South Africa: webinar attendance certificates (claim, match, email)
  *
- * Version 1.0.0 · 2026-12-20 13:30 SAST
+ * Version 1.1.0 · 2026-12-30 12:15 SAST
+ *   1.1.0: GitHub calls retry brief connection failures (3 retries, 2-15 s apart); a failure
+ *          email goes out only when 3 runs in a row fail (about 45 minutes), or at once for an
+ *          error retrying can't fix (token rejected, file missing). One email when it recovers.
  * Decisions (register "Webinar CPD certificates: decisions", 20 Dec 2026):
  *   1A certificate of attendance with hours + "evidence of CPD" line, no accredited points
  *   2B claimable for 2026 webinars and every webinar from now on
@@ -25,7 +28,9 @@
  *     issued in the Member Register (or a "could not confirm" note for one you rejected).
  * Emails never leave Google. If a run fails, it emails you the error.
  */
-var CERT_VERSION = '1.0.0';
+var CERT_VERSION = '1.1.0';
+var CERT_RETRY_WAITS_MS = [2000, 5000, 15000];   // 1.1.0: waits between attempts of one GitHub call
+var CERT_FAILS_BEFORE_EMAIL = 3;                // 1.1.0: consecutive failed runs before a connection failure is emailed
 var CERT_SHEET_ID = '1i59IEHlB3ynS03Cs0dXU1SrpifNrdg1pVuceTPLdYc0';   // DAMA SA email list (Responses)
 var CERT_TAB = 'Certificate claims', CERT_LOG_TAB = 'Certificate log';
 var CERT_REPO = 'modelwaresystems-dama/modelware_app_storage', CERT_BRANCH = 'main';
@@ -167,6 +172,42 @@ function certCheck_(claim, att, codes, webinar) {
   return out;
 }
 
+/** 1.1.0: true for failures that a later attempt can fix (network blips, GitHub 429/5xx) */
+function certIsTransient_(msg) {
+  return /Address unavailable|DNS error|timed out|timeout|Service (temporarily )?unavailable|Bad Gateway|unexpected error|Exception: Request failed|GitHub (429|5\d\d)\b/i.test(String(msg || ''));
+}
+/**
+ * 1.1.0: calls fn(); on a transient failure (thrown error, or a result with a 429/5xx code) waits
+ * and tries again, once per entry in waits. sleep(ms) is injected so node tests run instantly.
+ */
+function certRetry_(fn, waits, sleep) {
+  for (var i = 0; ; i++) {
+    var res, err = null;
+    try { res = fn(); } catch (e) { err = e; }
+    var code = !err && res && typeof res.getResponseCode === 'function' ? res.getResponseCode() : 0;
+    var retryable = err ? certIsTransient_(err.message || err) : (code === 429 || code >= 500);
+    if (!retryable || i >= waits.length) { if (err) throw err; return res; }
+    sleep(waits[i]);
+  }
+}
+/**
+ * 1.1.0: what to do after a run. state = {fails, since, mailedAt}; returns the new state and
+ * whether to send a failure email or a recovered email.
+ */
+function certAfterRun_(state, ok, errMsg, now) {
+  var st = { fails: state.fails || 0, since: state.since || 0, mailedAt: state.mailedAt || 0 };
+  if (ok) {
+    var recovered = st.mailedAt > 0;
+    return { state: { fails: 0, since: 0, mailedAt: 0 }, sendFailure: false, sendRecovered: recovered };
+  }
+  st.fails += 1; if (!st.since) st.since = now;
+  var due = certIsTransient_(errMsg) ? st.fails >= CERT_FAILS_BEFORE_EMAIL : true;
+  var throttled = st.mailedAt && now - st.mailedAt < 6 * 3600 * 1000;   // at most one failure email per 6 hours
+  var send = due && !throttled;
+  if (send) st.mailedAt = now;
+  return { state: st, sendFailure: send, sendRecovered: false };
+}
+
 /** random certificate ID like DSA-7K3M-Q9TX-2BFW (alphabet without 0 O 1 I L) */
 function certNewId_(rand) {
   var A = '23456789ABCDEFGHJKMNPQRSTUVWXYZ', s = '';
@@ -264,17 +305,26 @@ function certOnSubmit(e) {
 function certTick() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(120000)) { Logger.log('Another run is busy; skipped.'); return; }
+  var P = certProps_(), ok = true, msg = '', stack = '';
   try { certRun_(); }
-  catch (err) {
-    Logger.log('FAILED: ' + err.stack);
-    var P = certProps_(), last = +P.getProperty('CERT_LAST_ERROR_MAIL') || 0;
-    if (Date.now() - last > 6 * 3600 * 1000) {          // at most one error email per 6 hours
-      P.setProperty('CERT_LAST_ERROR_MAIL', String(Date.now()));
-      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'DAMA certificate claims failed',
-        'The certificate script (v' + CERT_VERSION + ') failed:\n\n' + err.stack +
-        '\n\nClaims are kept in the sheet and nothing is lost. Run certTick from the Apps Script editor once it is fixed.');
-    }
-  } finally { lock.releaseLock(); }
+  catch (err) { ok = false; msg = String(err.message || err); stack = err.stack || msg; Logger.log('FAILED: ' + stack); }
+  finally { lock.releaseLock(); }
+  var prev = { fails: +P.getProperty('CERT_FAILS') || 0, since: +P.getProperty('CERT_FAIL_SINCE') || 0,
+    mailedAt: +P.getProperty('CERT_LAST_ERROR_MAIL') || 0 };
+  var r = certAfterRun_(prev, ok, msg, Date.now());
+  P.setProperties({ CERT_FAILS: String(r.state.fails), CERT_FAIL_SINCE: String(r.state.since), CERT_LAST_ERROR_MAIL: String(r.state.mailedAt) });
+  var me = Session.getEffectiveUser().getEmail(), tz = Session.getScriptTimeZone();
+  if (r.sendFailure) {
+    MailApp.sendEmail(me, 'DAMA certificate claims failed',
+      'The certificate script (v' + CERT_VERSION + ') has failed ' + r.state.fails + ' run(s) in a row since ' +
+      Utilities.formatDate(new Date(r.state.since), tz, 'd MMM HH:mm') + (certIsTransient_(msg) ?
+      ', each after retrying. It keeps trying every 15 minutes.' : '. Retrying will not fix this one.') +
+      '\n\nLast error:\n' + stack +
+      '\n\nClaims are kept in the sheet and nothing is lost. You get one email when it recovers.');
+  } else if (r.sendRecovered) {
+    MailApp.sendEmail(me, 'DAMA certificate claims recovered',
+      'The certificate script (v' + CERT_VERSION + ') is running normally again. Nothing was lost.');
+  } else if (!ok) Logger.log('Failure ' + r.state.fails + ' in a row; no email yet.');
 }
 
 function certRun_() {
@@ -397,20 +447,27 @@ function certPdf_(d) {
 /* ---------- GitHub (private repo) ---------- */
 function certGhUrl_(path) { return 'https://api.github.com/repos/' + CERT_REPO + '/contents/' + path.split('/').map(encodeURIComponent).join('/'); }
 function certGhHeaders_() { return { Authorization: 'Bearer ' + certProps_().getProperty('GITHUB_TOKEN'), 'X-GitHub-Api-Version': '2022-11-28' }; }
+function certFetch_(url, opts) {   // 1.1.0: every GitHub call retries brief failures
+  return certRetry_(function () { return UrlFetchApp.fetch(url, opts); }, CERT_RETRY_WAITS_MS, function (ms) { Utilities.sleep(ms); });
+}
 function certGh_(path) {
-  var meta = UrlFetchApp.fetch(certGhUrl_(path) + '?ref=' + CERT_BRANCH, { headers: certGhHeaders_(), muteHttpExceptions: true });
+  var meta = certFetch_(certGhUrl_(path) + '?ref=' + CERT_BRANCH, { headers: certGhHeaders_(), muteHttpExceptions: true });
   if (meta.getResponseCode() === 404) return { text: '', sha: null };
   if (meta.getResponseCode() !== 200) throw new Error('GitHub ' + meta.getResponseCode() + ' reading ' + path + ': ' + meta.getContentText().slice(0, 200));
   var sha = JSON.parse(meta.getContentText()).sha, h = certGhHeaders_(); h.Accept = 'application/vnd.github.raw';
-  return { text: UrlFetchApp.fetch(certGhUrl_(path) + '?ref=' + CERT_BRANCH, { headers: h }).getContentText('UTF-8'), sha: sha };
+  h = { headers: h, muteHttpExceptions: true };
+  var raw = certFetch_(certGhUrl_(path) + '?ref=' + CERT_BRANCH, h);
+  if (raw.getResponseCode() !== 200) throw new Error('GitHub ' + raw.getResponseCode() + ' reading ' + path);
+  return { text: raw.getContentText('UTF-8'), sha: sha };
 }
 function certPutIfChanged_(path, text, msg) {
   var cur = certGh_(path); if (cur.text === text) return;
   var body = { message: msg + ' [skip ci]', branch: CERT_BRANCH, content: Utilities.base64Encode(text, Utilities.Charset.UTF_8) };
   if (cur.sha) body.sha = cur.sha;
-  var r = UrlFetchApp.fetch(certGhUrl_(path), { method: 'put', contentType: 'application/json', headers: certGhHeaders_(), payload: JSON.stringify(body), muteHttpExceptions: true });
+  var r = certFetch_(certGhUrl_(path), { method: 'put', contentType: 'application/json', headers: certGhHeaders_(), payload: JSON.stringify(body), muteHttpExceptions: true });
   if (r.getResponseCode() >= 300) throw new Error('GitHub ' + r.getResponseCode() + ' writing ' + path + ': ' + r.getContentText().slice(0, 200));
 }
 
 if (typeof module !== 'undefined') module.exports = { certNorm_: certNorm_, certKeys_: certKeys_, certCsv_: certCsv_, certCsvOut_: certCsvOut_,
-  certWebinars_: certWebinars_, certCheck_: certCheck_, certNewId_: certNewId_, certLabelDate_: certLabelDate_, certHalfHours_: certHalfHours_, certTeamsSpans_: certTeamsSpans_ };
+  certWebinars_: certWebinars_, certCheck_: certCheck_, certNewId_: certNewId_, certLabelDate_: certLabelDate_, certHalfHours_: certHalfHours_, certTeamsSpans_: certTeamsSpans_,
+  certIsTransient_: certIsTransient_, certRetry_: certRetry_, certAfterRun_: certAfterRun_ };

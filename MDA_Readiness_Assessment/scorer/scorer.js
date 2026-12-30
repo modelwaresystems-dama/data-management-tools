@@ -4,9 +4,9 @@
    template, or the 15-requirement Initial Data Pack) and scores D1-D13, M1-M10, C1-C5.
    Automated first pass: an assessor confirms every result. Modelware Systems. */
 (function(root){
-const SCORER_VERSION='1.3.5';
+const SCORER_VERSION='1.3.6';
 // Responses subfolder code -> institution name, used when a file does not name its institution.
-const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)',ZDH:'Zambia Statistics Agency (ZamStats · ZST)'};
+const ENTITY_NAMES={CDR:'Centre for Infectious Disease Research in Zambia (CIDRZ)',CIDRZ:'Centre for Infectious Disease Research in Zambia (CIDRZ)',DPC:'Data Protection Commission (DPC)',ZCA:'Zambia Centre for Accountancy Studies (ZCAS)',ZCAS:'Zambia Centre for Accountancy Studies (ZCAS)',ZRA:'Zambia Revenue Authority (ZRA)',ZST:'Zambia Statistics Agency (ZamStats · ZST)',PSPF:'Public Service Pensions Fund (PSPF)',NAPSA:'National Pension Scheme Authority (NAPSA)',ZDH:'Zambia Statistics Agency (ZamStats · ZST)'};
 function institutionFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); const code=(p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim(); return code?(ENTITY_NAMES[code.toUpperCase()]||code):''; }
 function codeFromPath(path){ const p=String(path||'').replace(/\\/g,'/'); return (p.includes('/')?p.split('/')[0]:(p.includes('__')?p.split('__')[0]:'')).trim().toUpperCase(); }
 // The Responses folder code is authoritative for known institutions, so stored names pick up name changes (e.g. ZST).

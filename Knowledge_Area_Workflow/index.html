@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Knowledge Area Workflow</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.0.1">
-<meta name="updated" content="2026-12-30T12:03:00+02:00">
+<meta name="version" content="1.1.0">
+<meta name="updated" content="2026-12-30T12:06:00+02:00">
 <meta name="mw-asset" content="true">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
@@ -81,13 +81,13 @@ function signIn(msg){
   const go=(k,i)=>e=>{e.preventDefault();if(!i.value.trim())return;mem.set("code","");mem.set("token","");mem.set(k,i.value.trim());load()};
   main.replaceChildren(h("div.card",h("h2","Sign in"),msg&&h("p.err",{role:"alert"},msg),
     h("form",{onsubmit:go("code",code)},h("label",{htmlFor:"code"},"Your access code"),code,h("p",h("button.go","Open"))),
-    h("details",{open:!!mem.get("token")},h("summary","Use a GitHub token instead"),h("form",{onsubmit:go("token",tok)},h("p.soft","For the coordinator. The token opens the private repository, so never share it. You can act as anyone on the people list."),h("label",{htmlFor:"token"},"GitHub token"),tok,h("p",h("button","Open with token")))),
+    h("details",{open:!!mem.get("token")},h("summary","Use a GitHub token instead"),h("form",{onsubmit:go("token",tok)},h("p.soft","For the coordinator. The token opens the private repository, so never share it. You can act as anyone on the list, and manage people and roles under Administration."),h("label",{htmlFor:"token"},"GitHub token"),tok,h("p",h("button","Open with token")))),
     h("p.soft.small","Codes and tokens are kept only until you close this tab.")));
 }
 function head(){
   $("#mode").textContent=S.cfg.mode==="test"?"Test copy. Nothing recorded here counts as a real finding.":"";
   const w=$("#who");w.replaceChildren();
-  if(people){const s=h("select",{id:"as",ariaLabel:"Act as",onchange(){mem.set("as",s.value);load()}},people.people.map(p=>h("option",{value:p.id},p.name)));s.value=mem.get("as");w.append(s,h("button",{onclick(){open="people";draw()}},"People"))}
+  if(people){const s=h("select",{id:"as",ariaLabel:"Act as",onchange(){mem.set("as",s.value);load()}},people.people.map(p=>h("option",{value:p.id},p.name)));s.value=mem.get("as");w.append(s,h("button",{onclick(){open="people";draw();scrollTo(0,0)}},"Administration"))}
   else w.append(h("span",S.me.name));
   w.append(h("button",{onclick:load},"Reload"),h("button",{onclick:leave},"Sign out"));
 }
@@ -177,17 +177,20 @@ function drawNew(){
     h("div.box",{role:"status"},r.classification?h("b","Your answers lead to: "+r.classification):r.stop?[h("b","This does not go forward as it stands."),h("p",r.stop)]:"Answer the gates to see where the subject belongs."));
 }
 function drawPeople(){
-  const list=people.people.map(p=>({...p,roles:[...p.roles]})),msg=h("p.err",{role:"alert"}),wrap=h("div");
+  const list=people.people.map(p=>({...p,roles:[...p.roles]})),msg=h("p.err",{role:"alert"}),wrap=h("div"),fresh=new Map();
   const paint=()=>wrap.replaceChildren(...list.map((p,i)=>{const n=h("input",{id:"n"+i,value:p.name,oninput(){p.name=n.value}}),r=h("input",{id:"r"+i,value:p.person,oninput(){p.person=r.value}});
     return h("div.box",h("div.ev",{style:"grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))"},h("div",h("label",{htmlFor:"n"+i},"Name shown"),n),h("div",h("label",{htmlFor:"r"+i},"Real person"),r)),
-      h("fieldset",h("legend","Roles"),h("div.row",S.cfg.roles.map(x=>h("label",h("input",{type:"checkbox",checked:p.roles.includes(x.id),onchange(e){p.roles=e.target.checked?[...p.roles,x.id]:p.roles.filter(y=>y!==x.id)}}),x.name)))),h("p.soft.small","ID for the access code: "+(p.id||"set when saved")))}));
+      h("fieldset",h("legend","Roles"),h("div.row",S.cfg.roles.map(x=>h("label",h("input",{type:"checkbox",checked:p.roles.includes(x.id),onchange(e){p.roles=e.target.checked?[...p.roles,x.id]:p.roles.filter(y=>y!==x.id)}}),x.name)))),h("p.soft.small",p.codeHash?"Has an access code, made "+when(p.codeAt)+".":"No access code yet."),
+      h("div.row",h("button",{async onclick(){const c=KAW.newCode();p.codeHash=await KAW.digest(c);p.codeAt=new Date().toISOString();fresh.set(p,c);paint()}},p.codeHash?"Replace the code":"Make an access code"),p.codeHash&&h("button",{onclick(){delete p.codeHash;delete p.codeAt;fresh.delete(p);paint()}},"Remove access"),h("button",{onclick(){list.splice(list.indexOf(p),1);fresh.delete(p);paint()}},"Remove person")),
+      fresh.has(p)&&h("p",h("label",{htmlFor:"c"+i},"Copy this code now. It is shown only once, and works after you save the list."),h("input",{id:"c"+i,readOnly:true,value:fresh.get(p),onclick(e){e.target.select()}})))}));
   paint();
   const save=h("button.go",{async onclick(){save.disabled=true;msg.textContent="Saving.";try{
     for(const p of list){p.name=p.name.trim();p.person=p.person.trim();if(!p.name||!p.person||!p.roles.length)throw new Error("Everyone needs a name, a real person and at least one role.");p.id=p.id||KAW.slug(p.name)}
-    if(new Set(list.map(p=>p.id)).size<list.length)throw new Error("Two people have the same ID. Change one of the names.");
+    if(!list.length)throw new Error("Keep at least one person on the list.");if(new Set(list.map(p=>p.id)).size<list.length)throw new Error("Two people have the same ID. Change one of the names.");
     const{sha,...rest}=people;if(!await store().write(ROOT+"/workflow_app/people.json",JSON.stringify({...rest,people:list},null,1)+"\n",sha,"Workflow: update the people list"))throw new Error("Someone else changed the list. Reload and try again.");
+    if(fresh.size){await loadPeople();save.disabled=false;msg.textContent="Saved. Send each person their own code and the address of this page.";return}
     open=null;load()}catch(e){save.disabled=false;msg.textContent=e.message}}},"Save the list");
-  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"People and roles"),h("p","The real person is what the overlap check compares, so give the same real name to every alias of one person."),wrap,h("div.row",h("button",{onclick(){list.push({id:"",name:"",person:"",roles:[]});paint()}},"Add a person"),save),msg);
+  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Administration: people and roles"),h("p","The real person is what the overlap check compares, so give the same real name to every alias of one person. A reviewer signs in with a personal access code. Removing someone keeps everything they recorded. Nothing changes until you save the list."),wrap,h("div.row",h("button",{onclick(){list.push({id:"",name:"",person:"",roles:[]});paint()}},"Add a person"),save),msg);
 }
 if(mem.get("token")||mem.get("code"))load();else signIn();
 }

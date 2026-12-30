@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.1"
-__updated__ = "2026-12-23 10:30 SAST"
+__version__ = "1.5.2"
+__updated__ = "2026-12-30 12:10 SAST"
 
 import argparse
 import datetime as dt
@@ -1278,6 +1278,8 @@ def read_sample_workbook(wb, path):
             if len(top) >= 40:
                 break
         h = find_header(top)
+        if h is None and top and max(sum(1 for c in r if norm(c)) for r in top) == 2:
+            h = find_header(top, min_cells=2)  # narrow two-column extract (e.g. code + name)
         head = " ".join(" ".join(norm(c) for c in r if norm(c)) for r in top[:6]).lower()
         if h is None or ws.title in doc_sheets:
             continue
@@ -1429,7 +1431,11 @@ class ColumnProfiler:
             c[v] += int(k)
 
     def finish(self):
-        return {"rows": self.rows, "columns": [self._col(i) for i in range(len(self.header))]}
+        n = len(self.header)
+        # drop trailing columns that have no header and no values (sheet width padding)
+        while n > 1 and self.header[n - 1] == f"Column {n}" and set(self.counts[n - 1]) <= {None, ""}:
+            n -= 1
+        return {"rows": self.rows, "columns": [self._col(i) for i in range(n)]}
 
     def _col(self, i):
         name = self.header[i]
@@ -1949,6 +1955,56 @@ def apply_institution_evidence(group, ev, src):
     return sorted(used)
 
 
+CLASS_FIELDS = ("data description", "data sensitivity", "data ownership", "data lifecycle")
+
+
+def is_classification_register(wb):
+    """An MDA's own data classification inventory: one sheet per department, attribute rows
+    (Data Description, Data Sensitivity, Data Ownership, ... Data Lifecycle) and one column per data type."""
+    hits = 0
+    for ws in wb.worksheets[:20]:
+        labels = {norm(c).lower() for r in ws.iter_rows(values_only=True, max_row=40, max_col=6) for c in r if norm(c)}
+        if all(f in labels for f in CLASS_FIELDS):
+            hits += 1
+    return hits >= 1
+
+
+def read_classification_register(wb):
+    """Returns the inventory as evidence (institution level). It is not a dataset submission and is not scored."""
+    units = []
+    for ws in wb.worksheets:
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        attr = {}
+        for r in rows:
+            for j, c in enumerate(r[:6]):
+                lab = norm(c)
+                if lab.lower().startswith("data ") or lab.lower() in ("potential consequences", "access controls", "access level",
+                                                                    "handling & storage", "compliance requirements", "specific requirements",
+                                                                    "lifecycle management", "training & awareness", "policies/procedures",
+                                                                    "monitoring & auditing", "risk assessment", "known threats/vulnerabilities",
+                                                                    "additional comments"):
+                    if lab.lower() in ("data/information type", ) or lab.lower().startswith("data classification"):
+                        continue
+                    vals = [norm(x) for x in r[j + 3:]]  # skip Description and Examples columns
+                    attr[lab] = vals
+                    break
+        if "Data Description" not in attr:
+            continue
+        n = max(len(v) for v in attr.values())
+        items = []
+        for k in range(n):
+            it = {f: (v[k] if k < len(v) else "") for f, v in attr.items()}
+            if it.get("Data Description"):
+                items.append(it)
+        sens = {}
+        for it in items:
+            lv = (it.get("Data Sensitivity") or "not stated").strip().title()
+            sens[lv] = sens.get(lv, 0) + 1
+        units.append({"unit": ws.title.strip(), "data_types": len(items), "sensitivity_counts": sens,
+                      "fields_answered": sorted(attr), "items": items})
+    return {"layout": "classification_register", "mda_level": {}, "datasets": [], "_classification": units}
+
+
 def score_workbook(path, include_examples=False):
     if path.lower().endswith((".sav", ".dta")):
         out = read_stat_file(path)
@@ -1964,6 +2020,8 @@ def score_workbook(path, include_examples=False):
             out = read_mda_pack(wb, include_examples)
         elif is_table_pack(wb):
             out = read_table_pack(wb)
+        elif is_classification_register(wb):
+            out = read_classification_register(wb)
         elif has_req_columns(wb):
             out = read_data_pack(wb)
         elif not big and any("register" in t for t in titles) and any("dictionary" in t or "sample" in t for t in titles):
@@ -2236,6 +2294,7 @@ ENTITY_NAMES = {
     "ZRA": "Zambia Revenue Authority (ZRA)",
     "ZST": "Zambia Statistics Agency (ZamStats · ZST)",
     "PSPF": "Public Service Pensions Fund (PSPF)",
+    "NAPSA": "National Pension Scheme Authority (NAPSA)",
     "ZDH": "Zambia Statistics Agency (ZamStats · ZST)",  # ZDHS 2024 response folder
 }
 
@@ -2315,6 +2374,14 @@ def main(argv=None):
                            "section_map": DOCX_MAP, **ev}, fh, indent=2, ensure_ascii=False)
             print(f"  + {stem}: Response Templates, {ev['filled']} of {ev['rows']} rows answered in {len(ev['sections'])} sections; "
                   f"credited to datasets in the same folder: {', '.join(res.get('credited') or []) or 'nothing (no dataset file beside it)'}")
+            continue
+        if res.get("layout") == "classification_register":  # institution evidence (M5/M7 context), not a dataset submission
+            units = res.pop("_classification")
+            with open(os.path.join(out, stem + "__CLASSIFICATION.json"), "w", encoding="utf-8") as fh:
+                json.dump({"file": res["file"], "source_path": res.get("source_path", ""), "mda_name": res.get("mda_name", ""),
+                           "read_at": res["scored_at"], "scorer_version": __version__, "units": units}, fh, indent=2, ensure_ascii=False)
+            print(f"  + {stem}: data classification inventory, {len(units)} units, "
+                  f"{sum(u['data_types'] for u in units)} data types (evidence, not scored)")
             continue
         profiles = []
         for d in res["datasets"]:

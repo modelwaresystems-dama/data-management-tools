@@ -128,3 +128,9 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 - The fix-list report carries the "Provisional" note until the Client's approval of the MFPI weights is recorded on the console's Inception tab (same browser). It also says that a gap is an acceptable answer.
 - The M5 label note adds that the level of an existing Government marking is still to be confirmed.
 - Scoring rules are unchanged.
+
+## v1.5.2 / scorer.js 1.3.6 (2026-12-30): NAPSA
+- New folder code `NAPSA` = National Pension Scheme Authority (NAPSA) in ENTITY_NAMES (.py and scorer.js).
+- An MDA's own data classification inventory (one sheet per department with rows Data Description, Data Sensitivity, Data Ownership, ... Data Lifecycle) is recognised as layout `classification_register`. It is written to `<stem>__CLASSIFICATION.json` as institution evidence and is not scored as datasets.
+- Two-column extracts (for example code and name) are now read as data tables.
+- Profiles drop trailing columns that have no header and no values.

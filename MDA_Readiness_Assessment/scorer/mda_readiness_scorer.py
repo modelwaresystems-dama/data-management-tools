@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.5"
+__version__ = "1.5.6"
 __updated__ = "2026-12-31 07:40 SAST"
 
 import argparse
@@ -615,6 +615,7 @@ def read_mda_pack(wb, include_examples=False):
 
     # shared sheets (one per pack in the template)
     schema = {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0}
+    schema_names = []
     flags_y = {}
     class_text = []
     for ws in wb.worksheets:
@@ -623,6 +624,7 @@ def read_mda_pack(wb, include_examples=False):
             for row in cells(ws)[3:]:
                 if row and norm(row[0]):
                     schema["fields"] += 1
+                    schema_names.append(norm(row[0]))
                     schema["fields_meaning"] += bool(norm(row[1]) if len(row) > 1 else "")
                     schema["fields_type"] += bool(norm(row[2]) if len(row) > 2 else "")
                     k = norm(row[5]).lower() if len(row) > 5 else ""
@@ -717,6 +719,7 @@ def read_mda_pack(wb, include_examples=False):
             "title": ds["title"] or t, "identifier": ds["identifier"], "source_sheet": t,
             "flags": flags, "requirements": reqs,
             "catalog": {k: sc.get(k, "") for k in ("Business domain", "Subject area", "Access route / distribution")},
+            "_schema_names": list(schema_names),
         }))
     mda["mda_checks"] = mda_level_checks_pack(mda["mda_level"])
     return mda
@@ -2427,6 +2430,21 @@ def link_samples(group):
             q["notes"] = [n for n in q["notes"] if not n.startswith(("Sample returned", "Sample is structural", "Sample to be assessed"))]
             q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' (best name match in the folder).")
             apply_sample_gate(q, sc)
+            # v1.5.6: the 03 dictionary must describe the columns actually supplied (M2 "schema and sample align")
+            names = d.get("_schema_names") or []
+            if names and header:
+                key = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
+                sk = {key(n) for n in names}
+                cols = [h for h in header if str(h or "").strip()]
+                found = [h for h in cols if key(h) in sk]
+                d["schema_vs_sample"] = {"dictionary_fields": names, "sample_columns": cols, "matched": found}
+                m2 = next(x for x in d["requirements"] if x["code"] == "M2")
+                if cols and len(found) < 0.5 * len(cols) and m2["result"] == "Met":
+                    m2.update(result="Partial", score=1)
+                    m2.setdefault("notes", []).append(
+                        f"The 03 dictionary does not describe the sample: {len(found)} of {len(cols)} columns in '{pick['title']}' "
+                        f"appear among its {len(names)} fields (sample: {', '.join(map(str, cols[:12]))}). "
+                        "Supply a dictionary for the extract's own columns, or a column mapping.")
             d.update(rollup(d))
             # show the linked sample's gate and data profile on the pack's dataset row (v1.5.4)
             d["sample_check"], d["sample_rows"], d["linked_sample"] = sc, total, pick["title"]
@@ -2522,6 +2540,7 @@ def main(argv=None):
     stem_of = {id(d): stem for stem, res, _, _ in todo for d in res.get("datasets", [])}
     for stem, res, jpath, xpath in todo:
         for d in res.get("datasets", []):
+            d.pop("_schema_names", None)
             ln = d.pop("_linked_ds", None)
             if ln is not None and id(ln) in stem_of and d.get("profile_summary"):
                 d["profile_file"] = os.path.basename(stem_of[id(ln)]) + "__PROFILE.json"

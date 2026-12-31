@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.8"
-__updated__ = "2026-12-31 07:40 SAST"
+__version__ = "1.5.9"
+__updated__ = "2026-12-31"
 
 import argparse
 import datetime as dt
@@ -2419,8 +2419,45 @@ def link_samples(group):
     """A metadata pack and a separate sample file in the same folder: score the pack's D12 on the sample's rows."""
     packs = [r for r in group if r.get("layout") == "mda_pack"]
     samples = [d for r in group if r.get("layout") == "sample_only" for d in r["datasets"] if d.get("_rows")]
-    if not packs or not samples:
+    if not packs:
         return
+    key = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
+
+    def consistency(d, linked=None):
+        """v1.5.9 (Howard 2026-12-31): the pack's metadata must describe the files actually submitted.
+        Reports, without guessing which file was meant: a dataset title that names no submitted file, and a
+        dictionary whose field names match no submitted file's columns."""
+        out = []
+        files = [x["title"] for x in samples]
+        if linked is None and files and key(d.get("title")) not in {key(f) for f in files}:
+            out.append(f"Dataset title '{d.get('title')}' does not match any submitted data file ({', '.join(files)}), "
+                       "and the pack names no submitted file as its sample.")
+        names = d.get("_schema_names") or []
+        if names:
+            sk = {key(n) for n in names}
+            cands = [linked] if linked is not None else samples
+            best = None
+            for x in cands:
+                cols = [h for h in x["_rows"][0] if str(h or "").strip()]
+                hit = [h for h in cols if key(h) in sk]
+                if cols and (best is None or len(hit) / len(cols) > best[1] / best[2]):
+                    best = (x["title"], len(hit), len(cols))
+            if best and (best[1] < 0.5 * best[2] or best[1] < min(3, best[2])):
+                if linked is not None:
+                    out.append(f"The 03 dictionary ({len(names)} fields) does not describe the columns of the file the pack names "
+                               f"('{best[0]}'): {best[1]} of {best[2]} columns appear in it.")
+                else:
+                    mx = max(sum(1 for h in x["_rows"][0] if str(h or "").strip() and key(h) in sk) for x in cands)
+                    out.append(f"The 03 dictionary ({len(names)} fields: {', '.join(names[:15])}) does not describe any submitted "
+                               f"data file: no file has more than {mx} of its column names in it.")
+        if out:
+            d["metadata_consistency"] = out
+            m2 = next(x for x in d["requirements"] if x["code"] == "M2")
+            if m2["result"] == "Met":
+                m2.update(result="Partial", score=1)
+            m2.setdefault("notes", []).extend(o for o in out if o not in m2.get("notes", []))
+            d.update(rollup(d))
+            d["summary"]["reasons"] = "Metadata does not match the submitted files. " + d["summary"].get("reasons", "")
     def words(t):
         return {w for w in re.findall(r"[a-z]+", (t or "").lower()) if w not in ("details", "data", "the", "of", "and", "sample")}
     for r in packs:
@@ -2438,11 +2475,13 @@ def link_samples(group):
                     q.setdefault("notes", []).append(
                         "The sample named in the 06 Evidence Index (" + "; ".join(" ".join(x for x in pair if x) for pair in ev)
                         + ") is not in the folder, so no data file is linked. Other files in the folder are not assumed to be this sample.")
+                    consistency(d)
                     continue
             else:
                 # v1.5.8 (Howard 2026-12-31): never pair files because their names look alike. Without a file named
                 # for D12 in the pack, D12 rests on what the pack itself says.
                 q.setdefault("notes", []).append("The pack does not name its sample file in the 06 Evidence Index, so no data file in the folder is linked to it.")
+                consistency(d)
                 continue
             header, data, total, prov = pick["_rows"]
             if q.get("sample_check", {}).get("linked"):
@@ -2452,22 +2491,8 @@ def link_samples(group):
             q["notes"] = [n for n in q["notes"] if not n.startswith(("Sample returned", "Sample is structural", "Sample to be assessed"))]
             q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' ({how}).")
             apply_sample_gate(q, sc)
-            # v1.5.6: the 03 dictionary must describe the columns actually supplied (M2 "schema and sample align")
-            names = d.get("_schema_names") or []
-            if names and header:
-                key = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
-                sk = {key(n) for n in names}
-                cols = [h for h in header if str(h or "").strip()]
-                found = [h for h in cols if key(h) in sk]
-                d["schema_vs_sample"] = {"dictionary_fields": names, "sample_columns": cols, "matched": found}
-                m2 = next(x for x in d["requirements"] if x["code"] == "M2")
-                if cols and len(found) < 0.5 * len(cols) and m2["result"] == "Met":
-                    m2.update(result="Partial", score=1)
-                    m2.setdefault("notes", []).append(
-                        f"The 03 dictionary does not describe the sample: {len(found)} of {len(cols)} columns in '{pick['title']}' "
-                        f"appear among its {len(names)} fields (sample: {', '.join(map(str, cols[:12]))}). "
-                        "Supply a dictionary for the extract's own columns, or a column mapping.")
             d.update(rollup(d))
+            consistency(d, pick)
             # show the linked sample's gate and data profile on the pack's dataset row (v1.5.4)
             d["sample_check"], d["sample_rows"], d["linked_sample"] = sc, total, pick["title"]
             if pick.get("_profile"):

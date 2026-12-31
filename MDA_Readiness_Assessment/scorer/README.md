@@ -156,3 +156,6 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 
 ## v1.5.8 (2026-12-31): no pairing by similar names
 - Howard: files must not be paired because their names look alike. A pack's D12 is linked to a data file only when the pack names that file for D12 in its 06 Evidence Index. Otherwise D12 rests on what the pack says, with a note. The 1.5.4-1.5.6 behaviour (gate, profile and M2 comparison on the pack row) still applies, but only to a file the pack names.
+
+## v1.5.9 (2026-12-31): metadata must match the submitted files
+Howard validates each MDA's metadata against the files it submitted. If a pack dataset is not linked to a named sample, the scorer now checks whether its title matches any submitted data file and whether its 03 dictionary field names match any file's columns. If it does not, the result is stored in `metadata_consistency`, M2 drops to Partial, and the reasons start with "Metadata does not match the submitted files." No file is guessed as the intended one. The Scorer page (v1.18.0) shows this as a red "Major finding" box on the dataset row and in the dataset report.

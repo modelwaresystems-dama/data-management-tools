@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.6"
+__version__ = "1.5.7"
 __updated__ = "2026-12-31 07:40 SAST"
 
 import argparse
@@ -616,6 +616,12 @@ def read_mda_pack(wb, include_examples=False):
     # shared sheets (one per pack in the template)
     schema = {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0}
     schema_names = []
+    d12_evidence = []  # (ref, file name) rows of 06 Evidence Index linked to D12
+    for ws in wb.worksheets:
+        if ws.title.lower().startswith("06"):
+            for row in cells(ws):
+                if row and len(row) > 5 and re.search(r"\bD12\b", norm(row[5])):
+                    d12_evidence.append((norm(row[0]), norm(row[1])))
     flags_y = {}
     class_text = []
     for ws in wb.worksheets:
@@ -720,6 +726,7 @@ def read_mda_pack(wb, include_examples=False):
             "flags": flags, "requirements": reqs,
             "catalog": {k: sc.get(k, "") for k in ("Business domain", "Subject area", "Access route / distribution")},
             "_schema_names": list(schema_names),
+            "_d12_evidence": list(d12_evidence),
         }))
     mda["mda_checks"] = mda_level_checks_pack(mda["mda_level"])
     return mda
@@ -2419,16 +2426,30 @@ def link_samples(group):
     for r in packs:
         for d in r["datasets"]:
             dw = words(d.get("title"))
-            # the sample whose file name shares most words with the dataset title (Jaccard), else the first
-            pick = max(samples, key=lambda x: (len(dw & words(x["title"])) / (len(dw | words(x["title"])) or 1)))
-            header, data, total, prov = pick["_rows"]
+            ev = d.pop("_d12_evidence", None) or []
             q = next(x for x in d["requirements"] if x["code"] == "D12")
+            if ev:
+                # v1.5.7: the pack names its sample in 06 Evidence Index: link only to that file
+                k = lambda t: re.sub(r"\.[a-z0-9]{2,4}$", "", re.sub(r"[^a-z0-9.]", "", str(t).lower()))
+                names = [k(x) for pair in ev for x in pair if x]
+                pick = next((x for x in samples if any(n and (n in k(x["title"]) or k(x["title"]) in n) for n in names)), None)
+                how = "named in the pack's 06 Evidence Index"
+                if pick is None:
+                    q.setdefault("notes", []).append(
+                        "The sample named in the 06 Evidence Index (" + "; ".join(" ".join(x for x in pair if x) for pair in ev)
+                        + ") is not in the folder, so no data file is linked. Other files in the folder are not assumed to be this sample.")
+                    continue
+            else:
+                # the sample whose file name shares most words with the dataset title (Jaccard)
+                pick = max(samples, key=lambda x: (len(dw & words(x["title"])) / (len(dw | words(x["title"])) or 1)))
+                how = "best name match in the folder; the pack does not name its sample file"
+            header, data, total, prov = pick["_rows"]
             if q.get("sample_check", {}).get("linked"):
                 continue
             sc = assess_sample(header, data, None, text=" | ".join([q.get("response", ""), prov]))
             sc["rows"], sc["linked"] = total, pick["title"]
             q["notes"] = [n for n in q["notes"] if not n.startswith(("Sample returned", "Sample is structural", "Sample to be assessed"))]
-            q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' (best name match in the folder).")
+            q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' ({how}).")
             apply_sample_gate(q, sc)
             # v1.5.6: the 03 dictionary must describe the columns actually supplied (M2 "schema and sample align")
             names = d.get("_schema_names") or []
@@ -2541,6 +2562,7 @@ def main(argv=None):
     for stem, res, jpath, xpath in todo:
         for d in res.get("datasets", []):
             d.pop("_schema_names", None)
+            d.pop("_d12_evidence", None)
             ln = d.pop("_linked_ds", None)
             if ln is not None and id(ln) in stem_of and d.get("profile_summary"):
                 d["profile_file"] = os.path.basename(stem_of[id(ln)]) + "__PROFILE.json"

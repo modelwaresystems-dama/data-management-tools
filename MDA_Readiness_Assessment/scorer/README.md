@@ -150,3 +150,6 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 
 ## v1.5.6 (2026-12-31): dictionary vs sample columns
 - When a pack's D12 is linked to a separate sample, the 03 dictionary field names are compared with the sample's column headers. If fewer than half of the sample's columns appear in the dictionary, M2 ("schema and sample align") drops from Met to Partial with a note, and the comparison is stored as `schema_vs_sample` on the dataset. ZRA results unchanged.
+
+## v1.5.7 (2026-12-31): link only the sample the pack names
+- If the pack's 06 Evidence Index lists a file for D12, D12 is scored only on that file. If that file is not in the folder, no other file is assumed to be the sample, and D12 gets a note naming the missing file. The best-name match is used only when the pack names no sample file. (NAPSA: the pack names "Member Register_sample_masked.csv", which has not arrived, so Member Details.xlsx is no longer treated as the Member Register sample.)

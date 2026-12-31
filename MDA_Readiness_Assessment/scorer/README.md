@@ -153,3 +153,6 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 
 ## v1.5.7 (2026-12-31): link only the sample the pack names
 - If the pack's 06 Evidence Index lists a file for D12, D12 is scored only on that file. If that file is not in the folder, no other file is assumed to be the sample, and D12 gets a note naming the missing file. The best-name match is used only when the pack names no sample file. (NAPSA: the pack names "Member Register_sample_masked.csv", which has not arrived, so Member Details.xlsx is no longer treated as the Member Register sample.)
+
+## v1.5.8 (2026-12-31): no pairing by similar names
+- Howard: files must not be paired because their names look alike. A pack's D12 is linked to a data file only when the pack names that file for D12 in its 06 Evidence Index. Otherwise D12 rests on what the pack says, with a note. The 1.5.4-1.5.6 behaviour (gate, profile and M2 comparison on the pack row) still applies, but only to a file the pack names.

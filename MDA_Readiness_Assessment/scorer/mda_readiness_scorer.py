@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.7"
+__version__ = "1.5.8"
 __updated__ = "2026-12-31 07:40 SAST"
 
 import argparse
@@ -2440,9 +2440,10 @@ def link_samples(group):
                         + ") is not in the folder, so no data file is linked. Other files in the folder are not assumed to be this sample.")
                     continue
             else:
-                # the sample whose file name shares most words with the dataset title (Jaccard)
-                pick = max(samples, key=lambda x: (len(dw & words(x["title"])) / (len(dw | words(x["title"])) or 1)))
-                how = "best name match in the folder; the pack does not name its sample file"
+                # v1.5.8 (Howard 2026-12-31): never pair files because their names look alike. Without a file named
+                # for D12 in the pack, D12 rests on what the pack itself says.
+                q.setdefault("notes", []).append("The pack does not name its sample file in the 06 Evidence Index, so no data file in the folder is linked to it.")
+                continue
             header, data, total, prov = pick["_rows"]
             if q.get("sample_check", {}).get("linked"):
                 continue

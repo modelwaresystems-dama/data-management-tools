@@ -168,3 +168,7 @@ Howard validates each MDA's metadata against the files it submitted. If a pack d
 
 ## v1.6.1 (2026-12-31): one entry per sample
 A data file that a pack links as its sample (named in the 06 Evidence Index) is scored only under that pack's dataset. It no longer gets its own `__SCORED.json`/`.xlsx` or register row; its `__PROFILE.json` is still written and shown on the pack row. A stale stand-alone result from an earlier run is removed from the output folder.
+
+## v1.6.2 / Scorer page 1.19.0 (2026-12-31): fix report as a checklist
+- The fix report (print/PDF, Word, HTML) lists one point per line under "To fix", each with a tick box (☐, click to tick and cross off in the HTML; prints as a box). Option B alternatives (a), (b), (c) are shown as a "choose one" sub-list. Notes go under "Why it was flagged", and failed intake checks are listed one per line.
+- Metadata mismatches now add concrete M2 asks: rename files to the Evidence Index name, correct dictionary names, remove fields not in the file, add undocumented columns, remove duplicates.

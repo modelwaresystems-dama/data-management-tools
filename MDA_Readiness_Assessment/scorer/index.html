@@ -10,7 +10,7 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.18.0">
+<meta name="version" content="1.19.0">
 <meta name="updated" content="2026-12-23 10:30 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
@@ -407,9 +407,35 @@ function fixItem(r,d,q,blocking){ const T=MDAScorer.TITLES[q.code]||q.code; cons
   let zs=''; try{ if(typeof isZST==='function'&&isZST(r)){ const st=znStudyOf(d); const g=st&&st.sugg&&st.sugg[q.code];
     if(g){ const lab={full:'Z-NADA already has this. Suggested answer for you to confirm',partial:'Z-NADA has part of this. Suggested answer for you to confirm',none:'Not on Z-NADA'}[g[0]]||'';
       zs='<div class="zn"><b>'+esc(lab)+'</b>'+(g[1]?': '+esc(znFill(g[1],r,d,st)):'')+(g[2]?'<div><b>Still needed from you:</b> '+esc(g[2])+'</div>':'')+(q.code==='C1'&&znProjOf(d)&&znProjOf(d).caveat?'<div class="warn">'+esc(znProjOf(d).caveat)+'</div>':'')+'</div>'; } } }catch(e){}
+  // v1.19.0 (Howard 2026-12-31): one point per line, as a checklist the MDA can tick off; (a)/(b)/(c) alternatives shown as "choose one"
+  const fix=[], why=[];
+  if(!asks.length) miss.forEach(m=>fix.push({t:'Missing: '+m}));  // when there are asks they already say what to add
+  asks.forEach(a=>fxSentences(a).forEach(x=>fix.push(x.choices||FX_DO.test(x.t)||/^(Option|Make|Send|Correct|Remove|Add)/.test(x.t)?x:Object.assign(x,{info:true}))));
+  (q.notes||[]).filter(x=>!/^No metadata pack received/.test(x)).forEach(n=>fxNote(n,fix,why,q.code));
+  const seen=new Set(); const fx=fix.filter(x=>{ const k=(x.t||'')+(x.choices||[]).join('|'); if(seen.has(k)) return false; seen.add(k); return true; });
   return '<tr'+(blocking?' class="blk"':'')+'><td class="code">'+q.code+'</td><td><b>'+esc(T)+'</b><div class="muted">'+esc(q.result)+(q.obligation?' · '+esc(q.obligation):'')+'</div></td>'
-   +'<td>'+(miss.length?'<div><b>Missing:</b> '+esc(miss.join('; '))+'</div>':'')+(asks.length?'<div><b>Please provide:</b> '+esc(asks.join(' '))+'</div>':'')
-   +(SEND_TEXT[q.code]?'<div class="muted">What a complete answer covers: '+esc(SEND_TEXT[q.code])+'</div>':'')+((q.notes||[]).filter(x=>!/^No metadata pack received/.test(x)).length?'<div class="muted">Note: '+esc(q.notes.filter(x=>!/^No metadata pack received/.test(x)).join(' '))+'</div>':'')+zs+'</td></tr>'; }
+   +'<td>'+(fx.length?'<div class="lbl">To fix</div><ul class="ck">'+fx.map(fxLi).join('')+'</ul>':'')
+   +(why.length?'<div class="lbl">Why it was flagged</div><ul class="why">'+why.map(w=>'<li>'+esc(w.t)+(w.sub?'<ul>'+w.sub.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'')+'</li>').join('')+'</ul>':'')
+   +(SEND_TEXT[q.code]?'<div class="muted guide"><b>A complete answer covers:</b> '+esc(SEND_TEXT[q.code])+'</div>':'')+zs+'</td></tr>'; }
+function fxBox(){ return '<span class="box" onclick="var l=this.parentNode;l.classList.toggle(\'done\');this.textContent=l.classList.contains(\'done\')?\'\u2611\':\'\u2610\'">\u2610</span> '; }
+function fxLi(x){ if(x.info) return '<li class="info">'+esc(x.t)+'</li>'; return '<li>'+fxBox()+esc(x.t)+(x.choices?'<ol class="alt" type="a">'+x.choices.map(c=>'<li>'+esc(c)+'</li>').join('')+'</ol>':'')+'</li>'; }
+// split text into sentences, keeping (a) ... (b) ... (c) alternatives together as one "choose one" item
+function fxSentences(t){ t=String(t||'').trim(); if(!t) return []; const out=[];
+  const ia=t.indexOf('(a)');
+  if(ia>=0&&t.indexOf('(b)')>ia){ const head=t.slice(0,ia).replace(/[:\s]+$/,'').replace(/\bprovide$/i,'Provide one of the following');
+    let rest=t.slice(ia+3); const parts=rest.split(/;?\s*(?:\bor\s+)?\(([b-h])\)\s*/).filter((x,i)=>i%2===0);
+    let last=parts.pop(); const m=last.match(/^(.*?[)a-z0-9]\.)\s+(?=[A-Z])([\s\S]*)$/); let after='';
+    if(m){ last=m[1]; after=m[2]; } parts.push(last);
+    const pre=splitS(head); const lead=pre.pop()||'Provide one of the following';
+    pre.forEach(x=>out.push({t:x})); out.push({t:(/one of/i.test(lead)?lead:lead+', one of')+' (choose one):',choices:parts.map(x=>x.replace(/^\s*(?:or\s+)?/,'').replace(/[;\s]+$/,'').replace(/^./,c=>c.toUpperCase()))});
+    splitS(after).forEach(x=>out.push({t:x})); return out; }
+  return splitS(t).map(x=>({t:x})); }
+function splitS(t){ return String(t||'').split(/(?<=[.!?])\s+(?=[A-Z(])/).map(x=>x.trim()).filter(Boolean); }
+const FX_DO=/^(Replace|Confirm|Supply|Provide|Withdraw|Use|Add|Document|State|Include|Remove|Give|Attach|Send|Correct|Rename|Check|Fill|Complete|Name|List|Ask)\b/;
+function fxNote(n,fix,why,code){ n=String(n||'');
+  const g=n.match(/^(?:Sample returned for remediation|Sample is structural only|Sample escalated)[^:]*:\s*(?:[^:]*:\s*)?(.*?)\s*failed\.?$/i);
+  if(g){ why.push({t:'The sample failed these intake checks:',sub:g[1].split(/;\s*/).filter(Boolean)}); return; }
+  let prev=''; splitS(n).forEach(x=>{ if(FX_DO.test(x)){ let t=x; if(/^(Replace|Confirm) it\b/.test(t)){ t=t.replace(/^(Replace|Confirm) it\b/,'$1 the '+code+' answer'); if(prev&&prev.length<140) t=t.replace(/\.$/,'')+': '+prev.replace(/^The answer /,'it '); } fix.push({t}); } else { why.push({t:x}); prev=x; } }); }
 // v1.18.0 (Howard 2026-12-31): the pack's metadata must describe the files actually submitted. A mismatch is a major finding, shown first.
 function mcLine(d){ const m=d.metadata_consistency; if(!m||!m.length) return '';
   return '<div class="small" style="margin:4px 0;padding:6px 8px;border:2px solid #b42318;border-radius:6px;background:#fef3f2;color:#7a271a"><b>⚠ Major finding: the metadata does not match the submitted files</b><ul style="margin:4px 0 0 16px;padding:0">'+m.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'; }
@@ -453,7 +479,7 @@ h3{font-size:15px;color:#0B5D8A;margin:22px 0 4px}h4{font-size:13px;margin:12px 
 .muted{color:#5b6b7b}.kv{margin:4px 0}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
 .Ready{background:#e5f4ec;color:#157f4b}.Ready-with-gaps{background:#fdf3dc;color:#9a6700}.Not-ready{background:#fbe7e7;color:#b4232a}
 table{border-collapse:collapse;width:100%;margin:6px 0}th,td{border:1px solid #dde4ea;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef3f7}
-table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
+ul.ck{list-style:none;margin:2px 0 6px 0;padding:0}ul.ck>li{margin:3px 0;padding-left:1.5em;text-indent:-1.5em}ul.ck li.info{padding-left:1.5em;text-indent:0;color:#5b6b77;font-style:italic}ul.ck li.done{color:#7a8a96;text-decoration:line-through}.box{cursor:pointer;font-size:1.1em}ol.alt{margin:3px 0 3px 1.6em;padding-left:1.2em;text-indent:0}ol.alt li{margin:2px 0}ul.why{margin:2px 0 6px 1.2em;padding:0;color:#4a5a66}ul.why ul{margin:2px 0 2px 1.2em}.lbl{font-weight:700;margin-top:4px;font-size:.92em;text-transform:uppercase;letter-spacing:.03em;color:#33475b}.guide{margin-top:6px}table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
 .zn{background:#eef7fc;border-left:3px solid #0A7AB0;padding:4px 8px;margin-top:4px}.warn{background:#FFF4E5;border-left:3px solid #F0C36D;padding:4px 8px}
 .sample{background:#fbf7ee;border-left:3px solid #9a6700;padding:6px 10px;margin:6px 0}.sample ul{margin:4px 0 4px 18px;padding:0}
 .ds{page-break-inside:auto;border-top:1px solid #dde4ea;margin-top:16px}.pb{page-break-before:always}.bar{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #dde4ea;margin-bottom:10px;display:flex;gap:8px}

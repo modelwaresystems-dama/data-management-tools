@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2537,6 +2537,17 @@ def link_samples(group):
                     if dups:
                         msg += f" Listed more than once in the dictionary: {', '.join(dups)}."
                     out.append(msg)
+                    fixes = []
+                    if prefixed or dict_only:
+                        fixes.append("Correct the 03 dictionary so every field name is spelled exactly as the column name in the sample file"
+                                     + (f" (for example {prefixed[0]}, not {strip(prefixed[0])})" if prefixed else "") + ".")
+                    if dict_only:
+                        fixes.append(f"Remove or correct the dictionary fields that are not in the file: {', '.join(dict_only)}.")
+                    if file_only:
+                        fixes.append(f"Add the file's undocumented columns to the dictionary: {', '.join(file_only)}.")
+                    if dups:
+                        fixes.append(f"Remove the duplicate dictionary entries: {', '.join(dups)}.")
+                    d["_m2_asks"] = fixes
                     # columns the dictionary leaves out are reported; a wrong or missing dictionary name also lowers M2
                     serious = serious or bool(dict_only or prefixed or dups)
             elif best and (best[1] < 0.5 * best[2] or best[1] < min(3, best[2])):
@@ -2550,6 +2561,14 @@ def link_samples(group):
         if out:
             d["metadata_consistency"] = out
             m2 = next(x for x in d["requirements"] if x["code"] == "M2")
+            asks = d.pop("_m2_asks", [])
+            if any("submitted as" in o for o in out):
+                asks.insert(0, "Send each file under the name the 06 Evidence Index gives it, or correct the Evidence Index.")
+            if any(o.startswith("Dataset title") for o in out):
+                asks.append("Send the data file this dataset describes, or correct the title and 06 Evidence Index to name a file you sent.")
+            if any(o.startswith("The 03 dictionary") and "any submitted" in o for o in out):
+                asks.append("Make the 03 dictionary describe the columns of the file you send for this dataset.")
+            m2.setdefault("asks", []).extend(a for a in asks if a not in m2.get("asks", []))
             if serious and m2["result"] == "Met":
                 m2.update(result="Partial", score=1)
             m2.setdefault("notes", []).extend(o for o in out if o not in m2.get("notes", []))

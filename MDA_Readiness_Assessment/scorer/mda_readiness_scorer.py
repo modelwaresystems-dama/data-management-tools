@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.6.2"
+__version__ = "1.6.3"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2469,7 +2469,7 @@ def write_register(results, path):
 # Key: (Responses folder code, current file name) -> (name as submitted, who/when).
 RENAMED_FILES = {
     ("NAPSA", "Member Register_sample_masked.csv"): ("Member Register.csv",
-        "renamed by Howard on 2026-12-31 to the name given in the pack's 06 Evidence Index"),
+        "renamed by the assessment team on 2026-12-31 to match the 06 Evidence Index"),
 }
 CONFIRMED_LINKS = {
     ("NAPSA", "NPS-SSNO-001"): ("Member Register.csv",
@@ -2525,11 +2525,11 @@ def link_samples(group):
                                          "file_columns": len(cols), "exact": exact, "prefixed": prefixed,
                                          "dictionary_only": dict_only, "file_only": file_only, "duplicates": dups}
                 if dict_only or file_only or prefixed or dups:
-                    msg = (f"The 03 dictionary ({len(names)} fields) and '{linked.get('_file') or linked['title']}' ({len(cols)} columns) "
-                           f"do not use the same names: {len(exact)} columns match exactly")
+                    msg = (f"The 03 dictionary does not use the same field names as the file. "
+                           f"The dictionary has {len(names)} fields and '{linked.get('_file') or linked['title']}' has {len(cols)} columns. "
+                           f"{len(exact)} names match exactly.")
                     if prefixed:
-                        msg += f", {len(prefixed)} only once a masking prefix is removed ({', '.join(prefixed)})"
-                    msg += "."
+                        msg += f" {len(prefixed)} match only once 'masked_' is removed: {', '.join(prefixed)}."
                     if dict_only:
                         msg += f" In the dictionary but not in the file: {', '.join(dict_only)}."
                     if file_only:
@@ -2595,8 +2595,8 @@ def link_samples(group):
                 how = "named in the pack's 06 Evidence Index"
                 ren = RENAMED_FILES.get((folder, (pick or {}).get("_file", "")))
                 if pick is not None and ren:
-                    d["_link_note"] = (f"The data file was submitted as '{ren[0]}', not under the name the pack's 06 Evidence Index "
-                                       f"gives ('{pick.get('_file')}'); it was {ren[1]}.")
+                    d["_link_note"] = (f"The data file was sent with the wrong name. It was sent as '{ren[0]}'. "
+                                       f"The 06 Evidence Index names it '{pick.get('_file')}'. It was {ren[1]}.")
             if pick is None and conf:
                 pick = next((x for x in samples if (x.get("_file") or "").lower() == conf[0].lower()), None)
                 if pick is not None:

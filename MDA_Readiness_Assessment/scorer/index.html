@@ -10,7 +10,7 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.19.0">
+<meta name="version" content="1.20.0">
 <meta name="updated" content="2026-12-23 10:30 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
@@ -430,22 +430,25 @@ function fxSentences(t){ t=String(t||'').trim(); if(!t) return []; const out=[];
     pre.forEach(x=>out.push({t:x})); out.push({t:(/one of/i.test(lead)?lead:lead+', one of')+' (choose one):',choices:parts.map(x=>x.replace(/^\s*(?:or\s+)?/,'').replace(/[;\s]+$/,'').replace(/^./,c=>c.toUpperCase()))});
     splitS(after).forEach(x=>out.push({t:x})); return out; }
   return splitS(t).map(x=>({t:x})); }
-function splitS(t){ return String(t||'').split(/(?<=[.!?])\s+(?=[A-Z(])/).map(x=>x.trim()).filter(Boolean); }
+function splitS(t){ return String(t||'').split(/(?<=[.!?])\s+(?=[A-Z(0-9])/).map(x=>x.trim()).filter(Boolean); }
 const FX_DO=/^(Replace|Confirm|Supply|Provide|Withdraw|Use|Add|Document|State|Include|Remove|Give|Attach|Send|Correct|Rename|Check|Fill|Complete|Name|List|Ask)\b/;
 function fxNote(n,fix,why,code){ n=String(n||'');
   const g=n.match(/^(?:Sample returned for remediation|Sample is structural only|Sample escalated)[^:]*:\s*(?:[^:]*:\s*)?(.*?)\s*failed\.?$/i);
   if(g){ why.push({t:'The sample failed these intake checks:',sub:g[1].split(/;\s*/).filter(Boolean)}); return; }
   let prev=''; splitS(n).forEach(x=>{ if(FX_DO.test(x)){ let t=x; if(/^(Replace|Confirm) it\b/.test(t)){ t=t.replace(/^(Replace|Confirm) it\b/,'$1 the '+code+' answer'); if(prev&&prev.length<140) t=t.replace(/\.$/,'')+': '+prev.replace(/^The answer /,'it '); } fix.push({t}); } else { why.push({t:x}); prev=x; } }); }
 // v1.18.0 (Howard 2026-12-31): the pack's metadata must describe the files actually submitted. A mismatch is a major finding, shown first.
+// v1.20.0: one point per line: the first sentence of each finding is the point, the rest are its details
+function mcList(m,box){ return '<ul class="mc" style="margin:4px 0 0 0;padding:0;list-style:none">'+m.map(x=>{ const ss=splitS(x); const head=ss.shift()||'';
+  return '<li style="margin:4px 0">'+(box?fxBox():'• ')+'<b>'+esc(head)+'</b>'+(ss.length?'<ul style="margin:2px 0 0 1.6em;padding:0">'+ss.map(y=>'<li>'+esc(y)+'</li>').join('')+'</ul>':'')+'</li>'; }).join('')+'</ul>'; }
 function mcLine(d){ const m=d.metadata_consistency; if(!m||!m.length) return '';
-  return '<div class="small" style="margin:4px 0;padding:6px 8px;border:2px solid #b42318;border-radius:6px;background:#fef3f2;color:#7a271a"><b>⚠ Major finding: the metadata does not match the submitted files</b><ul style="margin:4px 0 0 16px;padding:0">'+m.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'; }
+  return '<div class="small" style="margin:4px 0;padding:6px 8px;border:2px solid #b42318;border-radius:6px;background:#fef3f2;color:#7a271a"><b>⚠ Major finding: the metadata does not match the submitted files</b>'+mcList(m,false)+'</div>'; }
 function datasetReport(r,d,n){ const s=d.summary; const blockCodes=new Set([].concat(s.blocking_not_met||[],s.blocking_partial||[]));
   const gaps=d.requirements.filter(q=>q.result==='Partial'||q.result==='Not met'); const blk=gaps.filter(q=>blockCodes.has(q.code)), oth=gaps.filter(q=>!blockCodes.has(q.code));
   const sc=d.sample_check, p=d.profile_summary;
   let h='<section class="ds"><h3>'+n+'. '+esc(d.title)+(d.identifier&&d.identifier!==d.title?' <span class="muted">('+esc(d.identifier)+')</span>':'')+'</h3>'
    +'<div class="kv"><span class="pill '+cls(s.determination)+'">'+esc(s.determination)+'</span> Score <b>'+s.score_pct+'%</b> · '+blk.length+' blocking item(s) · '+oth.length+' other gap(s) · source: '+esc(r.source_path||r.file)+'</div>';
-  if(d.metadata_consistency&&d.metadata_consistency.length) h+='<p class="warn"><b>Major finding: the metadata does not match the submitted files.</b> '+esc(d.metadata_consistency.join(' '))+'</p>';
-  if(s.reasons) h+='<p class="muted">'+esc(s.reasons)+'</p>';
+  if(d.metadata_consistency&&d.metadata_consistency.length) h+='<div class="warn mcbox"><b>Major finding: the metadata does not match the submitted files.</b>'+mcList(d.metadata_consistency,true)+'</div>';
+  if(s.reasons){ const rs=splitS(s.reasons).filter(x=>!/^Metadata does not match/.test(x)); if(rs.length) h+='<ul class="muted" style="margin:6px 0 6px 1.2em;padding:0">'+rs.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'; }
   if(r.layout==='sample_only') h+='<p class="warn">Only the data file was received for this dataset, without the MDA Metadata Pack. Completing the pack (02 Dataset Metadata) closes most of the items below.</p>';
   try{ const pj=(typeof isZST==='function'&&isZST(r))?znProjOf(d):null; if(pj) h+='<p class="zn">If you accept the Z-NADA suggestions below, this dataset is projected to score <b>'+pj.score+'% ('+esc(pj.det)+')</b>. Still blocked by: '+esc([].concat(pj.bnm,(pj.bp||[]).map(c=>c+' partial')).join(', ')||'nothing')+'.'+(pj.caveat?'</p><p class="warn"><b>'+esc(pj.caveat.split(':')[0])+':</b>'+esc(pj.caveat.slice(pj.caveat.indexOf(':')+1))+'</p>':'</p>'); }catch(e){}
   if(p&&p.truncated) h+='<p class="warn">⚠ The data file is cut short: '+Number(p.truncated.readable_rows).toLocaleString()+' of '+Number(p.truncated.declared_rows).toLocaleString()+' rows can be read. Please send a complete copy.</p>';
@@ -479,7 +482,7 @@ h3{font-size:15px;color:#0B5D8A;margin:22px 0 4px}h4{font-size:13px;margin:12px 
 .muted{color:#5b6b7b}.kv{margin:4px 0}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
 .Ready{background:#e5f4ec;color:#157f4b}.Ready-with-gaps{background:#fdf3dc;color:#9a6700}.Not-ready{background:#fbe7e7;color:#b4232a}
 table{border-collapse:collapse;width:100%;margin:6px 0}th,td{border:1px solid #dde4ea;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef3f7}
-ul.ck{list-style:none;margin:2px 0 6px 0;padding:0}ul.ck>li{margin:3px 0;padding-left:1.5em;text-indent:-1.5em}ul.ck li.info{padding-left:1.5em;text-indent:0;color:#5b6b77;font-style:italic}ul.ck li.done{color:#7a8a96;text-decoration:line-through}.box{cursor:pointer;font-size:1.1em}ol.alt{margin:3px 0 3px 1.6em;padding-left:1.2em;text-indent:0}ol.alt li{margin:2px 0}ul.why{margin:2px 0 6px 1.2em;padding:0;color:#4a5a66}ul.why ul{margin:2px 0 2px 1.2em}.lbl{font-weight:700;margin-top:4px;font-size:.92em;text-transform:uppercase;letter-spacing:.03em;color:#33475b}.guide{margin-top:6px}table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
+ul.ck{list-style:none;margin:2px 0 6px 0;padding:0}ul.ck>li{margin:3px 0;padding-left:1.5em;text-indent:-1.5em}ul.ck li.info{padding-left:1.5em;text-indent:0;color:#5b6b77;font-style:italic}ul.mc li.done,ul.ck li.done{color:#7a8a96;text-decoration:line-through}.box{cursor:pointer;font-size:1.1em}ol.alt{margin:3px 0 3px 1.6em;padding-left:1.2em;text-indent:0}ol.alt li{margin:2px 0}ul.why{margin:2px 0 6px 1.2em;padding:0;color:#4a5a66}ul.why ul{margin:2px 0 2px 1.2em}.lbl{font-weight:700;margin-top:4px;font-size:.92em;text-transform:uppercase;letter-spacing:.03em;color:#33475b}.guide{margin-top:6px}table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
 .zn{background:#eef7fc;border-left:3px solid #0A7AB0;padding:4px 8px;margin-top:4px}.warn{background:#FFF4E5;border-left:3px solid #F0C36D;padding:4px 8px}
 .sample{background:#fbf7ee;border-left:3px solid #9a6700;padding:6px 10px;margin:6px 0}.sample ul{margin:4px 0 4px 18px;padding:0}
 .ds{page-break-inside:auto;border-top:1px solid #dde4ea;margin-top:16px}.pb{page-break-before:always}.bar{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #dde4ea;margin-bottom:10px;display:flex;gap:8px}

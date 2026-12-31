@@ -172,3 +172,6 @@ A data file that a pack links as its sample (named in the 06 Evidence Index) is 
 ## v1.6.2 / Scorer page 1.19.0 (2026-12-31): fix report as a checklist
 - The fix report (print/PDF, Word, HTML) lists one point per line under "To fix", each with a tick box (☐, click to tick and cross off in the HTML; prints as a box). Option B alternatives (a), (b), (c) are shown as a "choose one" sub-list. Notes go under "Why it was flagged", and failed intake checks are listed one per line.
 - Metadata mismatches now add concrete M2 asks: rename files to the Evidence Index name, correct dictionary names, remove fields not in the file, add undocumented columns, remove duplicates.
+
+## v1.6.3 / Scorer page 1.20.0 (2026-12-31)
+The "Major finding" box lists each finding on its own line, with a tick box in the report and its details as sub-points. The summary reasons are listed one per line. Finding wording is MDA-facing ("renamed by the assessment team").

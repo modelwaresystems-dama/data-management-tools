@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.6.4"
+__version__ = "1.7.0"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -613,10 +613,28 @@ def read_mda_pack(wb, include_examples=False):
                 if row and row[0]:
                     mda["mda_level"][norm(row[0])] = norm(row[1] if len(row) > 1 else "")
     mda["mda_name"] = next((v for k, v in mda["mda_level"].items() if k.lower().startswith("mda")), "")
+    if not mda["mda_name"]:  # v1.7.0: 00 Transmittal left blank: use the MDA cell at the top of 02
+        for ws in wb.worksheets:
+            if ws.title.lower().startswith("02"):
+                for row in cells(ws)[:6]:
+                    if row and norm(row[0]).lower() == "mda" and len(row) > 1 and norm(row[1]):
+                        mda["mda_name"] = norm(row[1]); break
+            if mda["mda_name"]:
+                break
 
     # shared sheets (one per pack in the template)
     schema = {"fields": 0, "fields_meaning": 0, "fields_type": 0, "fields_key": 0}
     schema_names = []
+    example_fields = []  # v1.7.0: worked-example fields left in the 03 sheet
+    template_left = []   # v1.7.0: template example content left in other sheets
+    folder_code = (str(getattr(wb, "_mda_folder", "")) or "").upper()
+    if folder_code == "ZRA" or re.search(r"\bZRA\b|Zambia Revenue|Example", mda.get("mda_name", "") or ""):
+        folder_code = "ZRA"  # the worked example's own institution: its content is not a leftover
+    for ws in wb.worksheets:
+        txt = " ".join(norm(c) for row in cells(ws) for c in row if c is not None)
+        for prefix, marker, msg in TEMPLATE_EXAMPLE_MARKERS:
+            if ws.title.lower().startswith(prefix) and marker.lower() in txt.lower() and folder_code != "ZRA":
+                template_left.append(msg)
     d12_evidence = []  # (ref, file name) rows of 06 Evidence Index linked to D12
     for ws in wb.worksheets:
         if ws.title.lower().startswith("06"):
@@ -630,8 +648,16 @@ def read_mda_pack(wb, include_examples=False):
         if t.startswith("03"):
             for row in cells(ws)[3:]:
                 if row and norm(row[0]):
+                    n0 = norm(row[0])
+                    # v1.7.0: skip repeated section titles, header rows and one-cell captions (e.g. "USER TABLE")
+                    if (re.match(r"^\d\d\s*,", n0) or n0.lower() in ("field name", "field", "field name / column")
+                            or sum(1 for c in row if norm(c)) < 2):
+                        continue
+                    if n0 in TEMPLATE_EXAMPLE_FIELDS and folder_code != "ZRA":
+                        example_fields.append(n0)
+                        continue
                     schema["fields"] += 1
-                    schema_names.append(norm(row[0]))
+                    schema_names.append(n0)
                     schema["fields_meaning"] += bool(norm(row[1]) if len(row) > 1 else "")
                     schema["fields_type"] += bool(norm(row[2]) if len(row) > 2 else "")
                     k = norm(row[5]).lower() if len(row) > 5 else ""
@@ -727,6 +753,10 @@ def read_mda_pack(wb, include_examples=False):
             "flags": flags, "requirements": reqs,
             "catalog": {k: sc.get(k, "") for k in ("Business domain", "Subject area", "Access route / distribution")},
             "_schema_names": list(schema_names),
+            "_template_left": list(dict.fromkeys(template_left + ([
+                "The 03 Schema & Dictionary sheet still holds the worked example's fields ("
+                + ", ".join(dict.fromkeys(example_fields)) + "). Remove them so the dictionary describes only this dataset."]
+                if len(set(example_fields)) >= 3 else []))),
             "_d12_evidence": list(d12_evidence),
         }))
     mda["mda_checks"] = mda_level_checks_pack(mda["mda_level"])
@@ -2216,6 +2246,7 @@ def score_workbook(path, include_examples=False):
     else:
         big = os.path.getsize(path) > 15 * 1024 * 1024
         wb = openpyxl.load_workbook(path, data_only=True, read_only=big)
+        wb._mda_folder = os.path.basename(os.path.dirname(os.path.abspath(path)))
         titles = [ws.title.lower() for ws in wb.worksheets]
         if any(t.startswith("02") or "dataset metadata" in t for t in titles):
             out = read_mda_pack(wb, include_examples)
@@ -2462,6 +2493,14 @@ def write_register(results, path):
     wb.save(path)
 
 
+# v1.7.0: content of the template's worked example (ZRA Taxpayer Register) that an MDA has left in its pack.
+TEMPLATE_EXAMPLE_FIELDS = {"TPIN", "TaxpayerName", "TaxpayerType", "NRC", "RegDate", "PrimaryTaxType", "Status"}
+TEMPLATE_EXAMPLE_MARKERS = [
+    ("01", "ZRA-TPIN-001", "The 01 Nominations sheet still holds the worked example (Taxpayer Register (TPIN), ZRA-TPIN-001, ZRA contact). Replace it with this dataset's nomination."),
+    ("05", "ZRA Domestic Taxes", "The 05 Classification sheet still holds the worked example's text (ZRA Domestic Taxes, tax assessments). Replace it with this dataset's own classification."),
+    ("06", "taxpayer_sample_masked.csv", "The 06 Evidence Index still lists the worked example's files (taxpayer_schema.xlsx, taxpayer_sample_masked.csv, ...), none of which were sent. List the files you actually sent."),
+]
+
 # v1.6.0: links between a pack dataset and a data file that Howard has confirmed in writing, used when the pack's
 # own 06 Evidence Index does not name the file exactly. Key: (Responses folder code, dataset identifier).
 # The difference from the file the pack names is still reported as a metadata finding.
@@ -2496,12 +2535,41 @@ def link_samples(group):
     if not packs:
         return
     key = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
+    titles_in_group = [(d.get("title"), d, r.get("file", "")) for r in packs for d in r["datasets"]]
 
     def consistency(d, linked=None):
         """v1.5.9 (Howard 2026-12-31): the pack's metadata must describe the files actually submitted.
         Reports, without guessing which file was meant: a dataset title that names no submitted file, and a
         dictionary whose field names match no submitted file's columns."""
         out = [d.pop("_link_note")] if d.get("_link_note") else []
+        out += d.pop("_template_left", None) or []
+        # v1.7.0: the title must describe the dataset the pack's own answers describe
+        stop = {"the", "of", "and", "a", "an", "for", "in", "to", "data", "dataset", "register", "list", "system", "information",
+                "government", "national", "zambia", "ministry", "records", "record"}
+        tw = {w for w in re.findall(r"[a-z]+", str(d.get("title", "")).lower()) if w not in stop and len(w) > 2}
+        own = " ".join((x.get("response") or "") for x in d["requirements"] if x["code"] in ("D1",)).lower()
+        if tw and own.strip() and not any(w in own for w in tw):
+            out.append(f"Dataset title '{d.get('title')}' does not match the pack's own description of the dataset. "
+                       f"D1 says: '{next((x.get('response') or '' for x in d['requirements'] if x['code'] == 'D1'), '')[:160]}'. "
+                       "Correct the title or the answers so they describe the same dataset.")
+        same = [x for x in titles_in_group if key(x[0]) == key(d.get("title")) and x[1] is not d]
+        if same:
+            out.append(f"Another pack in this submission uses the same dataset title '{d.get('title')}' ({', '.join(x[2] for x in same)}). "
+                       "Give each dataset its own title and identifier.")
+        nm = d.get("_schema_names") or []
+        if nm:
+            dup = sorted({n for n in nm if nm.count(n) > 1})
+            if dup and len(dup) >= max(2, len(set(nm)) // 2):
+                out.append(f"The 03 dictionary lists the same fields more than once ({len(dup)} fields, e.g. {', '.join(dup[:4])}), "
+                           "with different types or lengths in places. Keep one definition per field.")
+            for t2, d2, f2 in titles_in_group:
+                n2 = set(d2.get("_schema_names") or [])
+                if d2 is not d and n2 and len(set(nm) & n2) >= 0.8 * len(set(nm)) and key(t2) != key(d.get("title")):
+                    out.append(f"The 03 dictionary is the same as the one in another pack ('{t2}', {f2}): "
+                               f"{', '.join(sorted(set(nm) & n2)[:5])}, .... It does not describe this dataset.")
+                    break
+        if not str(d.get("identifier") or "").strip() or str(d.get("identifier")).strip() == "-":
+            out.append("The dataset has no identifier. Give it a stable identifier in the 02 sheet.")
         serious = bool(out)
         files = [x["title"] for x in samples]
         if linked is None and files and key(d.get("title")) not in {key(f) for f in files}:
@@ -2659,6 +2727,7 @@ ENTITY_NAMES = {
     "ZST": "Zambia Statistics Agency (ZamStats · ZST)",
     "PSPF": "Public Service Pensions Fund (PSPF)",
     "NAPSA": "National Pension Scheme Authority (NAPSA)",
+    "MOFNP": "Ministry of Finance and National Planning (MoFNP)",
     "ZDH": "Zambia Statistics Agency (ZamStats · ZST)",  # ZDHS 2024 response folder
 }
 

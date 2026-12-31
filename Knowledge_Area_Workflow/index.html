@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Knowledge Area Workflow</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.5.1">
-<meta name="updated" content="2026-12-31T11:40:00+02:00">
+<meta name="version" content="1.6.0">
+<meta name="updated" content="2026-12-31T11:51:00+02:00">
 <meta name="mw-asset" content="true">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
@@ -40,6 +40,8 @@ fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0;margin:12p
 .tabs{display:flex;overflow-x:auto;border-bottom:2px solid var(--ink)}.tabs button{flex:1 0 104px;border:1px solid var(--line);border-bottom:0;margin-right:-1px;padding:8px 12px;text-align:left;font-size:14px}.tabs b{display:block;font-size:16px}.tabs [aria-selected=true]{background:var(--ink);color:var(--bg)}.tabs [aria-selected=true] .you{color:inherit}
 .pane{padding:16px 0 0}.pieces{list-style:none;margin:14px 0;padding:0}.pieces li{display:flex;gap:4px 16px;align-items:flex-start;border-top:1px solid var(--line);padding:12px 0}.rank{flex:0 0 124px;display:grid;gap:4px}.rank .tag{text-align:center}.pane .entry{margin:18px 0}.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}caption{text-align:left;font-weight:600;padding:8px 0}th,td{text-align:left;vertical-align:top;border-top:1px solid var(--line);padding:8px 12px 8px 0;min-width:120px;overflow-wrap:anywhere;white-space:pre-wrap}.cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 12px;margin-bottom:10px}.cells textarea{min-height:64px;font-weight:400;margin-top:4px}.pieces p{overflow-wrap:anywhere;margin:2px 0 4px}
 a{color:var(--hot)}summary{cursor:pointer;font-weight:600;min-height:44px;padding:9px 0}
+main:has(#trial){max-width:1560px}.both{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:0 36px;align-items:start}#trial{position:sticky;top:0;max-height:100vh;overflow-y:auto;border:2px solid var(--ink);padding:0 16px 16px;background:var(--bg)}#trial .top{position:sticky;top:0;background:var(--bg);padding:12px 0;border-bottom:1px solid var(--line);z-index:1}#trial .top p{margin:4px 0 0}#trial h3{margin:0 0 4px}#trial details{border-top:1px solid var(--line)}#trial details>div{padding:0 0 16px}#swap{display:none}
+@media(max-width:1000px){.both{display:block}.both:not(.sheet) #trial,.both.sheet #text{display:none}#trial{position:static;max-height:none}#swap{display:block;position:fixed;bottom:12px;right:12px;z-index:2;box-shadow:0 2px 10px #0006}}
 .part{border-top:1px solid var(--line);padding:16px 0;max-width:75ch}.part .step{margin:4px 0;padding-left:1.7em;text-indent:-1.7em}.part p{overflow-wrap:anywhere}.part.l1{border-top:2px solid var(--ink);margin-top:26px}
 .card{max-width:560px;margin:5vh auto}
 @media(max-width:640px){.list button,.ev{grid-template-columns:minmax(0,1fr)}h2{font-size:24px}.steps li{font-size:13px}.pieces li{flex-direction:column}.rank{flex:none;width:124px}}
@@ -80,7 +82,10 @@ async function load(){
     packs=null;S=await net.state();head();draw();
   }catch(e){S=null;signIn(e.message)}
 }
-function leave(){mem.set("token","");mem.set("code","");mem.set("as","");mem.set("overlap","");for(const k in drafts)delete drafts[k];S=people=packs=open=null;$("#mode").textContent="";$("#who").replaceChildren();signIn()}
+// Trial answers not saved yet stay in this tab, so a reload keeps them. Signing out clears them.
+const unsaved={get:i=>JSON.parse(mem.get("trial."+i)||"{}"),set:(i,o)=>mem.set("trial."+i,Object.keys(o).length?JSON.stringify(o):""),packs:()=>packs?packs.items.filter(i=>mem.get("trial."+i.id)).map(i=>i.id):[]};
+addEventListener("beforeunload",e=>{if(unsaved.packs().length)e.preventDefault()});
+function leave(){if(unsaved.packs().length&&!confirm("Some answers are not saved: "+unsaved.packs().join(", ")+". Sign out and lose them?"))return;if(packs)packs.items.forEach(i=>unsaved.set(i.id,{}));mem.set("token","");mem.set("code","");mem.set("as","");mem.set("overlap","");for(const k in drafts)delete drafts[k];S=people=packs=open=null;$("#mode").textContent="";$("#who").replaceChildren();signIn()}
 // The browser's password manager holds the token, never this page. "way" only remembers which box to open.
 const ACCOUNT="Knowledge Area Workflow";
 const way={get(){try{return localStorage.getItem("kaw.way")||""}catch(e){return""}},token(){try{localStorage.setItem("kaw.way","token")}catch(e){}}};
@@ -265,12 +270,31 @@ function drawPeople(){
   main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Administration: people and roles"),h("p","The real person is what the overlap check compares, so give the same real name to every alias of one person. A reviewer signs in with a personal access code. Removing someone keeps everything they recorded. Nothing changes until you save the list."),wrap,h("div.row",h("button",{onclick(){list.push({id:"",name:"",person:"",roles:[]});paint()}},"Add a person"),save),msg);
 }
 // Reading packs for the reader test, with the proposer's notes. Token only: a reader must see one pack and nothing else, so the worker never serves these files.
-const PACKS=ROOT+"/workflow_app/reading_packs.json",NOTES=ROOT+"/workflow_app/reading_notes.json";
+const PACKS=ROOT+"/workflow_app/reading_packs.json",NOTES=ROOT+"/workflow_app/reading_notes.json",TRIALS=ROOT+"/workflow_app/reading_trials.json";
 async function loadNotes(){const n=await store().read(NOTES);packs.sha=n&&n.sha;packs.notes=n?JSON.parse(n.text).notes:[]}
+async function loadTrials(){const n=await store().read(TRIALS);packs.trialSha=n&&n.sha;packs.trials=n?JSON.parse(n.text).trials:{}}
+// The answer sheet beside its pack. The person who wrote the proposal is not a fresh reader, so the file says these answers are a trial and no reader result.
+function answerSheet(it,sh){
+  const saved=()=>(packs.trials[it.id]||{answers:{}}).answers,d=unsaved.get(it.id),val=k=>k in d?d[k]:saved()[k]||"",keys=[],state=h("p.small",{role:"status"}),fail=h("p.err",{role:"alert"}),sums=[],b=h("button.go",{type:"button"},"Save my answers");
+  const tick=()=>{const n=keys.filter(k=>val(k)).length,x=Object.keys(d).length,t=packs.trials[it.id];state.textContent=`${n} of ${keys.length} answered. `+(x?"Not saved yet.":t?"Saved "+when(t.at)+".":"");b.disabled=!x;sums.forEach(f=>f())};
+  const put=(k,v)=>{if(v===(saved()[k]||""))delete d[k];else d[k]=v;unsaved.set(it.id,d);tick()};
+  const field=(c,k)=>{const id="t-"+keys.length;keys.push(k);
+    if(c.kind==="choice"){const f=h("fieldset",h("legend",c.q),h("div.row",c.options.map(o=>h("label",h("input",{type:"radio",name:id,value:o,checked:val(k)===o,onchange(){put(k,o)}}),o))));return f}
+    const i=h(c.kind==="text"?"textarea":"input",{id,...(c.kind==="date"||c.kind==="time"?{type:c.kind}:{}),oninput(){put(k,i.value)}});i.value=val(k);return[h("label",{htmlFor:id},c.q),i]};
+  b.onclick=async()=>{b.disabled=true;fail.textContent="";state.textContent="Saving.";const sent={...d};try{for(let n=0;;n++){
+      await loadTrials();const trials={...packs.trials,[it.id]:{kind:"trial",stamp:sh.stamp,by:S.me.name,at:new Date().toISOString(),answers:Object.fromEntries(Object.entries({...saved(),...sent}).filter(x=>x[1]))}};
+      if(await store().write(TRIALS,JSON.stringify({note:"Trial run by the proposer, to test the packs. Never count these answers as reader results for EX6.",trials},null,1)+"\n",packs.trialSha,"Reading packs: trial answers, "+it.id)){packs.trials=trials;break}
+      if(n>1)throw new Error("The answers could not be saved. Try again.")}
+      for(const k in sent)if(d[k]===sent[k])delete d[k];unsaved.set(it.id,d)}catch(e){fail.textContent=e.message}tick()};
+  const body=sh.form.map(q=>q.kind==="say"?h("p",h("b",q.q)):q.kind==="pack"?h("p",h("b",q.q+": "),it.id):q.kind!=="items"?field(q,q.q):[h("p",h("b",q.q)),q.items.map(x=>{const ks=q.cols.map(c=>x+" > "+c.q),n=h("span.soft.small"),fs=q.cols.map((c,j)=>field(c,ks[j]));sums.push(()=>{const m=ks.filter(val).length;n.textContent=m?` ${m} of ${ks.length}`:""});return h("details",h("summary",x,n),h("div",fs))})]);
+  const old=Object.entries(saved()).filter(([k])=>!keys.includes(k));tick();
+  return h("aside",{id:"trial",ariaLabel:sh.name},h("div.top",h("h3",sh.name),state,fail,h("p",b)),h("p.small","This is your trial run. Your answers are kept apart from the readers' and never count as a reader result."),body,
+    old.length>0&&h("details",h("summary","Answers to questions that have changed"),h("div",old.map(([k,v])=>[h("p",h("b",k)),h("p.text",v)]))));
+}
 async function drawPacks(){
-  if(!packs){main.replaceChildren(h("p","Loading the reading packs."));try{const f=await store().read(PACKS);if(!f)throw new Error("The reading packs are not in the private repository.");packs={items:JSON.parse(f.text).items,at:mem.get("pack")};await loadNotes();for(const i of packs.items)for(const p of i.parts)p.hash=(await KAW.digest(JSON.stringify([p.title,p.lines,p.table||0]))).slice(0,16)}
+  if(!packs){main.replaceChildren(h("p","Loading the reading packs."));try{const f=await store().read(PACKS);if(!f)throw new Error("The reading packs are not in the private repository.");packs={items:JSON.parse(f.text).items,at:mem.get("pack")};await Promise.all([loadNotes(),loadTrials()]);for(const i of packs.items)for(const p of i.parts)p.hash=(await KAW.digest(JSON.stringify([p.title,p.lines,p.table||0]))).slice(0,16)}
     catch(e){packs=null;if(open==="packs")main.replaceChildren(back(),h("p.err",{role:"alert"},e.message));return}if(open!=="packs")return}
-  const it=packs.items.find(i=>i.id===packs.at)||packs.items[0],note=(i,p)=>packs.notes.find(n=>n.item===i.id&&n.part===p.id),fresh=(i,p)=>{const n=note(i,p);return n&&n.on===p.hash?n:null},real=i=>i.parts.filter(p=>p.lines.length||p.table),name=p=>!p.title?"Instructions to the reader":p.level===3?p.title+" ("+p.id.split(" > ").slice(-2)[0]+")":p.title;
+  const it=packs.items.find(i=>i.id===packs.at)||packs.items[0],sh=/^S/.test(it.id)?null:packs.items.find(i=>i.form&&i.id==="S"+it.id[0]),note=(i,p)=>packs.notes.find(n=>n.item===i.id&&n.part===p.id),fresh=(i,p)=>{const n=note(i,p);return n&&n.on===p.hash?n:null},real=i=>i.parts.filter(p=>p.lines.length||p.table),name=p=>!p.title?"Instructions to the reader":p.level===3?p.title+" ("+p.id.split(" > ").slice(-2)[0]+")":p.title;
   const show=i=>{packs.at=i.id;mem.set("pack",i.id);drawPacks();$("#tab-"+i.id).focus()};
   const count=h("p",{role:"status"}),tally=()=>{const r=real(it),ok=r.filter(p=>fresh(it,p)&&!note(it,p).text).length,ch=r.filter(p=>fresh(it,p)&&note(it,p).text).length;count.textContent=`${ok+ch} of ${r.length} sections checked${ch?`, ${ch} with a change to make`:""}.`};
   // Read the notes again before each save, so a note made in another tab is kept.
@@ -283,14 +307,16 @@ async function drawPacks(){
       const id="note-"+it.parts.indexOf(p),i=h("textarea",{id,oninput(){i.value?drafts[key]=i.value:delete drafts[key]}});i.value=drafts[key]||(n&&n.text)||"";
       box.replaceChildren(h("label",{htmlFor:id},"Your note: what should change in \u201c"+name(p)+"\u201d?"),i,h("div.row",{style:"margin-top:8px"},h("button",{onclick(){const t=i.value.trim();t?run(t)():(msg.textContent="Write what should change first.",i.focus())}},"Save the note"),h("button",{onclick(){delete drafts[key];paint()}},"Cancel")),msg)};
     paint();return box};
+  // On a small screen one button swaps the pack and the sheet, and each keeps its place.
+  let was=0;const swap=h("button.go",{id:"swap",onclick(){const y=scrollY,on=$("#both").classList.toggle("sheet");swap.textContent=on?"Back to the pack":"Answer sheet";scrollTo(0,was||$("#both").offsetTop);was=y}},"Answer sheet");
   const first=it.parts.filter(p=>p.check),line=t=>h(/^\d+\. /.test(t)?"p.step":"p",t);
-  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Reading packs"),h("p","Only the GitHub token opens this page. People who sign in with a code cannot see it. Each reader gets one pack and its answer sheet, as files."),h("p",h("b","How to review. "),"Each section below shows what a reader will read. The shaded box under each section is for you: press No change needed, or write a note about that section. Readers never see the boxes or your notes."),
+  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Reading packs"),h("p","Only the GitHub token opens this page. People who sign in with a code cannot see it. Each reader gets one pack and its answer sheet, as files."),h("p",h("b","How to review. "),"Each section below shows what a reader will read. The shaded box under each section is for you: press No change needed, or write a note about that section. Readers never see the boxes or your notes."),sh&&h("p",h("b","How to try it as a reader. "),"The answer sheet stands beside the pack, or behind the Answer sheet button on a small screen. Fill it in as you read, and press Save my answers."),
     h("div.tabs",{role:"tablist",ariaLabel:"Reading packs",onkeydown(e){const m={ArrowRight:1,ArrowLeft:-1}[e.key],l=packs.items;if(m)show(l[(l.indexOf(it)+m+l.length)%l.length])}},packs.items.map(i=>h("button",{role:"tab",id:"tab-"+i.id,"aria-controls":"pack",ariaSelected:String(i===it),tabIndex:i===it?0:-1,onclick(){show(i)}},h("b",i.name),i.hold?"On hold":i.area))),
     h("div.pane",{role:"tabpanel",id:"pack","aria-labelledby":"tab-"+it.id},h("h3",it.name+", "+it.area),h("p.soft",it.about+". "+it.stamp+"."),it.hold&&h("p.box",h("b",it.hold)),count,
       first.length>0&&h("div.box",h("p",h("b","Look at these first")),first.map(p=>h("p",h("button",{style:"text-align:left",onclick(){const e=$("#part-"+it.parts.indexOf(p));e.scrollIntoView();e.focus({preventScroll:true})}},p.title)))),
-      it.parts.map((p,k)=>h("div.part.l"+p.level,{id:"part-"+k,tabIndex:-1},p.title?h(p.level===1?"h3":"h4",{style:p.level===1?"":"margin:0;font-size:17px"},p.title):h("p.small.soft",name(p)+":"),p.check&&h("p",h("span.you",p.check)),p.lines.map(line),
+      h("div.both",{id:"both"},h("div",{id:"text"},it.parts.map((p,k)=>h("div.part.l"+p.level,{id:"part-"+k,tabIndex:-1},p.title?h(p.level===1?"h3":"h4",{style:p.level===1?"":"margin:0;font-size:17px"},p.title):h("p.small.soft",name(p)+":"),p.check&&h("p",h("span.you",p.check)),p.lines.map(line),
         p.table&&h("div.wide",{tabIndex:0,role:"region",ariaLabel:p.title},h("table",h("thead",h("tr",p.table[0].map(c=>h("th",c)))),h("tbody",p.table.slice(1).map(r=>h("tr",r.map(c=>h("td",c))))))),
-        (p.lines.length>0||p.table)&&review(p)))));
+        (p.lines.length>0||p.table)&&review(p)))),sh&&answerSheet(it,sh)),sh&&swap));
   tally();
 }
 if(mem.get("token")||mem.get("code"))load();else signIn();

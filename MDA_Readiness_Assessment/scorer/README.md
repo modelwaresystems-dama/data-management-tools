@@ -134,3 +134,10 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 - An MDA's own data classification inventory (one sheet per department with rows Data Description, Data Sensitivity, Data Ownership, ... Data Lifecycle) is recognised as layout `classification_register`. It is written to `<stem>__CLASSIFICATION.json` as institution evidence and is not scored as datasets.
 - Two-column extracts (for example code and name) are now read as data tables.
 - Profiles drop trailing columns that have no header and no values.
+
+## v1.5.3 (2026-12-31): copied example answers, masking claims, sample linking
+- An answer that names facts from the worked TPIN example (TPIN, TaxOnline, tax year, taxpayer) scores Not met, with a note. An answer that repeats an example answer almost word for word (90% or more) is capped at Partial. Pointer answers (D7, M1, M2, M10) are checked against the sheets instead. ZRA and the example pack are exempt.
+- D12 gate: a new G08 check fails when the pack says the sample is masked, hashed or removed but clear NRCs, emails or phone numbers are in the file.
+- A pack's D12 is linked to the sample file whose name best matches the dataset title (it used to take the first file in the folder).
+- M5 reads the Level 1-4 number from the 05 Classification sheet.
+- Checked on the ZRA folder: results are identical to 1.5.2.

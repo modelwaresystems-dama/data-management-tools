@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.2"
-__updated__ = "2026-12-30 12:10 SAST"
+__version__ = "1.5.3"
+__updated__ = "2026-12-31 07:30 SAST"
 
 import argparse
 import datetime as dt
@@ -473,6 +473,136 @@ def cells(ws):
     return [[c for c in row] for row in ws.iter_rows(values_only=True)]
 
 
+# Responses from the worked TPIN example (template "Example" sheets and the completed example pack).
+# An MDA answer that copies one of these, or names the example's TPIN/TaxOnline facts, is not evidence (v1.5.3).
+EXAMPLE_RESPONSES = {
+"D1": [
+"Taxpayer Register (TPIN). Alias: Taxpayer Master. ID: ZRA-TPIN-001.",
+"Vehicle Registry extract."
+],
+"D2": [
+"Registers all taxpayers for assessment & collection (VAT, PAYE, CIT). Consumers: ZRA Domestic Taxes; MoFNP revenue forecasting.",
+"Vehicle data."
+],
+"D3": [
+"High priority; core to the revenue mandate; representative large administrative transactional dataset.",
+"It was quick to export."
+],
+"D4": [
+"Data Owner: Director Domestic Taxes. Business Data Steward: J. Mwale (j.mwale@zra.org.zm). Technical contact: DBA team.",
+"Only \"IT department\", no named person or contact."
+],
+"D5": [
+"Authoritative system of record, TaxOnline (ZRA). Not a copy or derived product.",
+"A copy from the reporting system; not sure if authoritative."
+],
+"D6": [
+"Subjects: taxpayers (natural persons & legal entities). Events: registration, returns, assessments. Business key: TPIN.",
+"Vehicles and owners."
+],
+"D7": [
+"See 03 Schema & Dictionary, 8 fields with meaning, datatype and keys.",
+"(not provided)"
+],
+"D8": [
+"CSV, UTF-8, ~4.2M rows, ~1.1 GB, partitioned by tax year.",
+"CSV."
+],
+"D9": [
+"Covers 2015-2025, national; grain: individual taxpayer; excludes pre-2015 archived records.",
+"Recent data."
+],
+"D10": [
+"Captured at e-registration / e-filing; upstream input: taxpayer self-service portal.",
+"From the system."
+],
+"D11": [
+"Updated nightly; last refresh 2026-10-24; published monthly.",
+"Updated sometimes."
+],
+"D12": [
+"Obfuscated 1,000-row extract of 2025 production records, stratified by taxpayer type and town, with defective records kept. TPIN and NRC replaced by keyed deterministic tokens (HMAC, key held by ZRA ICT Security, not submitted); names by consistent lookup substitution. No cleansing, deduplication or imputation before extraction. Source-versus-submission profile report PROFILE-01 and obfuscation manifest MASK-01 attached. Release approved by Data Owner 2026-10-20; README included.",
+"Sample to follow."
+],
+"D13": [
+"Receives NRC data from Dept of National Registration; exports monthly aggregates to ZamStats via SFTP (MOU in place)."
+],
+"M1": [
+"Plain description present (see D1/D2), non-circular, with purpose, subjects and consumers.",
+"See D2."
+],
+"M2": [
+"Schema in 03 tab aligns materially with the sample extract.",
+"(not provided)"
+],
+"M3": [
+"Source TaxOnline; nightly refresh; last 2026-10-24; ~4.2M rows; version 2025.3.",
+"Not sure of the refresh."
+],
+"M4": [
+"Owner / steward / custodian / approver named (see D4); issues to dataquality@zra.org.zm.",
+"IT department; no issue contact."
+],
+"M5": [
+"Confidentiality Level 3 (Confidential) on the Government four-level scale; label held as metadata. Personal = Yes; sensitive = No; health = No; critical = No; public network = No. Statutory-confidentiality basis: ZRA Act s.21 (tax secrecy). See 05 Classification.",
+"No classification level assigned; no label held as metadata; flags not assessed."
+],
+"M6": [
+"Known issue: ~2% missing addresses pre-2018. Validity check on TPIN format. DQ report Q3-2026 attached.",
+"No known issues."
+],
+"M7": [
+"Retention per ZRA records schedule RS-07 (10 years); next review 2027-01.",
+"Not determined."
+],
+"M8": [
+"Code lists: Tax Type, Taxpayer Category (ZRA ref v3). Identifier scheme: TPIN."
+],
+"M9": [
+"Exchange with ZamStats: monthly CSV, agreed field mapping, SFTP."
+],
+"M10": [
+"Origin e-registration → validation → register; high-level lineage diagram attached.",
+"Not sure."
+],
+"C1": [
+"Personal data (NRC, name, address). DPA registration under way; record of processing held; DPO designated; 24h breach process in place. Derived DPC checklist evidenced in CLASS-01.",
+"Not assessed; unsure whether this holds personal data."
+],
+"C2": [
+"Hosted in ZRA's data centre in Lusaka; backups held in-country. Meets in-country storage for personal data (DPA s.70).",
+"Hosting location not known."
+],
+"C3": [
+"Shared as CSV and XML with an accompanying data dictionary; machine-readable with metadata.",
+"(not provided)"
+],
+"C4": [
+"ZamStats: MoU and DSA, monthly aggregate CSV. Dept of National Registration: inbound NRC under a data-sharing agreement.",
+"(not provided)"
+],
+"C5": [
+"Taxpayer register maintained under the ZRA Act and Income Tax Act; not open to public inspection.",
+"(not provided)"
+]
+}
+EXAMPLE_TOKENS = re.compile(r"\bTPIN\b|TaxOnline|\btax year\b|\btaxpayer", I)
+
+
+def example_copy(code, response, institution=""):
+    """Returns ('token', phrase) when the answer names facts that belong to the worked TPIN example,
+    ('copy', ratio) when it repeats an example answer almost word for word, else None."""
+    import difflib
+    t = norm(response)
+    if not t or re.search(r"ZRA|Zambia Revenue|Example", institution or "", I):
+        return None
+    m = EXAMPLE_TOKENS.search(t)
+    if m:
+        return ("token", m.group(0))
+    best = max((difflib.SequenceMatcher(None, t.lower(), e.lower()).ratio() for e in EXAMPLE_RESPONSES.get(code, [])), default=0)
+    return ("copy", round(best, 2)) if best >= 0.9 and len(t.split()) >= 6 else None
+
+
 def read_mda_pack(wb, include_examples=False):
     mda = {"layout": "mda_pack", "mda_level": {}, "datasets": []}
     # 00 Transmittal
@@ -502,6 +632,8 @@ def read_mda_pack(wb, include_examples=False):
                 if row and row[0]:
                     k, v = norm(row[0]), norm(row[1] if len(row) > 1 else "")
                     class_text.append(f"{k}: {v}")
+                    if "confidentiality level" in k.lower() and re.fullmatch(r"[1-4](\.0)?", v):
+                        class_text.append(f"Government Level {v[0]}")
                     kl = k.lower()
                     for flag, pat in [("personal", "personal data"), ("sensitive", "sensitive"), ("health", "health"),
                                       ("critical", "critical"), ("publicNetwork", "public network")]:
@@ -567,6 +699,13 @@ def read_mda_pack(wb, include_examples=False):
             sr = score_requirement(code, text, r["provided"], extra)
             if code == "D12" and norm(text).strip(" |"):
                 apply_sample_gate(sr, assess_sample(None, None, None, text=text))
+            cp = example_copy(code, r["response"], mda.get("mda_name", ""))
+            if cp and cp[0] == "token" and sr["result"] != "N/A":
+                sr.update(result="Not met", score=0)
+                sr.setdefault("notes", []).append(f"The answer names '{cp[1]}', which belongs to the worked TPIN example, not to this dataset. Replace it with this dataset's own facts.")
+            elif cp and sr["result"] == "Met" and code not in ("D7", "M1", "M2", "M10"):  # pointer answers are checked against the sheets/attachments
+                sr.update(result="Partial", score=1)
+                sr.setdefault("notes", []).append(f"The answer repeats the worked example almost word for word ({int(cp[1] * 100)}% match). Confirm it describes this dataset.")
             sr["response"] = r["response"]
             sr["evidence"] = r.get("evidence", "")
             reqs.append(sr)
@@ -743,6 +882,11 @@ def assess_sample(header, data, sens_fields=None, text="", code_lists=None):
             add("G08", "No clear direct identifiers without release authority", not clear or bool(RELEASE_TXT.search(text)),
                 ("Clear " + ", ".join(clear) + " values in the sample" + (" with release approval stated; confirm the release covers them."
                  if RELEASE_TXT.search(text) else " and no release authority stated.")) if clear else "No clear emails, phone numbers or NRCs found.")
+            masked_claim = re.search(r"\bmask|\bhash|\bremov|\bredact|\bobfusc|\btoken", text, I)
+            if clear and masked_claim:  # v1.5.3: the declaration must match the data
+                add("G08", "Declared masking matches the sample", False,
+                    f"The submission says the sample is protected ('{masked_claim.group(0)}...'), but clear "
+                    + ", ".join(clear) + " values are in the file. Withdraw it and supply the masked extract.")
     else:
         add("G05", "Sample rows checked", True, "Sample is a separate file; row-level checks run when it is received.", mandatory=False, na=True)
         add("G08", "Release authority for the sample is stated", bool(RELEASE_TXT.search(text)),
@@ -2267,16 +2411,21 @@ def link_samples(group):
     samples = [d for r in group if r.get("layout") == "sample_only" for d in r["datasets"] if d.get("_rows")]
     if not packs or not samples:
         return
-    header, data, total, prov = samples[0]["_rows"]
+    def words(t):
+        return {w for w in re.findall(r"[a-z]+", (t or "").lower()) if w not in ("details", "data", "the", "of", "and", "sample")}
     for r in packs:
         for d in r["datasets"]:
+            dw = words(d.get("title"))
+            # the sample whose file name shares most words with the dataset title (Jaccard), else the first
+            pick = max(samples, key=lambda x: (len(dw & words(x["title"])) / (len(dw | words(x["title"])) or 1)))
+            header, data, total, prov = pick["_rows"]
             q = next(x for x in d["requirements"] if x["code"] == "D12")
             if q.get("sample_check", {}).get("linked"):
                 continue
             sc = assess_sample(header, data, None, text=" | ".join([q.get("response", ""), prov]))
-            sc["rows"], sc["linked"] = total, samples[0]["title"]
+            sc["rows"], sc["linked"] = total, pick["title"]
             q["notes"] = [n for n in q["notes"] if not n.startswith(("Sample returned", "Sample is structural", "Sample to be assessed"))]
-            q["notes"].append(f"Sample rows read from the separate file '{samples[0]['title']}'.")
+            q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' (best name match in the folder).")
             apply_sample_gate(q, sc)
             d.update(rollup(d))
         r["overall"]["mean_score_pct"] = round(sum(x["summary"]["score_pct"] for x in r["datasets"]) / len(r["datasets"]), 1)

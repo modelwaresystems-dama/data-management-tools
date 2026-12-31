@@ -37,8 +37,8 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.3"
-__updated__ = "2026-12-31 07:30 SAST"
+__version__ = "1.5.4"
+__updated__ = "2026-12-31 07:40 SAST"
 
 import argparse
 import datetime as dt
@@ -2428,6 +2428,11 @@ def link_samples(group):
             q["notes"].append(f"Sample rows read from the separate file '{pick['title']}' (best name match in the folder).")
             apply_sample_gate(q, sc)
             d.update(rollup(d))
+            # show the linked sample's gate and data profile on the pack's dataset row (v1.5.4)
+            d["sample_check"], d["sample_rows"], d["linked_sample"] = sc, total, pick["title"]
+            if pick.get("_profile"):
+                d["profile_summary"] = profile_summary(pick["_profile"])
+            d["_linked_ds"] = pick
         r["overall"]["mean_score_pct"] = round(sum(x["summary"]["score_pct"] for x in r["datasets"]) / len(r["datasets"]), 1)
         dets = [x["summary"]["determination"] for x in r["datasets"]]
         r["overall"].update({"ready": dets.count("Ready"), "ready_with_gaps": dets.count("Ready with gaps"), "not_ready": dets.count("Not ready")})
@@ -2514,7 +2519,12 @@ def main(argv=None):
         for r in [x for x in group if x.get("layout") == "response_templates"]:
             credited = apply_institution_evidence([x for x in group if x is not r], r["_responses"], r["file"])
             r["credited"] = credited
+    stem_of = {id(d): stem for stem, res, _, _ in todo for d in res.get("datasets", [])}
     for stem, res, jpath, xpath in todo:
+        for d in res.get("datasets", []):
+            ln = d.pop("_linked_ds", None)
+            if ln is not None and id(ln) in stem_of and d.get("profile_summary"):
+                d["profile_file"] = os.path.basename(stem_of[id(ln)]) + "__PROFILE.json"
         if res.get("layout") == "response_templates":  # institution evidence, not a dataset submission
             ev = res.pop("_responses")
             with open(os.path.join(out, stem + "__RESPONSES.json"), "w", encoding="utf-8") as fh:

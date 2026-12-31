@@ -141,3 +141,6 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 - A pack's D12 is linked to the sample file whose name best matches the dataset title (it used to take the first file in the folder).
 - M5 reads the Level 1-4 number from the 05 Classification sheet.
 - Checked on the ZRA folder: results are identical to 1.5.2.
+
+## v1.5.4 (2026-12-31): linked sample on the pack row
+- When a pack's D12 is scored on a separate sample file, the pack's dataset now carries that sample's gate result, row count and data profile link, so the Scorer page shows the gate verdict and the "📊 Data profile" button on the pack row instead of "sample is a separate file".

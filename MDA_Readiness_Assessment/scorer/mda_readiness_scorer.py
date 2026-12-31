@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.4"
+__version__ = "1.5.5"
 __updated__ = "2026-12-31 07:40 SAST"
 
 import argparse
@@ -1524,7 +1524,7 @@ def has_req_columns(wb):
 NULL_TOKENS = {"null", "n/a", "na", "#n/a", "none", "nil", "-", "--", "?", "nan", "missing", "unknown"}
 PERSONAL_HEADER = re.compile(r"(^|[^a-z])(name|names|surname|first.?name|last.?name|e.?mail|phone|mobile|tel|cell|nrc|"
                              r"passport|tpin|address|street|plot|dob|date.?of.?birth|birth.?date|account|a/c|iban|napsa|"
-                             r"nhima|ssn|national.?id)([^a-z]|$)", I)
+                             r"nhima|ssn|national.?id|soc.?sec\w*|social.?security|csn|birth|birth.?dt)([^a-z]|$)", I)
 DATE_VAL = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
 PROFILE_BINS = 10
 

@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Knowledge Area Workflow</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.5.0">
-<meta name="updated" content="2026-12-31T11:27:00+02:00">
+<meta name="version" content="1.5.1">
+<meta name="updated" content="2026-12-31T11:40:00+02:00">
 <meta name="mw-asset" content="true">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
@@ -270,24 +270,25 @@ async function loadNotes(){const n=await store().read(NOTES);packs.sha=n&&n.sha;
 async function drawPacks(){
   if(!packs){main.replaceChildren(h("p","Loading the reading packs."));try{const f=await store().read(PACKS);if(!f)throw new Error("The reading packs are not in the private repository.");packs={items:JSON.parse(f.text).items,at:mem.get("pack")};await loadNotes();for(const i of packs.items)for(const p of i.parts)p.hash=(await KAW.digest(JSON.stringify([p.title,p.lines,p.table||0]))).slice(0,16)}
     catch(e){packs=null;if(open==="packs")main.replaceChildren(back(),h("p.err",{role:"alert"},e.message));return}if(open!=="packs")return}
-  const it=packs.items.find(i=>i.id===packs.at)||packs.items[0],note=(i,p)=>packs.notes.find(n=>n.item===i.id&&n.part===p.id),fresh=(i,p)=>{const n=note(i,p);return n&&n.on===p.hash?n:null},real=i=>i.parts.filter(p=>p.lines.length||p.table);
+  const it=packs.items.find(i=>i.id===packs.at)||packs.items[0],note=(i,p)=>packs.notes.find(n=>n.item===i.id&&n.part===p.id),fresh=(i,p)=>{const n=note(i,p);return n&&n.on===p.hash?n:null},real=i=>i.parts.filter(p=>p.lines.length||p.table),name=p=>!p.title?"Instructions to the reader":p.level===3?p.title+" ("+p.id.split(" > ").slice(-2)[0]+")":p.title;
   const show=i=>{packs.at=i.id;mem.set("pack",i.id);drawPacks();$("#tab-"+i.id).focus()};
   const count=h("p",{role:"status"}),tally=()=>{const r=real(it),ok=r.filter(p=>fresh(it,p)&&!note(it,p).text).length,ch=r.filter(p=>fresh(it,p)&&note(it,p).text).length;count.textContent=`${ok+ch} of ${r.length} sections checked${ch?`, ${ch} with a change to make`:""}.`};
   // Read the notes again before each save, so a note made in another tab is kept.
   const save=async(p,text)=>{for(let k=0;k<3;k++){await loadNotes();const rest=packs.notes.filter(n=>!(n.item===it.id&&n.part===p.id)),notes=text===null?rest:[...rest,{item:it.id,part:p.id,text,on:p.hash,stamp:it.stamp,by:S.me.name,at:new Date().toISOString()}];
     if(await store().write(NOTES,JSON.stringify({notes},null,1)+"\n",packs.sha,`Reading packs: ${text===null?"note removed":text?"note":"checked"}, ${it.id}`)){packs.notes=notes;return}}throw new Error("The note could not be saved. Try again.")};
-  const review=p=>{const box=h("div"),key="pack|"+it.id+"|"+p.id,paint=(err,edit)=>{const n=note(it,p),old=n&&n.on!==p.hash,msg=h("p.err",{role:"alert"},err);
+  const review=p=>{const box=h("div.box",{role:"group",ariaLabel:"Your review: "+name(p)}),head=h("p.small",h("b","Your review: "),name(p)),key="pack|"+it.id+"|"+p.id,paint=(err,edit)=>{const n=note(it,p),old=n&&n.on!==p.hash,msg=h("p.err",{role:"alert"},err);
       const run=t=>async()=>{box.querySelectorAll("button").forEach(b=>b.disabled=true);msg.textContent="Saving.";try{await save(p,t);delete drafts[key];paint();tally()}catch(e){paint(e.message,edit)}};
-      if(n&&!edit&&!drafts[key])return box.replaceChildren(h("div.entry",h("p.small.soft",`${n.by}, ${when(n.at)}`+(old?". Made on earlier wording: "+n.stamp:"")),n.text?h("p.text",h("b","Change: "),n.text):h("p",h("b","No change needed"))),h("div.row",old&&!n.text&&h("button",{onclick:run("")},"Still fine"),h("button",{onclick(){paint("",1);$("textarea",box).focus()}},n.text?"Edit the note":"Add a note"),h("button",{onclick:run(null)},"Clear")),msg);
+      if(n&&!edit&&!drafts[key])return box.replaceChildren(head,h("div.entry",h("p.small.soft",`${n.by}, ${when(n.at)}`+(old?". Made on earlier wording: "+n.stamp:"")),n.text?h("p.text",h("b","Change: "),n.text):h("p",h("b","No change needed"))),h("div.row",old&&!n.text&&h("button",{onclick:run("")},"Still fine"),h("button",{onclick(){paint("",1);$("textarea",box).focus()}},n.text?"Edit the note":"Write a note"),h("button",{onclick:run(null)},"Clear")),msg);
+      if(!n&&!edit&&!drafts[key])return box.replaceChildren(head,h("div.row",h("button",{onclick:run("")},"No change needed"),h("button",{onclick(){paint("",1);$("textarea",box).focus()}},"Write a note")),msg);
       const id="note-"+it.parts.indexOf(p),i=h("textarea",{id,oninput(){i.value?drafts[key]=i.value:delete drafts[key]}});i.value=drafts[key]||(n&&n.text)||"";
-      box.replaceChildren(h("label",{htmlFor:id},"What should change?"),i,h("div.row",{style:"margin-top:8px"},h("button",{onclick(){const t=i.value.trim();t?run(t)():(msg.textContent="Write what should change first.",i.focus())}},"Save the note"),!n&&h("button",{onclick:run("")},"No change needed"),n&&h("button",{onclick(){delete drafts[key];paint()}},"Cancel")),msg)};
+      box.replaceChildren(h("label",{htmlFor:id},"Your note: what should change in \u201c"+name(p)+"\u201d?"),i,h("div.row",{style:"margin-top:8px"},h("button",{onclick(){const t=i.value.trim();t?run(t)():(msg.textContent="Write what should change first.",i.focus())}},"Save the note"),h("button",{onclick(){delete drafts[key];paint()}},"Cancel")),msg)};
     paint();return box};
   const first=it.parts.filter(p=>p.check),line=t=>h(/^\d+\. /.test(t)?"p.step":"p",t);
-  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Reading packs"),h("p","Only the GitHub token opens this page. People who sign in with a code cannot see it. Each reader gets one pack and its answer sheet, as files."),
+  main.replaceChildren(back(),h("h2",{style:"margin-top:16px"},"Reading packs"),h("p","Only the GitHub token opens this page. People who sign in with a code cannot see it. Each reader gets one pack and its answer sheet, as files."),h("p",h("b","How to review. "),"Each section below shows what a reader will read. The shaded box under each section is for you: press No change needed, or write a note about that section. Readers never see the boxes or your notes."),
     h("div.tabs",{role:"tablist",ariaLabel:"Reading packs",onkeydown(e){const m={ArrowRight:1,ArrowLeft:-1}[e.key],l=packs.items;if(m)show(l[(l.indexOf(it)+m+l.length)%l.length])}},packs.items.map(i=>h("button",{role:"tab",id:"tab-"+i.id,"aria-controls":"pack",ariaSelected:String(i===it),tabIndex:i===it?0:-1,onclick(){show(i)}},h("b",i.name),i.hold?"On hold":i.area))),
     h("div.pane",{role:"tabpanel",id:"pack","aria-labelledby":"tab-"+it.id},h("h3",it.name+", "+it.area),h("p.soft",it.about+". "+it.stamp+"."),it.hold&&h("p.box",h("b",it.hold)),count,
       first.length>0&&h("div.box",h("p",h("b","Look at these first")),first.map(p=>h("p",h("button",{style:"text-align:left",onclick(){const e=$("#part-"+it.parts.indexOf(p));e.scrollIntoView();e.focus({preventScroll:true})}},p.title)))),
-      it.parts.map((p,k)=>h("div.part.l"+p.level,{id:"part-"+k,tabIndex:-1},p.title&&h(p.level===1?"h3":"h4",{style:p.level===1?"":"margin:0;font-size:17px"},p.title),p.check&&h("p",h("span.you",p.check)),p.lines.map(line),
+      it.parts.map((p,k)=>h("div.part.l"+p.level,{id:"part-"+k,tabIndex:-1},p.title?h(p.level===1?"h3":"h4",{style:p.level===1?"":"margin:0;font-size:17px"},p.title):h("p.small.soft",name(p)+":"),p.check&&h("p",h("span.you",p.check)),p.lines.map(line),
         p.table&&h("div.wide",{tabIndex:0,role:"region",ariaLabel:p.title},h("table",h("thead",h("tr",p.table[0].map(c=>h("th",c)))),h("tbody",p.table.slice(1).map(r=>h("tr",r.map(c=>h("td",c))))))),
         (p.lines.length>0||p.table)&&review(p)))));
   tally();

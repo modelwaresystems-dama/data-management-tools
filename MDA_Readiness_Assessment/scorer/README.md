@@ -165,3 +165,6 @@ Howard validates each MDA's metadata against the files it submitted. If a pack d
 - A pack's 06 Evidence Index file name must now match a data file exactly (ignoring case, spaces and punctuation). A file whose name only contains it is not assumed.
 - `RENAMED_FILES` records a file Howard renamed after receipt, so the review still states the name the MDA sent. `CONFIRMED_LINKS` holds links Howard confirmed in writing.
 - When a pack is linked to its sample, the 03 dictionary is compared with the file's header field by field: exact matches, matches only after a masking prefix (masked_, hashed_), dictionary fields missing from the file, file columns missing from the dictionary, and duplicates. The result goes to `schema_vs_sample` and `metadata_consistency`. Wrong or missing dictionary names lower M2 to Partial. Undocumented extra columns are reported without changing the score.
+
+## v1.6.1 (2026-12-31): one entry per sample
+A data file that a pack links as its sample (named in the 06 Evidence Index) is scored only under that pack's dataset. It no longer gets its own `__SCORED.json`/`.xlsx` or register row; its `__PROFILE.json` is still written and shown on the pack row. A stale stand-alone result from an earlier run is removed from the output folder.

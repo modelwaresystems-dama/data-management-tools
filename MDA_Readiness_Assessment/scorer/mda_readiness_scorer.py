@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2699,7 +2699,11 @@ def main(argv=None):
             credited = apply_institution_evidence([x for x in group if x is not r], r["_responses"], r["file"])
             r["credited"] = credited
     stem_of = {id(d): stem for stem, res, _, _ in todo for d in res.get("datasets", [])}
+    # v1.6.1 (Howard 2026-12-31): a data file that a pack names as its sample belongs to that pack's dataset only.
+    # It gets no SCORED file or register row of its own; its PROFILE is still written for the pack row to show.
+    linked_ids = {id(d["_linked_ds"]) for _, res, _, _ in todo for d in res.get("datasets", []) if d.get("_linked_ds") is not None}
     for stem, res, jpath, xpath in todo:
+        sample_of_pack = res.get("layout") == "sample_only" and res.get("datasets") and all(id(d) in linked_ids for d in res["datasets"])
         for d in res.get("datasets", []):
             d.pop("_schema_names", None)
             d.pop("_d12_evidence", None)
@@ -2739,6 +2743,12 @@ def main(argv=None):
                 json.dump({"file": res["file"], "source_path": res.get("source_path", ""), "mda_name": res.get("mda_name", ""),
                            "profiled_at": res["scored_at"], "scorer_version": __version__, "datasets": profiles},
                           fh, ensure_ascii=False, separators=(",", ":"), default=str)
+        if sample_of_pack:
+            for x in (jpath, xpath):  # remove a stale stand-alone result from an earlier run
+                if os.path.exists(x):
+                    os.remove(x)
+            print(f"  + {stem}: sample of a pack dataset; scored under that dataset, profile written")
+            continue
         with open(jpath, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=2, ensure_ascii=False)
         write_report(res, xpath, profiles)

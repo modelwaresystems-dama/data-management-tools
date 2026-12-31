@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.6.3"
+__version__ = "1.6.4"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2468,8 +2468,16 @@ def write_register(results, path):
 # v1.6.0: files Howard renamed after receipt, so a review still records the name the MDA sent.
 # Key: (Responses folder code, current file name) -> (name as submitted, who/when).
 RENAMED_FILES = {
-    ("NAPSA", "Member Register_sample_masked.csv"): ("Member Register.csv",
+    ("NAPSA", "Member Register_sample_masked.csv"): ("Masked Member data.csv",
         "renamed by the assessment team on 2026-12-31 to match the 06 Evidence Index"),
+}
+# v1.6.4: facts from the MDA's covering email, added to a requirement's notes (Howard supplied the email).
+# Key: (Responses folder code, dataset identifier) -> {requirement code: [notes]}
+SUBMISSION_NOTES = {
+    ("NAPSA", "NPS-SSNO-001"): {
+        "D12": ["NAPSA sent the sample by email on 31 Dec 2026 as 'Masked Member data.csv' and said the details of the "
+                "data masking methodology will be shared later. Until they arrive, the masking method is not documented."],
+    },
 }
 CONFIRMED_LINKS = {
     ("NAPSA", "NPS-SSNO-001"): ("Member Register.csv",
@@ -2584,6 +2592,10 @@ def link_samples(group):
             q = next(x for x in d["requirements"] if x["code"] == "D12")
             folder = (r.get("source_path", "").split("/")[-2:-1] or [""])[0]
             conf = CONFIRMED_LINKS.get((folder, d.get("identifier")))
+            for code, extra in SUBMISSION_NOTES.get((folder, d.get("identifier")), {}).items():
+                rq = next((x for x in d["requirements"] if x["code"] == code), None)
+                if rq is not None:
+                    rq.setdefault("notes", []).extend(n for n in extra if n not in rq["notes"])
             named = [x for pair in ev for x in pair if x]
             k = lambda t: re.sub(r"\.[a-z0-9]{2,4}$", "", re.sub(r"[^a-z0-9.]", "", str(t).lower()))
             pick = None

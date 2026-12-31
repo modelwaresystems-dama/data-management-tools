@@ -175,3 +175,6 @@ A data file that a pack links as its sample (named in the 06 Evidence Index) is 
 
 ## v1.6.3 / Scorer page 1.20.0 (2026-12-31)
 The "Major finding" box lists each finding on its own line, with a tick box in the report and its details as sub-points. The summary reasons are listed one per line. Finding wording is MDA-facing ("renamed by the assessment team").
+
+## v1.6.4 (2026-12-31)
+`SUBMISSION_NOTES` adds facts from an MDA's covering email to a requirement's notes. NAPSA's sample was sent by email as "Masked Member data.csv", with the masking methodology to follow; `RENAMED_FILES` now records that name.

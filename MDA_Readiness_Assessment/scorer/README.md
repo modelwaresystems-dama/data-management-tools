@@ -159,3 +159,9 @@ For ZST, the report also shows each Z-NADA suggestion and the projected score. T
 
 ## v1.5.9 (2026-12-31): metadata must match the submitted files
 Howard validates each MDA's metadata against the files it submitted. If a pack dataset is not linked to a named sample, the scorer now checks whether its title matches any submitted data file and whether its 03 dictionary field names match any file's columns. If it does not, the result is stored in `metadata_consistency`, M2 drops to Partial, and the reasons start with "Metadata does not match the submitted files." No file is guessed as the intended one. The Scorer page (v1.18.0) shows this as a red "Major finding" box on the dataset row and in the dataset report.
+
+## v1.6.0 (2026-12-31): CSV extracts and field-by-field dictionary check
+- `.csv` data files are read and profiled. A bare `NULL` is read as an empty value.
+- A pack's 06 Evidence Index file name must now match a data file exactly (ignoring case, spaces and punctuation). A file whose name only contains it is not assumed.
+- `RENAMED_FILES` records a file Howard renamed after receipt, so the review still states the name the MDA sent. `CONFIRMED_LINKS` holds links Howard confirmed in writing.
+- When a pack is linked to its sample, the 03 dictionary is compared with the file's header field by field: exact matches, matches only after a masking prefix (masked_, hashed_), dictionary fields missing from the file, file columns missing from the dictionary, and duplicates. The result goes to `schema_vs_sample` and `metadata_consistency`. Wrong or missing dictionary names lower M2 to Partial. Undocumented extra columns are reported without changing the score.

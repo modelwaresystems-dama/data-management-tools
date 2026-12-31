@@ -37,13 +37,14 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.5.9"
+__version__ = "1.6.0"
 __updated__ = "2026-12-31"
 
 import argparse
 import datetime as dt
 import json
 import os
+import io
 import re
 import sys
 import math
@@ -1513,7 +1514,51 @@ def read_stat_file(path):
     return {"layout": "sample_only", "mda_level": {}, "mda_name": "", "datasets": [ds]}
 
 
-DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta", ".docx")
+def read_csv_file(path):
+    """v1.6.0: a delimited text extract (.csv). A bare NULL (SQL export) is read as an empty value."""
+    import csv
+    stem = os.path.splitext(os.path.basename(path))[0]
+    raw = open(path, "rb").read()
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc); break
+        except UnicodeDecodeError:
+            continue
+    try:
+        dialect = csv.Sniffer().sniff(text[:20000], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    rows = csv.reader(io.StringIO(text), dialect)
+    header = None
+    data, total, nulls = [], 0, 0
+    for r in rows:
+        if not any(str(c).strip() for c in r):
+            continue
+        if header is None:
+            header = [norm(c) for c in r]
+            prof = ColumnProfiler(header)
+            continue
+        vals = []
+        for c in r:
+            if str(c).strip().upper() == "NULL":
+                vals.append(None); nulls += 1
+            else:
+                vals.append(c)
+        total += 1
+        prof.add_row(vals)
+        if len(data) < SAMPLE_ROW_CAP:
+            data.append([norm(c) for c in vals])
+    if header is None or not total:
+        raise ValueError("No data rows found in the CSV file.")
+    prov = " | ".join([stem, FOLDER_NOTES["text"]])
+    ds = _sample_only_dataset(stem, stem, header, data, total, prov, source=os.path.basename(path))
+    ds["_profile"] = prof.finish()
+    if nulls:
+        ds.setdefault("notes", []).append(f"{nulls} cells hold the text NULL and were read as empty values.")
+    return {"layout": "sample_only", "mda_level": {}, "mda_name": "", "datasets": [ds]}
+
+
+DATA_EXT = (".xlsx", ".xlsm", ".sav", ".dta", ".docx", ".csv")
 
 
 def has_req_columns(wb):
@@ -2162,6 +2207,8 @@ def read_classification_register(wb):
 def score_workbook(path, include_examples=False):
     if path.lower().endswith((".sav", ".dta")):
         out = read_stat_file(path)
+    elif path.lower().endswith(".csv"):
+        out = read_csv_file(path)
     elif path.lower().endswith(".docx"):
         kind, out = read_docx(path)
         if kind == "responses":
@@ -2415,10 +2462,29 @@ def write_register(results, path):
     wb.save(path)
 
 
+# v1.6.0: links between a pack dataset and a data file that Howard has confirmed in writing, used when the pack's
+# own 06 Evidence Index does not name the file exactly. Key: (Responses folder code, dataset identifier).
+# The difference from the file the pack names is still reported as a metadata finding.
+# v1.6.0: files Howard renamed after receipt, so a review still records the name the MDA sent.
+# Key: (Responses folder code, current file name) -> (name as submitted, who/when).
+RENAMED_FILES = {
+    ("NAPSA", "Member Register_sample_masked.csv"): ("Member Register.csv",
+        "renamed by Howard on 2026-12-31 to the name given in the pack's 06 Evidence Index"),
+}
+CONFIRMED_LINKS = {
+    ("NAPSA", "NPS-SSNO-001"): ("Member Register.csv",
+        "Howard, 2026-12-31: \"I have just received a Members Register.csv file please redo the review\""),
+}
+
+
 def link_samples(group):
     """A metadata pack and a separate sample file in the same folder: score the pack's D12 on the sample's rows."""
     packs = [r for r in group if r.get("layout") == "mda_pack"]
     samples = [d for r in group if r.get("layout") == "sample_only" for d in r["datasets"] if d.get("_rows")]
+    for r in group:
+        if r.get("layout") == "sample_only":
+            for d in r["datasets"]:
+                d.setdefault("_file", r.get("file", ""))
     if not packs:
         return
     key = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
@@ -2427,9 +2493,11 @@ def link_samples(group):
         """v1.5.9 (Howard 2026-12-31): the pack's metadata must describe the files actually submitted.
         Reports, without guessing which file was meant: a dataset title that names no submitted file, and a
         dictionary whose field names match no submitted file's columns."""
-        out = []
+        out = [d.pop("_link_note")] if d.get("_link_note") else []
+        serious = bool(out)
         files = [x["title"] for x in samples]
         if linked is None and files and key(d.get("title")) not in {key(f) for f in files}:
+            serious = True
             out.append(f"Dataset title '{d.get('title')}' does not match any submitted data file ({', '.join(files)}), "
                        "and the pack names no submitted file as its sample.")
         names = d.get("_schema_names") or []
@@ -2442,22 +2510,52 @@ def link_samples(group):
                 hit = [h for h in cols if key(h) in sk]
                 if cols and (best is None or len(hit) / len(cols) > best[1] / best[2]):
                     best = (x["title"], len(hit), len(cols))
-            if best and (best[1] < 0.5 * best[2] or best[1] < min(3, best[2])):
-                if linked is not None:
-                    out.append(f"The 03 dictionary ({len(names)} fields) does not describe the columns of the file the pack names "
-                               f"('{best[0]}'): {best[1]} of {best[2]} columns appear in it.")
+            if linked is not None:
+                # v1.6.0: a field-by-field comparison of the dictionary with the linked file's header, reported as found
+                cols = [str(h).strip() for h in linked["_rows"][0] if str(h or "").strip()]
+                ck = {key(c): c for c in cols}
+                exact = [c for c in cols if key(c) in sk]
+                strip = lambda c: re.sub(r"^(masked|hashed|enc|encrypted|tokeni[sz]ed)_?", "", c, flags=re.I)
+                prefixed = [c for c in cols if key(c) not in sk and key(strip(c)) in sk]
+                matched = {key(c) for c in exact} | {key(strip(c)) for c in prefixed}
+                dict_only = [n for n in dict.fromkeys(names) if key(n) not in matched]
+                file_only = [c for c in cols if c not in exact and c not in prefixed]
+                dups = sorted({n for n in names if names.count(n) > 1})
+                d["schema_vs_sample"] = {"file": linked.get("_file") or linked["title"], "dictionary_fields": len(names),
+                                         "file_columns": len(cols), "exact": exact, "prefixed": prefixed,
+                                         "dictionary_only": dict_only, "file_only": file_only, "duplicates": dups}
+                if dict_only or file_only or prefixed or dups:
+                    msg = (f"The 03 dictionary ({len(names)} fields) and '{linked.get('_file') or linked['title']}' ({len(cols)} columns) "
+                           f"do not use the same names: {len(exact)} columns match exactly")
+                    if prefixed:
+                        msg += f", {len(prefixed)} only once a masking prefix is removed ({', '.join(prefixed)})"
+                    msg += "."
+                    if dict_only:
+                        msg += f" In the dictionary but not in the file: {', '.join(dict_only)}."
+                    if file_only:
+                        msg += f" In the file but not in the dictionary: {', '.join(file_only)}."
+                    if dups:
+                        msg += f" Listed more than once in the dictionary: {', '.join(dups)}."
+                    out.append(msg)
+                    # columns the dictionary leaves out are reported; a wrong or missing dictionary name also lowers M2
+                    serious = serious or bool(dict_only or prefixed or dups)
+            elif best and (best[1] < 0.5 * best[2] or best[1] < min(3, best[2])):
+                if False:
+                    pass
                 else:
+                    serious = True
                     mx = max(sum(1 for h in x["_rows"][0] if str(h or "").strip() and key(h) in sk) for x in cands)
                     out.append(f"The 03 dictionary ({len(names)} fields: {', '.join(names[:15])}) does not describe any submitted "
                                f"data file: no file has more than {mx} of its column names in it.")
         if out:
             d["metadata_consistency"] = out
             m2 = next(x for x in d["requirements"] if x["code"] == "M2")
-            if m2["result"] == "Met":
+            if serious and m2["result"] == "Met":
                 m2.update(result="Partial", score=1)
             m2.setdefault("notes", []).extend(o for o in out if o not in m2.get("notes", []))
             d.update(rollup(d))
-            d["summary"]["reasons"] = "Metadata does not match the submitted files. " + d["summary"].get("reasons", "")
+            if serious:
+                d["summary"]["reasons"] = "Metadata does not match the submitted files. " + d["summary"].get("reasons", "")
     def words(t):
         return {w for w in re.findall(r"[a-z]+", (t or "").lower()) if w not in ("details", "data", "the", "of", "and", "sample")}
     for r in packs:
@@ -2465,22 +2563,38 @@ def link_samples(group):
             dw = words(d.get("title"))
             ev = d.pop("_d12_evidence", None) or []
             q = next(x for x in d["requirements"] if x["code"] == "D12")
+            folder = (r.get("source_path", "").split("/")[-2:-1] or [""])[0]
+            conf = CONFIRMED_LINKS.get((folder, d.get("identifier")))
+            named = [x for pair in ev for x in pair if x]
+            k = lambda t: re.sub(r"\.[a-z0-9]{2,4}$", "", re.sub(r"[^a-z0-9.]", "", str(t).lower()))
+            pick = None
             if ev:
-                # v1.5.7: the pack names its sample in 06 Evidence Index: link only to that file
-                k = lambda t: re.sub(r"\.[a-z0-9]{2,4}$", "", re.sub(r"[^a-z0-9.]", "", str(t).lower()))
-                names = [k(x) for pair in ev for x in pair if x]
-                pick = next((x for x in samples if any(n and (n in k(x["title"]) or k(x["title"]) in n) for n in names)), None)
+                # v1.5.7: the pack names its sample in 06 Evidence Index. v1.6.0: the file name must match exactly
+                # (ignoring case, spaces and punctuation); a file whose name only contains it is not assumed.
+                names = {k(x) for x in named}
+                pick = next((x for x in samples if k(x.get("_file") or x["title"]) in names or k(x["title"]) in names), None)
                 how = "named in the pack's 06 Evidence Index"
-                if pick is None:
+                ren = RENAMED_FILES.get((folder, (pick or {}).get("_file", "")))
+                if pick is not None and ren:
+                    d["_link_note"] = (f"The data file was submitted as '{ren[0]}', not under the name the pack's 06 Evidence Index "
+                                       f"gives ('{pick.get('_file')}'); it was {ren[1]}.")
+            if pick is None and conf:
+                pick = next((x for x in samples if (x.get("_file") or "").lower() == conf[0].lower()), None)
+                if pick is not None:
+                    how = "linked on instruction: " + conf[1]
+                    d["_link_note"] = (
+                        (f"The pack's 06 Evidence Index names its sample as '{' '.join(named)}', but the file received is "
+                         f"'{pick.get('_file')}'. The file names do not match. " if named else
+                         f"The pack does not name its sample file; the file received is '{pick.get('_file')}'. ")
+                        + f"It is linked only because of an explicit instruction ({conf[1]}).")
+            if pick is None:
+                if ev:
                     q.setdefault("notes", []).append(
                         "The sample named in the 06 Evidence Index (" + "; ".join(" ".join(x for x in pair if x) for pair in ev)
                         + ") is not in the folder, so no data file is linked. Other files in the folder are not assumed to be this sample.")
-                    consistency(d)
-                    continue
-            else:
-                # v1.5.8 (Howard 2026-12-31): never pair files because their names look alike. Without a file named
-                # for D12 in the pack, D12 rests on what the pack itself says.
-                q.setdefault("notes", []).append("The pack does not name its sample file in the 06 Evidence Index, so no data file in the folder is linked to it.")
+                else:
+                    # v1.5.8 (Howard 2026-12-31): never pair files because their names look alike.
+                    q.setdefault("notes", []).append("The pack does not name its sample file in the 06 Evidence Index, so no data file in the folder is linked to it.")
                 consistency(d)
                 continue
             header, data, total, prov = pick["_rows"]

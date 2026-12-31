@@ -183,3 +183,6 @@ The "Major finding" box lists each finding on its own line, with a tick box in t
 - MoFNP added to ENTITY_NAMES. When 00 Transmittal is blank, the MDA name is taken from the MDA cell at the top of 02.
 - 03 parsing skips repeated section titles, header rows and one-cell captions. Worked-example fields (TPIN, TaxpayerName, ...) left in 03 are reported and not counted.
 - New metadata findings: the template's worked example left in 01 Nominations, 05 Classification or 06 Evidence Index; a dataset title that does not match the pack's own D1 description; two packs with the same title; a dictionary copied from another pack; a dictionary that lists its fields twice; a missing identifier. ZRA (the example's own institution) is exempt.
+
+## v1.7.1 (2026-12-31)
+MoFNP: USER LIST IFMIS is linked as the sample of the IFMIS User/Client Creation pack (PN NUMBER), confirmed by Howard. The confirmation wording in MDA-facing notes says "confirmed by the assessment team".

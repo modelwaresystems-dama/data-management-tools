@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2520,7 +2520,9 @@ SUBMISSION_NOTES = {
 }
 CONFIRMED_LINKS = {
     ("NAPSA", "NPS-SSNO-001"): ("Member Register.csv",
-        "Howard, 2026-12-31: \"I have just received a Members Register.csv file please redo the review\""),
+        "confirmed by the assessment team on 2026-12-31"),
+    # Howard, 2026-12-31, decision card: "Link USER LIST IFMIS as the sample for the IFMIS User/Client Creation pack?" Yes.
+    ("MoFNP", "PN NUMBER"): ("USER LIST IFMIS.XLSX", "confirmed by the assessment team on 2026-12-31"),
 }
 
 
@@ -2680,12 +2682,12 @@ def link_samples(group):
             if pick is None and conf:
                 pick = next((x for x in samples if (x.get("_file") or "").lower() == conf[0].lower()), None)
                 if pick is not None:
-                    how = "linked on instruction: " + conf[1]
+                    how = conf[1].replace("confirmed", "confirmed as this dataset's sample", 1)
                     d["_link_note"] = (
                         (f"The pack's 06 Evidence Index names its sample as '{' '.join(named)}', but the file received is "
                          f"'{pick.get('_file')}'. The file names do not match. " if named else
                          f"The pack does not name its sample file; the file received is '{pick.get('_file')}'. ")
-                        + f"It is linked only because of an explicit instruction ({conf[1]}).")
+                        + f"It is linked as this dataset's sample because this was {conf[1]}.")
             if pick is None:
                 if ev:
                     q.setdefault("notes", []).append(

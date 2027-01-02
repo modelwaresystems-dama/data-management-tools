@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.7.1"
+__version__ = "1.7.2"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -741,6 +741,12 @@ def read_mda_pack(wb, include_examples=False):
             elif cp and sr["result"] == "Met" and code not in ("D7", "M1", "M2", "M10"):  # pointer answers are checked against the sheets/attachments
                 sr.update(result="Partial", score=1)
                 sr.setdefault("notes", []).append(f"The answer repeats the worked example almost word for word ({int(cp[1] * 100)}% match). Confirm it describes this dataset.")
+            # v1.7.2: an answer that still carries placeholders ("TO CONFIRM", "TBC") is not complete
+            ph = re.findall(r"\bTO CONFIRM\b|\bTBC\b|\bto be confirmed\b|\bto be completed\b|complete before submission", r["response"] or "", re.I)
+            if ph and sr["result"] == "Met":
+                sr.update(result="Partial", score=1)
+            if ph and sr["result"] != "N/A":
+                sr.setdefault("notes", []).append(f"The answer still says '{ph[0]}' ({len(ph)} place{'s' if len(ph) > 1 else ''}). Replace each placeholder with the confirmed fact.")
             sr["response"] = r["response"]
             sr["evidence"] = r.get("evidence", "")
             reqs.append(sr)

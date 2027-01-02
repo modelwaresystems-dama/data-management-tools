@@ -186,3 +186,6 @@ The "Major finding" box lists each finding on its own line, with a tick box in t
 
 ## v1.7.1 (2026-12-31)
 MoFNP: USER LIST IFMIS is linked as the sample of the IFMIS User/Client Creation pack (PN NUMBER), confirmed by Howard. The confirmation wording in MDA-facing notes says "confirmed by the assessment team".
+
+## v1.7.2 (2027-01-02)
+An answer that still carries a placeholder ("TO CONFIRM", "TBC", "to be completed", "complete before submission") is capped at Partial, with a note asking for the confirmed fact. ZamStats 2025 Labour Force Survey pack scored.

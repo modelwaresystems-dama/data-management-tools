@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <title>Knowledge Area Workflow</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="version" content="1.9.0">
-<meta name="updated" content="2027-01-02T14:37:00+02:00">
+<meta name="version" content="1.10.0">
+<meta name="updated" content="2027-01-02T14:47:00+02:00">
 <meta name="mw-asset" content="true">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap">
@@ -14,7 +14,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text"
 h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.15;margin:0}h1{font-size:22px}h2{font-size:28px}h3{font-size:19px}
 header{background:#0b1f4b;color:#fff;padding:12px 20px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 header small{color:#c6d0ea}header .sp{flex:1}
-#mode{background:#c60d4c;color:#fff;padding:7px 20px;font-weight:600}#mode:empty{display:none}
+#mode{background:#c60d4c;color:#fff;padding:7px 20px;font-weight:600}#mode:empty{display:none}body.demo header{background:#5b3a00}body.demo header button,body.demo header select{background:#5b3a00;border-color:#e0b66a}body.demo header small{color:#f3dfb8}body.demo #mode{background:#ffc94d;color:#2b1a00;position:sticky;top:0;z-index:3}
 main{max-width:1180px;margin:auto;padding:22px 20px 70px}
 button,select,input,textarea{font:inherit;color:inherit}
 button{min-height:44px;padding:0 16px;border:1px solid var(--soft);background:var(--bg);cursor:pointer}button.go{background:var(--hot);border-color:var(--hot);color:light-dark(#fff,#26000f);font-weight:600}button:disabled{opacity:.5;cursor:default}
@@ -66,14 +66,25 @@ const L=k=>S.cfg.labels[k]||k,roleName=r=>(S.cfg.roles.find(x=>x.id===r)||{name:
 
 // Two ways in: a GitHub token acting as anyone on the list, or a personal access code through the worker.
 const store=()=>KAW.github({...REPO,token:mem.get("token")});
+// The demonstration is a separate copy of the records, for the token only. It reads the same proposals, evidence, rules and people, so new evidence reaches it by itself.
+// It saves only in its own folder, and marks each record and each entry. Anything else, the live records included, is refused.
+const DEMO="Demonstration",demo=()=>mem.get("demo")==="1"&&!!mem.get("token");
+const demoStore=()=>{const g=store(),W=ROOT+"/workflow_app/",own=p=>{if(!p.startsWith(W+"test/")||p.includes(".."))throw new Error("The demonstration cannot change that file. Nothing was saved.");return W+"demonstration/"+p.slice(W.length+5)},say=m=>m.replace(/^Workflow test:/,"Workflow demonstration, not a real finding:");
+  return{
+    async read(p){if(p===W+"workflow.json"){const f=await g.read(p);return f&&{...f,text:JSON.stringify({...JSON.parse(f.text),mode:"test"})}}return g.read(p.startsWith(W+"people.json")||p===ROOT+"/ontology.json"?p:own(p))},
+    list:async p=>g.list(own(p+"/").slice(0,-1)),raw:async p=>g.raw(own(p)),keep:async(p,c,m)=>g.keep(own(p),c,say(m)),
+    write:async(p,t,sha,m)=>{const q=own(p),d=JSON.parse(t);return g.write(q,JSON.stringify({demonstration:true,note:"Demonstration. One person plays every role. Never count anything here as a finding, a review or a decision.",...d,events:d.events.map(e=>({...e,demonstration:true}))},null,2)+"\n",sha,say(m))}}};
+const svc=()=>KAW.service(demo()?demoStore():store(),ROOT);
+// Text not saved yet stays with the records it was typed for.
+const aside={};function swapDemo(on){const was=on?"live":"demo",to=on?"demo":"live";aside[was]={};for(const k in drafts)if(!k.startsWith("pack|")){aside[was][k]=drafts[k];delete drafts[k]}Object.assign(drafts,aside[to]);mem.set("as."+was,mem.get("as"));mem.set("as",mem.get("as."+to)||mem.get("as"));mem.set("demo",on?"1":"");mem.set("overlap","");for(const k in tabs)delete tabs[k];open=null;S=null;load();scrollTo(0,0)}
 const net={
   async call(path,body){const r=await fetch(API+path,{method:body?"POST":"GET",cache:"no-store",headers:{"X-Access-Code":mem.get("code"),...(body?{"Content-Type":"application/json"}:{})},body:body&&JSON.stringify(body)});
     const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw Object.assign(new Error(j.error||"The service could not be reached ("+r.status+")."),{overlap:j.overlap,missing:j.missing});return j},
-  state(){return mem.get("token")?KAW.service(store(),ROOT).state(mem.get("as")):net.call("/state")},
-  upload(p,f){return mem.get("token")?KAW.service(store(),ROOT).upload(mem.get("as"),p,f.name,f.data):net.raw("/file?proposal="+encodeURIComponent(p)+"&name="+encodeURIComponent(f.name),f.data).then(r=>r.json()).then(j=>j.file)},
-  file(path){return(mem.get("token")?KAW.service(store(),ROOT).file(mem.get("as"),path):net.raw("/file?path="+encodeURIComponent(path))).then(r=>r.blob())},
+  state(){return mem.get("token")?svc().state(mem.get("as")):net.call("/state")},
+  upload(p,f){return mem.get("token")?svc().upload(mem.get("as"),p,f.name,f.data):net.raw("/file?proposal="+encodeURIComponent(p)+"&name="+encodeURIComponent(f.name),f.data).then(r=>r.json()).then(j=>j.file)},
+  file(path){return(mem.get("token")?svc().file(mem.get("as"),path):net.raw("/file?path="+encodeURIComponent(path))).then(r=>r.blob())},
   async raw(path,body){const r=await fetch(API+path,{method:body?"POST":"GET",cache:"no-store",headers:{"X-Access-Code":mem.get("code"),...(body?{"Content-Type":"text/plain"}:{})},body});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||"The service could not be reached ("+r.status+").");return r},
-  act(a){return mem.get("token")?KAW.service(store(),ROOT).act(mem.get("as"),a):net.call("/act",a)}
+  act(a){return mem.get("token")?svc().act(mem.get("as"),a):net.call("/act",a)}
 };
 async function loadPeople(){const f=await store().read(ROOT+"/workflow_app/people.json");if(!f)throw new Error("The token opens GitHub, but not the workflow data.");people={...JSON.parse(f.text),sha:f.sha}}
 async function load(){
@@ -86,7 +97,7 @@ async function load(){
 // Trial answers not saved yet stay in this tab, so a reload keeps them. Signing out clears them.
 const unsaved={get:i=>JSON.parse(mem.get("trial."+i)||"{}"),set:(i,o)=>mem.set("trial."+i,Object.keys(o).length?JSON.stringify(o):""),packs:()=>packs?packs.items.filter(i=>mem.get("trial."+i.id)).map(i=>i.id):[]};
 addEventListener("beforeunload",e=>{if(unsaved.packs().length)e.preventDefault()});
-function leave(){if(unsaved.packs().length&&!confirm("Some answers are not saved: "+unsaved.packs().join(", ")+". Sign out and lose them?"))return;if(packs)packs.items.forEach(i=>unsaved.set(i.id,{}));mem.set("token","");mem.set("code","");mem.set("as","");mem.set("overlap","");for(const k in drafts)delete drafts[k];S=people=packs=open=null;$("#mode").textContent="";$("#who").replaceChildren();signIn()}
+function leave(){if(unsaved.packs().length&&!confirm("Some answers are not saved: "+unsaved.packs().join(", ")+". Sign out and lose them?"))return;if(packs)packs.items.forEach(i=>unsaved.set(i.id,{}));mem.set("token","");mem.set("code","");mem.set("as","");mem.set("overlap","");mem.set("demo","");for(const k in aside)delete aside[k];for(const k in drafts)delete drafts[k];S=people=packs=open=null;$("#mode").textContent="";document.body.classList.remove("demo");document.title="Knowledge Area Workflow";$("#who").replaceChildren();signIn()}
 // The browser's password manager holds the token, never this page. "way" only remembers which box to open.
 const ACCOUNT="Knowledge Area Workflow";
 const way={get(){try{return localStorage.getItem("kaw.way")||""}catch(e){return""}},token(){try{localStorage.setItem("kaw.way","token")}catch(e){}}};
@@ -103,9 +114,9 @@ function signIn(msg,byToken){
     h("p.soft.small","This page keeps your code or token only until you close this tab.")));
 }
 function head(){
-  $("#mode").textContent=S.cfg.mode==="test"?"Test copy. Nothing recorded here counts as a real finding.":"";
+  const on=demo();document.body.classList.toggle("demo",on);document.title=(on?DEMO+": ":"")+"Knowledge Area Workflow";$("#mode").textContent=on?"DEMONSTRATION. One person plays every role. Nothing recorded here is a real finding, review or decision.":"";
   const w=$("#who");w.replaceChildren();
-  if(people){const s=h("select",{id:"as",ariaLabel:"Act as",onchange(){mem.set("as",s.value);load()}},people.people.map(p=>h("option",{value:p.id},p.name)));s.value=mem.get("as");w.append(s,h("button",{onclick(){open="people";draw();scrollTo(0,0)}},"Administration"),h("button",{onclick(){packs=null;open="packs";drawPacks();scrollTo(0,0)}},"Reading packs"))}
+  if(people){const s=h("select",{id:"as",ariaLabel:"Act as",onchange(){mem.set("as",s.value);load()}},people.people.map(p=>h("option",{value:p.id},p.name)));s.value=mem.get("as");w.append(s,h("button",{onclick(){swapDemo(!on)}},on?"Leave the demonstration":"Open the demonstration"),!on&&h("button",{onclick(){open="people";draw();scrollTo(0,0)}},"Administration")||"",!on&&h("button",{onclick(){packs=null;open="packs";drawPacks();scrollTo(0,0)}},"Reading packs")||"")}
   else w.append(h("span",S.me.name));
   w.append(h("button",{onclick:load},"Reload"),h("button",{onclick:leave},"Sign out"));
 }
@@ -117,7 +128,7 @@ function draw(){
   if(!S)return;if(open==="new")return drawNew();if(open==="people")return drawPeople();if(open==="packs"&&people)return drawPacks();
   const p=open&&S.proposals.find(x=>x.id===open);if(p)return drawOne(p);
   const box=h("ul.list"),fill=()=>{const r=S.proposals.filter(p=>(filter==="all"||(filter==="mine"?mine(p).length:p.wording.classification===filter))&&p.wording.label.toLowerCase().includes(q.toLowerCase()));
-    box.replaceChildren(...(r.length?r.map(p=>h("li",h("button",{onclick(){open=p.id;draw();scrollTo(0,0);main.focus()}},h("span",h("b",p.wording.label),h("br"),h("span.soft.small",p.wording.classification+", "+p.stage+(p.exhibits?`, evidence ${p.exhibits.filter(x=>x.status==="supplied").length} of ${p.exhibits.length}`:""))),
+    box.replaceChildren(...(r.length?r.map(p=>h("li",h("button",{onclick(){open=p.id;draw();scrollTo(0,0);main.focus()}},h("span",h("b",p.wording.label),h("br"),h("span.soft.small",p.wording.classification+", "+(demo()&&p.events.length?DEMO+", ":"")+p.stage+(p.exhibits?`, evidence ${p.exhibits.filter(x=>x.status==="supplied").length} of ${p.exhibits.length}`:""))),
       h("span",h("span.mini",STEPS().map((s,i)=>h("i"+(i<at(p)?".was":i===at(p)?".now":"")))),h("span.small",doing(p),mine(p).length>0&&h("span.you",` · ${mine(p).length} for you`)))))):[h("li",h("p","Nothing matches."))]))};
   const n=S.proposals.reduce((a,p)=>a+mine(p).length,0),names=[["all",`All ${S.proposals.length}`],["mine",`For you: ${n}`],...S.cfg.classifications.map(c=>[c,c])];
   const s=h("input",{type:"search",id:"find",placeholder:"Find a proposal",ariaLabel:"Find a proposal",value:q,oninput(){q=s.value;fill()}});
@@ -131,7 +142,7 @@ const evid=list=>list&&list.length?h("ul",list.map(e=>h("li",{style:"overflow-wr
 const VERB={evidence:"Added evidence to",rank:"Ranked the evidence in",withdraw:"Withdrew evidence from",create:"Proposed it",agree:"Agreed the justification",revise:"Changed the wording",finding:"Recorded a finding",confirm:"Confirmed the finding on the new wording",respond:"Answered the concern",view:"Recorded a view",close:"Compared the view with the findings",decide:"Recorded a decision",appeal:"Appealed",rule:"Ruled on an appeal"};
 function entry(e){
   const c=e.code&&S.cfg.codes[e.code];
-  return h("div.entry",h("div.small.soft",`${e.by.name}, ${roleName(e.by.role)}, ${when(e.at)}`),h("div",h("b",VERB[e.act]+(e.act==="rule"&&!e.hidden?(e.upheld?": appeal succeeds":": appeal fails"):"")),c&&[" ",h("span.tag"+(e.code==="F"?".hot":""),c)],["evidence","rank","withdraw"].includes(e.act)&&!e.hidden&&` ${e.target}`),
+  return h("div.entry",h("div.small.soft",`${e.by.name}, ${roleName(e.by.role)}, ${when(e.at)}`," ",demo()&&h("span.tag.hot",DEMO)),h("div",h("b",VERB[e.act]+(e.act==="rule"&&!e.hidden?(e.upheld?": appeal succeeds":": appeal fails"):"")),c&&[" ",h("span.tag"+(e.code==="F"?".hot":""),c)],["evidence","rank","withdraw"].includes(e.act)&&!e.hidden&&` ${e.target}`),
     e.hidden?h("p.soft","Hidden until you record your own view."):[e.confidence&&h("p","Confidence in the evidence: "+e.confidence),e.text&&h("p.text",e.text),e.gaps&&h("p.text","Missing: "+e.gaps),e.ref&&h("p.text","Reference: "+e.ref),evid(e.evidence),e.file&&h("p","File: "+e.file.name),e.tables&&e.tables.length>0&&h("p",e.tables.reduce((a,t)=>a+t.count,0)+" rows"),e.ranks&&h("p",(S.cfg.evidenceRanks||[]).map(r=>[r,Object.values(e.ranks).filter(x=>x===r).length]).filter(x=>x[1]).map(([r,n])=>`${r}: ${n}`).join(", ")),
       e.changes&&h("dl",Object.keys(e.changes).map(k=>[h("dt",L(k)),h("dd",h("p.text.soft","Before: "+((k==="introducedBy"?intro(e.was[k]):e.was[k])||"empty")),h("p.text","After: "+((k==="introducedBy"?intro(e.changes[k]):e.changes[k])||"empty")))]))]);
 }
@@ -150,7 +161,7 @@ function form(key,title,fields,label,send,extra,done){
   return h("form.act",{oninput:keep,onclick:keep,onsubmit:async e=>{e.preventDefault();b.disabled=true;msg.textContent="Saving.";
     try{const r=await net.act({...await send(d),overlapReason:mem.get("overlap")});delete drafts[key];if(done)done();const p=r.proposal,i=S.proposals.findIndex(x=>x.id===p.id);i<0?S.proposals.push(p):S.proposals[i]=p;open=p.id;draw()}
     catch(x){b.disabled=false;msg.textContent=x.message+(x.missing?" Missing: "+x.missing.map(L).join(", ")+".":"");
-      if(x.overlap&&!over.firstChild){const i=h("input",{id:"overlap",oninput(){mem.set("overlap",i.value)}});over.append(h("label",{htmlFor:"overlap"},"Why is the same person acting as "+x.overlap.map(roleName).join(" and ")+" too?"),h("p.soft.small","Shown on the proposal. Kept for your next steps in this tab."),i);i.focus()}}}},
+      if(x.overlap&&!over.firstChild){const i=h("input",{id:"overlap",oninput(){mem.set("overlap",i.value)}});if(demo()){i.value=DEMO+": one person plays every role.";mem.set("overlap",i.value)}over.append(h("label",{htmlFor:"overlap"},"Why is the same person acting as "+x.overlap.map(roleName).join(" and ")+" too?"),h("p.soft.small","Shown on the proposal. Kept for your next steps in this tab."),i);i.focus()}}}},
     title&&h("h3",{style:"margin-top:10px"},title),extra,fields.map(mk),over,msg,h("p",{style:"margin-bottom:0"},b));
 }
 const why={k:"text",label:"Explanation"},evf={k:"evidence",type:"evidence",label:"Evidence"},codeF=t=>({k:"code",type:"choice",label:t,options:Object.entries(S.cfg.codes)});
@@ -227,11 +238,19 @@ function evidenceForm(p,t,key,base){
     wrap.replaceChildren(h("summary","Add evidence to "+t.target),f)};
   paint();return wrap;
 }
+// In the demonstration one person plays everyone, so the page says whose turn it is and switches to them.
+const TURN={agree:"agree the justification",respond:"answer the concern in",finding:"rank the evidence, then record a finding for",view:"rank the evidence no protocol checks, then record an own view",close:"compare that view with the findings",rule:"rule on the appeal",decide:"record the decision"};
+function turn(p){
+  if(!demo())return null;const t=p.todo.find(t=>t.mine)||p.todo.find(t=>!(t.act==="view"&&p.views.length));
+  if(!t)return h("div.box",h("b",p.step==="approved"||p.step==="ended"?"This demonstration is finished. ":"Nothing is open now."),p.step==="approved"||p.step==="ended"?"The full history is at the bottom of this page.":"");
+  const who=people.people.filter(x=>x.roles.some(r=>t.roles.includes(r))),to=x=>h("button.go",{onclick(){mem.set("as",x.id);load()}},"Act as "+x.name);
+  return h("div.box",{id:"turn"},h("p",{style:"margin:0 0 8px"},h("b","Next step: "),t.roles.map(roleName).join(" or ")+" must "+TURN[t.act]+(["finding","respond"].includes(t.act)?` ${t.target} ${prot(p,t.target).name}`:"")+"."),t.mine?h("b","You are acting in this role now."):who.length?h("div.row",who.map(to)):"Nobody on the list has this role.");
+}
 function drawOne(p){
   const forms=(...a)=>[...p.todo,...p.can].filter(t=>t.mine&&a.some(([k,x])=>t.act===k&&(x===undefined||t.target===x))).map(t=>actForm(p,t));
   const wait=a=>[...new Set(p.todo.filter(t=>a.includes(t.act)&&!t.mine).flatMap(t=>t.roles))].map(roleName).join(", ");
   const appeals=t=>p.appeals.filter(a=>a.target===t).map(a=>[entry(a),a.ruling&&entry(a.ruling),forms(["rule",a.n])]);
-  main.replaceChildren(h("div",back()),h("h2",{style:"margin-top:16px"},p.wording.label),h("p",h("span.tag",p.wording.classification)," ",h("span.tag",p.stage),p.lastAt&&h("span.soft.small"," Last change "+when(p.lastAt))),
+  main.replaceChildren(h("div",back()),h("h2",{style:"margin-top:16px"},p.wording.label),h("p",h("span.tag",p.wording.classification)," ",h("span.tag",p.stage)," ",demo()&&h("span.tag.hot",DEMO),p.lastAt&&h("span.soft.small"," Last change "+when(p.lastAt))),turn(p)||"",
     h("ol.steps",STEPS().map((s,i)=>h("li"+(i<at(p)?".was":i===at(p)?".now":""),{"aria-current":i===at(p)?"step":null},s[1]))),
     h("div",p.overlaps.length>0&&h("div.box",h("b","One person holds several roles here"),p.overlaps.map(o=>h("p.text",`${o.person}: ${o.roles.map(roleName).join(", ")}. ${o.reasons.length?"Reason given: "+o.reasons.join("; "):""}`)))),
     h("section",h("h3","Proposal"),forms(["agree"]),h("dl",KAW.FIELDS.filter(f=>!["label","classification"].includes(f)&&p.wording[f]).map(f=>[h("dt",L(f)),h("dd.text",f==="introducedBy"?intro(p.wording[f]):p.wording[f])])),forms(["revise"])),

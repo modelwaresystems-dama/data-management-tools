@@ -189,3 +189,7 @@ MoFNP: USER LIST IFMIS is linked as the sample of the IFMIS User/Client Creation
 
 ## v1.7.2 (2027-01-02)
 An answer that still carries a placeholder ("TO CONFIRM", "TBC", "to be completed", "complete before submission") is capped at Partial, with a note asking for the confirmed fact. ZamStats 2025 Labour Force Survey pack scored.
+
+## Scorer page v1.21.0: MDA submission summary
+One row per MDA at the top of the page: datasets submitted (with metadata, data only), readiness score, M1-M10 score, result counts and where the submission stands. The score averages only datasets that came with metadata (every layout except `sample_only`); the average of all datasets is shown underneath. "Print summary (PDF)" opens the same table as an A4 landscape report. Both follow the Organisation picker.
+Submissions that were received but have no score, and remarks on the counts, come from `scored/Submission_Notes.json` in the private storage repo. Remove an `unscored` entry once that submission is scored.

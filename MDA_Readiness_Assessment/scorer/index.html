@@ -10,8 +10,8 @@ return F(isReq?new Request(u2,input):u2,i2).then(function(r){if(!r.ok||(r.header
 if(o&&!Array.isArray(o)&&o.type==="file"&&typeof o.sha==="string"&&typeof o.path==="string"&&o.encoding==="base64"&&typeof o.content==="string")return new Response(dec(o.content),{status:200,headers:{"content-type":"application/octet-stream"}});return r;});});}}catch(e){}return F(input,init);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="1.20.0">
-<meta name="updated" content="2026-12-23 10:30 SAST">
+<meta name="version" content="1.21.0">
+<meta name="updated" content="2027-01-02 11:30 SAST">
 <title>MDA Readiness Scorer</title>
 <meta name="description" content="Drop completed MDA response workbooks to auto-score D1-D13, M1-M10 and C1-C5 and download the scored workbook with follow-ups. Digital Zambia Acceleration Project.">
 <style>
@@ -74,6 +74,10 @@ ul.iss li.okq,ul.iss li .resp{display:none}ul.iss.filtered li{display:none}ul.is
 .zcav{margin-top:4px;color:#9a3412;font-size:12px}
 .resp{margin:3px 0 6px;padding:4px 8px;background:#f6f8fa;border-left:3px solid #c9d4de;white-space:pre-wrap}.fnote{margin:2px 0 4px}.fnote a{cursor:pointer}
 .err{color:var(--bad)}
+.sumcard h2{font-size:16px;margin:0}.sumhead{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.sumwrap{overflow-x:auto}.sumtab{min-width:860px;margin-top:8px}.sumtab td.num,.sumtab th.num{text-align:right;font-variant-numeric:tabular-nums}
+.sumtab td.num .small,.sumtab .pill,.sumtab .dt{white-space:nowrap}.sumtab a{color:var(--brand)}
+.sumtab .big{font-size:16px;font-weight:700}.sumtab tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:0}
 footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:var(--muted)}
 </style>
 </head>
@@ -108,6 +112,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:v
   <button class="btn primary" id="btnSend" disabled title="Add the ticked datasets to the MDA Assessor Console">➡ Send to Assessor Console</button>
   <span class="small muted" id="orgNote"></span>
  </div>
+ <div id="mdaSummary"></div>
  <div id="out"></div>
  <div id="profView" class="profview" hidden></div>
 </main>
@@ -157,14 +162,52 @@ function render(){
   const n=k=>ds.filter(d=>d.summary&&d.summary.determination===k).length; const sc=ds.map(d=>d.summary&&d.summary.score_pct).filter(v=>v!=null);
   const mean=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length*10)/10:'-';
   return '<details class="org" data-org="'+esc(o)+'"'+(orgClosed.has(o)?'':' open')+'><summary><span><label class="pickorg" title="Tick every dataset of this organisation"><input type="checkbox" data-pickorg="'+esc(o)+'"'+(ds.length&&rs.every(r=>(r.datasets||[]).every((d,i)=>picked.has(dkey(r,i))))?' checked':'')+'></label><b class="org-name">'+esc(o)+'</b> <span class="small muted">'+rs.length+' file(s) · '+ds.length+' dataset(s)</span></span>'
-   +'<span class="small"><span class="pill Ready">'+n('Ready')+' Ready</span> <span class="pill Ready-with-gaps">'+n('Ready with gaps')+' With gaps</span> <span class="pill Not-ready">'+n('Not ready')+' Not ready</span> · mean '+mean+'%'
+   +'<span class="small"><span class="pill Ready">'+n('Ready')+' Ready</span> <span class="pill Ready-with-gaps">'+n('Ready with gaps')+' With gaps</span> <span class="pill Not-ready">'+n('Not ready')+' Not ready</span> · mean of all datasets '+mean+'%'
    +(orgFilter?'':' · <a href="#" class="only" data-org="'+esc(o)+'">show only this</a>')+'</span></summary><div class="org-body">'+znadaPanel(o,rs)+zrdPanel(o,rs)+rs.map(card).join('')+'</div></details>'; });
+ renderSummary();
  const out=document.getElementById('out'); out.innerHTML=groups.join('');
  out.querySelectorAll('details.org').forEach(d=>d.addEventListener('toggle',()=>{ d.open?orgClosed.delete(d.dataset.org):orgClosed.add(d.dataset.org); }));
  out.querySelectorAll('label.pickorg').forEach(l=>l.addEventListener('click',e=>e.stopPropagation()));
  updSend();
  out.querySelectorAll('a.only').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); orgFilter=a.dataset.org; orgClosed.delete(orgFilter); render(); window.scrollTo(0,0); });
 }
+// ---- MDA submission summary (v1.21.0, Howard 2027-01-02): one row per MDA, datasets submitted and readiness score ----
+// The score averages only datasets that came with metadata: a data file on its own scores 3-9% and would hide the real position.
+let subNotes=[], subNotesErr='';  // from scored/Submission_Notes.json: submissions that have no score, and remarks on the counts
+const avg1=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length*10)/10:null;
+const noteOrg=n=>MDAScorer.ENTITY_NAMES[String(n.entity||'').toUpperCase()]||n.entity||'';
+function summaryRows(){
+ const orgs=[...new Set(results.map(orgOf).concat(subNotes.map(noteOrg)))].filter(o=>o&&(!orgFilter||o===orgFilter)).sort((a,b)=>a.localeCompare(b));
+ return orgs.map(o=>{ const rs=results.filter(r=>orgOf(r)===o), ok=rs.filter(r=>!r.error), all=ok.flatMap(r=>(r.datasets||[]).filter(d=>d.summary).map(d=>({r,d})));
+  const meta=all.filter(x=>x.r.layout!=='sample_only'), sc=meta.map(x=>x.d.summary.score_pct).filter(v=>v!=null), n=k=>all.filter(x=>x.d.summary.determination===k).length;
+  const block={}; meta.forEach(x=>[].concat(x.d.summary.blocking_not_met||[],x.d.summary.blocking_partial||[]).forEach(c=>block[c]=(block[c]||0)+1));
+  const top=Object.keys(block).sort((a,b)=>block[b]-block[a]||MDAScorer.CODES.indexOf(a)-MDAScorer.CODES.indexOf(b));
+  const ready=n('Ready'), gaps=n('Ready with gaps'), not=n('Not ready'), dataOnly=all.length-meta.length;
+  const stage=!all.length?'Nothing scored yet':!meta.length?'Data only, metadata pack outstanding':ready===all.length?'Ready':dataOnly?'Part received: metadata for '+meta.length+' of '+all.length+' datasets':(ready+gaps)?'Metadata received, '+(ready+gaps)+' of '+all.length+' ready or ready with gaps':'Metadata received, gaps to fix';
+  const stamps=ok.map(r=>MDAScorer.sastStamp(r.scored_at)).filter(Boolean).sort(), notes=subNotes.filter(x=>noteOrg(x)===o);
+  return {o,hasRows:rs.length>0,total:all.length,meta:meta.length,dataOnly,ready,gaps,not,stage,score:avg1(sc),lo:sc.length?Math.min(...sc):null,hi:sc.length?Math.max(...sc):null,
+   sc,mpct:avg1(meta.map(x=>(x.d.summary.part_pct||{}).B).filter(v=>v!=null)),allMean:avg1(all.map(x=>x.d.summary.score_pct).filter(v=>v!=null)),top:top.slice(0,3).map(c=>c+' '+(MDAScorer.TITLES[c]||'')+' ('+block[c]+' of '+meta.length+')'),
+   errors:rs.length-ok.length,last:stamps.length?stamps[stamps.length-1].slice(0,10):'',unscored:notes.filter(x=>x.type==='unscored'),remarks:notes.filter(x=>x.type!=='unscored')}; }); }
+const SUMMARY_HOW='<b>How the score is worked out.</b> Readiness score is the average over the datasets that came with metadata, covering all requirements (D1-D13, M1-M10, C1-C5). "Metadata items" is the same average for M1-M10 only. Data files sent without metadata are counted as submitted but left out of both averages, because a data file on its own cannot answer the requirements; the average with them included is shown underneath.';
+function summaryTable(rows,link){ const sum=k=>rows.reduce((a,x)=>a+x[k],0);
+ const pills=x=>(x.ready?'<span class="pill Ready">'+x.ready+' Ready</span> ':'')+(x.gaps?'<span class="pill Ready-with-gaps">'+x.gaps+' With gaps</span> ':'')+(x.not?'<span class="pill Not-ready">'+x.not+' Not ready</span>':'')||'–';
+ return '<table class="sumtab"><thead><tr><th>MDA</th><th class="num">Datasets submitted</th><th class="num">Readiness score</th><th class="num">Metadata items (M1-M10)</th><th>Result</th><th>Where it stands</th><th>Last scored</th></tr></thead><tbody>'
+ +rows.map(x=>'<tr><td>'+(link&&x.hasRows?'<a href="#" class="sumorg" data-org="'+esc(x.o)+'" title="Show only this MDA">'+esc(x.o)+'</a>':'<b>'+esc(x.o)+'</b>')+'</td>'
+  +'<td class="num"><span class="big">'+x.total+'</span>'+(x.total?'<div class="small muted">'+x.meta+' with metadata<br>'+x.dataOnly+' data only</div>':'')+(x.unscored.length?'<div class="small muted">+ '+x.unscored.length+' not scored</div>':'')+'</td>'
+  +'<td class="num">'+(x.score==null?'<span class="muted">No metadata yet</span>':'<span class="big">'+x.score+'%</span>'+(x.meta>1&&x.lo!==x.hi?'<div class="small muted">range '+x.lo+'% to '+x.hi+'%</div>':''))+(x.dataOnly&&x.allMean!=null?'<div class="small muted">'+(x.meta?'all '+x.total+' datasets: ':'data files alone: ')+x.allMean+'%</div>':'')+'</td>'
+  +'<td class="num">'+(x.mpct==null?'<span class="muted">–</span>':x.mpct+'%')+'</td><td>'+pills(x)+'</td>'
+  +'<td><b>'+esc(x.stage)+'</b>'+(x.top.length?'<div class="small">Blocking most often: '+esc(x.top.join(', '))+'</div>':'')+x.unscored.map(u=>'<div class="small">Received, not scored: '+esc(u.title)+(u.received?' ('+esc(u.received)+')':'')+'. '+esc(u.note)+'</div>').join('')+x.remarks.map(u=>'<div class="small">Note: '+esc(u.note)+'</div>').join('')+(x.errors?'<div class="small err">'+x.errors+' file(s) could not be read</div>':'')+'</td><td class="small dt">'+esc(x.last||'–')+'</td></tr>').join('')
+ +'</tbody>'+(rows.length>1?'<tfoot><tr><td>'+rows.length+' MDAs</td><td class="num">'+sum('total')+'<div class="small muted">'+sum('meta')+' with metadata<br>'+sum('dataOnly')+' data only</div></td><td class="num">'+(avg1(rows.flatMap(x=>x.sc))==null?'–':avg1(rows.flatMap(x=>x.sc))+'%')+'<div class="small muted">average of '+sum('meta')+'<br>with metadata</div></td><td></td><td>'+pills({ready:sum('ready'),gaps:sum('gaps'),not:sum('not')})+'</td><td></td><td></td></tr></tfoot>':'')+'</table>'; }
+function renderSummary(){ const el=document.getElementById('mdaSummary'), rows=results.length||subNotes.length?summaryRows():[]; if(!rows.length){ el.innerHTML=''; return; }
+ el.innerHTML='<div class="card sumcard"><div class="sumhead"><h2>MDA submission summary</h2><button class="btn primary" id="btnSumPdf" title="Open the summary as a one-table report to print or save as PDF">🖨 Print summary (PDF)</button></div>'
+  +'<div class="sumwrap">'+summaryTable(rows,true)+'</div>'+(subNotesErr?'<p class="small err">'+esc(subNotesErr)+'</p>':'')+'<p class="small muted" style="margin:8px 0 0">'+SUMMARY_HOW+'</p></div>';
+ document.getElementById('btnSumPdf').onclick=()=>{ openReport(summaryReport()); document.getElementById('status').textContent='MDA submission summary opened in a new tab: choose Print or save as PDF.'; };
+ el.querySelectorAll('a.sumorg').forEach(a=>a.onclick=e=>{ e.preventDefault(); orgFilter=a.dataset.org; orgClosed.delete(orgFilter); render(); }); }
+function summaryReport(){ const rows=summaryRows(), pn=provisionalNote(), title='MDA Submission Summary'+(orgFilter?' · '+orgFilter:'');
+ const head='<h1>'+esc(title)+'</h1><div class="muted">Digital Zambia Acceleration Project · MDA Dataset and Metadata Readiness Assessment · produced '+esc(MDAScorer.sastStamp())+' · Scorer v'+esc(meta('version'))+', scoring engine v'+esc(MDAScorer.version)+'</div>'
+  +(pn?'<p class="warn"><b>'+esc(pn)+'</b></p>':'')+(subNotesErr?'<p class="warn">'+esc(subNotesErr)+'</p>':'');
+ return {title,doc:reportDoc(title,head+summaryTable(rows,false)+'<p class="muted">'+SUMMARY_HOW+'</p><p class="muted">Automated first pass. An assessor confirms each result before it is reported.</p>',
+  '@page{size:A4 landscape;margin:10mm}body{max-width:none;font-size:11px;line-height:1.3}h1{font-size:20px}th,td{padding:3px 6px}p{margin:6px 0}td.num .small,.pill,.dt{white-space:nowrap}.sumtab td.num,.sumtab th.num{text-align:right}.big{font-size:14px;font-weight:700}.small{font-size:10px}.err{color:#b4232a}tr{break-inside:avoid}tfoot{display:table-row-group}tfoot td{font-weight:600;background:#f6f8fa}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}')}; }
 function card(r){
   if(r.error) return '<div class="card"><b>'+esc(r.file)+'</b><div class="err">'+esc(r.error)+'</div></div>';
   const o=r.overall;
@@ -353,6 +396,8 @@ async function loadFromGithub(auto){ const st=document.getElementById('status');
   try{ const base=(c.path||'').replace(/^\/+|\/+$/g,''); const parent=base.includes('/')?base.slice(0,base.lastIndexOf('/')):''; const dir=(parent?parent+'/':'')+'scored';
     const api='https://api.github.com/repos/'+c.owner+'/'+c.repo+'/contents/'+dir.split('/').map(encodeURIComponent).join('/');
     const list=await ghJson(c,api+'?ref='+encodeURIComponent(c.branch)); if(!list){ st.textContent='No scored responses in '+c.repo+'/'+dir+' yet.'; return; }
+    subNotes=[]; subNotesErr=''; const nf=list.find(x=>x.name==='Submission_Notes.json');
+    if(nf) try{ const nj=await ghJson(c,api+'/Submission_Notes.json?ref='+encodeURIComponent(c.branch)); subNotes=JSON.parse(b64d(nj.content)).notes||[]; }catch(e){ subNotesErr='The list of submissions without a score could not be loaded, so this summary may be missing some.'; }
     let n=0; for(const f of list.filter(x=>x.type==='file'&&/__SCORED\.json$/.test(x.name))){ const j=await ghJson(c,api+'/'+encodeURIComponent(f.name)+'?ref='+encodeURIComponent(c.branch));
       if(j&&j.content){ const r=JSON.parse(b64d(j.content)); r._source='GitHub'; r._json=f.name; if(!r.mda_name){ const nm=MDAScorer.institutionOf(r,f.name); if(nm){ r.mda_name=nm; r.mda_name_source='folder'; } } results=results.filter(x=>(x.source_path||x.file)!==(r.source_path||r.file)); results.push(r); n++; } }
     st.textContent=n+' scored response(s) loaded from '+c.repo+'/'+dir; render();
@@ -462,6 +507,25 @@ function datasetReport(r,d,n){ const s=d.summary; const blockCodes=new Set([].co
 // The Client's approval of the weights is recorded on the console's Inception tab, in this browser. Without it, every report says so.
 function provisionalNote(){ let c=null; try{ c=(JSON.parse(localStorage.getItem('mdaReadiness.v1'))||{}).mfpiCfg; }catch(e){}
   return c&&c.approved&&String(c.approvedBy||'').trim()&&c.approvedDate?'':"Provisional. Scored on draft weights that the Client has not yet approved. To be scored again after approval."; }
+// page shell shared by the fix-list report and the MDA summary (v1.21.0)
+function reportDoc(title,content,extraCss){
+  const css=`body{font:13px/1.45 Calibri,"Segoe UI",Arial,sans-serif;color:#1b2733;margin:24px 32px;max-width:1050px}
+h1{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:24px;margin:0 0 4px}h2{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:20px;border-bottom:2px solid #0A7AB0;padding-bottom:4px;margin-top:28px}
+h3{font-size:15px;color:#0B5D8A;margin:22px 0 4px}h4{font-size:13px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.03em;color:#34495e}
+.muted{color:#5b6b7b}.kv{margin:4px 0}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
+.Ready{background:#e5f4ec;color:#157f4b}.Ready-with-gaps{background:#fdf3dc;color:#9a6700}.Not-ready{background:#fbe7e7;color:#b4232a}
+table{border-collapse:collapse;width:100%;margin:6px 0}th,td{border:1px solid #dde4ea;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef3f7}
+ul.ck{list-style:none;margin:2px 0 6px 0;padding:0}ul.ck>li{margin:3px 0;padding-left:1.5em;text-indent:-1.5em}ul.ck li.info{padding-left:1.5em;text-indent:0;color:#5b6b77;font-style:italic}ul.mc li.done,ul.ck li.done{color:#7a8a96;text-decoration:line-through}.box{cursor:pointer;font-size:1.1em}ol.alt{margin:3px 0 3px 1.6em;padding-left:1.2em;text-indent:0}ol.alt li{margin:2px 0}ul.why{margin:2px 0 6px 1.2em;padding:0;color:#4a5a66}ul.why ul{margin:2px 0 2px 1.2em}.lbl{font-weight:700;margin-top:4px;font-size:.92em;text-transform:uppercase;letter-spacing:.03em;color:#33475b}.guide{margin-top:6px}table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
+.zn{background:#eef7fc;border-left:3px solid #0A7AB0;padding:4px 8px;margin-top:4px}.warn{background:#FFF4E5;border-left:3px solid #F0C36D;padding:4px 8px}
+.sample{background:#fbf7ee;border-left:3px solid #9a6700;padding:6px 10px;margin:6px 0}.sample ul{margin:4px 0 4px 18px;padding:0}
+.ds{page-break-inside:auto;border-top:1px solid #dde4ea;margin-top:16px}.pb{page-break-before:always}.bar{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #dde4ea;margin-bottom:10px;display:flex;gap:8px}
+.bar button{font:inherit;padding:6px 12px;border:1px solid #0B5D8A;border-radius:6px;background:#fff;color:#0B5D8A;cursor:pointer}.bar button.p{background:#0B5D8A;color:#fff}
+@media print{.bar{display:none}body{margin:0}@page{margin:16mm 14mm}}`;
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+css+(extraCss||'')+'</style></head><body>'
+   +'<div class="bar"><button class="p" onclick="window.print()">Print or save as PDF</button><button id="dlw">Download Word (.doc)</button><button id="dlh">Download HTML</button></div>'+content
+   +'<script>const fn='+JSON.stringify(title.replace(/[^\w ·-]+/g,'').replace(/[ ·]+/g,'_'))+';function dl(n,t,b){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click();}'
+   +'function clean(){const c=document.documentElement.cloneNode(true);c.querySelector(".bar").remove();c.querySelectorAll("script").forEach(s=>s.remove());return "<!DOCTYPE html>"+c.outerHTML;}'
+   +'document.getElementById("dlw").onclick=()=>dl(fn+".doc","application/msword","\\ufeff"+clean());document.getElementById("dlh").onclick=()=>dl(fn+".html","text/html",clean());<\/script></body></html>'; }
 function buildReport(scope){ const {sel,anyTick}=scope||reportScope(); if(!sel.length) return null; const one=sel.length===1&&sel[0].ds.length===1?sel[0].ds[0]:null;  // one dataset: report named after it (v1.14.0)
   const byOrg={}; sel.forEach(x=>{ const o=orgOf(x.r); (byOrg[o]=byOrg[o]||[]).push(x); });
   const orgs=Object.keys(byOrg).sort((a,b)=>a.localeCompare(b)); const stamp=MDAScorer.sastStamp(); const ver=document.querySelector('meta[name="version"]').content;
@@ -476,27 +540,11 @@ function buildReport(scope){ const {sel,anyTick}=scope||reportScope(); if(!sel.l
     if(inst.length) body+='<p><b>For the submission as a whole:</b> '+esc(inst.map(c=>c.check).join('; '))+'.</p>';
     body+=all.map((y,i)=>datasetReport(y.r,y.d,i+1)).join('')+'</div>'; });
   const title='MDA Readiness: what to fix'+(one?' · '+(one.title||one.identifier):orgs.length===1?' · '+orgs[0]:'');
-  const css=`body{font:13px/1.45 Calibri,"Segoe UI",Arial,sans-serif;color:#1b2733;margin:24px 32px;max-width:1050px}
-h1{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:24px;margin:0 0 4px}h2{font-family:Cambria,Georgia,serif;color:#0B5D8A;font-size:20px;border-bottom:2px solid #0A7AB0;padding-bottom:4px;margin-top:28px}
-h3{font-size:15px;color:#0B5D8A;margin:22px 0 4px}h4{font-size:13px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.03em;color:#34495e}
-.muted{color:#5b6b7b}.kv{margin:4px 0}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
-.Ready{background:#e5f4ec;color:#157f4b}.Ready-with-gaps{background:#fdf3dc;color:#9a6700}.Not-ready{background:#fbe7e7;color:#b4232a}
-table{border-collapse:collapse;width:100%;margin:6px 0}th,td{border:1px solid #dde4ea;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eef3f7}
-ul.ck{list-style:none;margin:2px 0 6px 0;padding:0}ul.ck>li{margin:3px 0;padding-left:1.5em;text-indent:-1.5em}ul.ck li.info{padding-left:1.5em;text-indent:0;color:#5b6b77;font-style:italic}ul.mc li.done,ul.ck li.done{color:#7a8a96;text-decoration:line-through}.box{cursor:pointer;font-size:1.1em}ol.alt{margin:3px 0 3px 1.6em;padding-left:1.2em;text-indent:0}ol.alt li{margin:2px 0}ul.why{margin:2px 0 6px 1.2em;padding:0;color:#4a5a66}ul.why ul{margin:2px 0 2px 1.2em}.lbl{font-weight:700;margin-top:4px;font-size:.92em;text-transform:uppercase;letter-spacing:.03em;color:#33475b}.guide{margin-top:6px}table.fx td.code{width:42px;font-weight:700;color:#0B5D8A}table.fx td:nth-child(2){width:190px}tr.blk td{background:#fff7f7}tr.blk td.code{color:#b4232a}
-.zn{background:#eef7fc;border-left:3px solid #0A7AB0;padding:4px 8px;margin-top:4px}.warn{background:#FFF4E5;border-left:3px solid #F0C36D;padding:4px 8px}
-.sample{background:#fbf7ee;border-left:3px solid #9a6700;padding:6px 10px;margin:6px 0}.sample ul{margin:4px 0 4px 18px;padding:0}
-.ds{page-break-inside:auto;border-top:1px solid #dde4ea;margin-top:16px}.pb{page-break-before:always}.bar{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #dde4ea;margin-bottom:10px;display:flex;gap:8px}
-.bar button{font:inherit;padding:6px 12px;border:1px solid #0B5D8A;border-radius:6px;background:#fff;color:#0B5D8A;cursor:pointer}.bar button.p{background:#0B5D8A;color:#fff}
-@media print{.bar{display:none}body{margin:0}@page{margin:16mm 14mm}}`;
   const pn=provisionalNote();
   const head='<h1>'+esc(title)+'</h1><div class="muted">Digital Zambia Acceleration Project · MDA Dataset and Metadata Readiness Assessment · produced '+esc(stamp)+' · Scorer v'+esc(ver)+', scoring engine v'+esc(MDAScorer.version)+(one?' · '+esc(orgs[0])+' · dataset report':anyTick?' · selected datasets only':'')+'</div>'
    +'<p>This report lists, for each dataset, what has to be fixed before it can be assessed as Ready. <b>Blocking items come first</b>: a dataset cannot be Ready while any of them is open. Each item says what is missing and what to provide. It is an automated first pass that the assessor has reviewed; please contact the assessment team with any questions.</p>'
    +'<p>A gap is an acceptable answer. It is recorded as a finding and is not held against the institution.</p>'+(pn?'<p class="warn"><b>'+esc(pn)+'</b></p>':'');
-  const doc='<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+css+'</style></head><body>'
-   +'<div class="bar"><button class="p" onclick="window.print()">Print or save as PDF</button><button id="dlw">Download Word (.doc)</button><button id="dlh">Download HTML</button></div>'+head+body
-   +'<script>const fn='+JSON.stringify(title.replace(/[^\w ·-]+/g,'').replace(/[ ·]+/g,'_'))+';function dl(n,t,b){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click();}'
-   +'function clean(){const c=document.documentElement.cloneNode(true);c.querySelector(".bar").remove();c.querySelectorAll("script").forEach(s=>s.remove());return "<!DOCTYPE html>"+c.outerHTML;}'
-   +'document.getElementById("dlw").onclick=()=>dl(fn+".doc","application/msword","\\ufeff"+clean());document.getElementById("dlh").onclick=()=>dl(fn+".html","text/html",clean());<\/script></body></html>';
+  const doc=reportDoc(title,head+body);
   return {doc,title,orgs,n:sel.reduce((a,x)=>a+x.ds.length,0)}; }
 function openReport(rep){ const w=window.open('','_blank'); if(w){ w.document.open(); w.document.write(rep.doc); w.document.close(); }
   else{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([rep.doc],{type:'text/html'})); a.download=rep.title.replace(/[^\w]+/g,'_')+'.html'; a.click(); } }
@@ -512,7 +560,7 @@ document.getElementById('btnReport').onclick=()=>{ const st=document.getElementB
 
 document.getElementById('btnExp').onclick=()=>{ orgClosed.clear(); render(); };
 document.getElementById('btnCol').onclick=()=>{ results.forEach(r=>orgClosed.add(orgOf(r))); render(); };
-document.getElementById('btnClear').onclick=()=>{ results=[]; orgFilter=''; orgClosed.clear(); render(); document.getElementById('status').textContent=''; };
+document.getElementById('btnClear').onclick=()=>{ results=[]; subNotes=[]; subNotesErr=''; orgFilter=''; orgClosed.clear(); render(); document.getElementById('status').textContent=''; };
 </script>
 </body>
 </html>

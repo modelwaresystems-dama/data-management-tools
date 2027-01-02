@@ -37,7 +37,7 @@ Modelware Systems. Requirements model per the MDA Readiness Assessment
 methodology; definitions source: DM Artefact Metamodel (5W1H), Modelware Systems.
 """
 
-__version__ = "1.7.2"
+__version__ = "1.7.3"
 __updated__ = "2026-12-31"
 
 import argparse
@@ -2801,6 +2801,13 @@ def main(argv=None):
                 res["mda_name_source"] = "folder"
         by_folder.setdefault(folder, []).append(res)
         todo.append((stem, res, jpath, xpath))
+    # v1.7.3: a blank template left in an MDA's folder is not a submission; it gets no score and no register row
+    blank = {id(r) for g in by_folder.values() for r in g if r.get("layout") == "mda_pack" and not r.get("datasets")}
+    for stem, res, _, _ in todo:
+        if id(res) in blank:
+            print(f"  - {stem}: blank metadata pack template, not scored")
+    todo = [t for t in todo if id(t[1]) not in blank]
+    by_folder = {k: [r for r in g if id(r) not in blank] for k, g in by_folder.items()}
     for group in by_folder.values():
         link_samples(group)
         for r in [x for x in group if x.get("layout") == "response_templates"]:

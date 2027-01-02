@@ -193,3 +193,8 @@ An answer that still carries a placeholder ("TO CONFIRM", "TBC", "to be complete
 ## Scorer page v1.21.0: MDA submission summary
 One row per MDA at the top of the page: datasets submitted (with metadata, data only), readiness score, M1-M10 score, result counts and where the submission stands. The score averages only datasets that came with metadata (every layout except `sample_only`); the average of all datasets is shown underneath. "Print summary (PDF)" opens the same table as an A4 landscape report. Both follow the Organisation picker.
 Submissions that were received but have no score, and remarks on the counts, come from `scored/Submission_Notes.json` in the private storage repo. Remove an `unscored` entry once that submission is scored.
+
+## v1.7.3 and page v1.21.1
+- A blank metadata pack template in an MDA's folder is skipped. Before, it stopped the whole batch run.
+- The summary shows how many files each count comes from.
+- The "updated" time in the header is no longer typed. `stamp-updated.mjs` fills it from the git commit time when the site is published. Leave `<meta name="updated" content="set at publish">` as it is.
